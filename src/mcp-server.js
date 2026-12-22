@@ -8,6 +8,7 @@ import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
 import { renderTimeline } from './render.js';
+import { reviewCut } from './cut-review.js';
 import { NanoError } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { WIKI_CATEGORIES, defaultSystemWikiDir, defaultUserWikiDir, runWiki } from './wiki.js';
@@ -52,12 +53,14 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, and DAG concurrent wave scheduler.',
+    description: 'Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts inside words/sentences, flash frames, repeated takes, long pauses via cached ob_inspect transcripts) + suggestedOps for ob_render.',
     inputSchema: {
       type: 'object',
       properties: {
         shots: { type: 'array' },
         shotsPath: { type: 'string' },
+        timelinePath: { type: 'string' },
+        timeline: { type: 'object' },
         cast: { type: 'object' },
         castPath: { type: 'string' },
         scenes: { type: 'object' },
@@ -172,7 +175,7 @@ export const TOOLS = Object.freeze([
 const HANDLERS = {
   ob_env: () => inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() }),
   ob_wiki: args => runWiki(args),
-  ob_compile: args => compileStoryboard(args),
+  ob_compile: args => (args.timelinePath || args.timeline ? reviewCut(args) : compileStoryboard(args)),
   ob_inspect: args => inspectBatch(args),
   ob_frame: args => extractFrame(args),
   ob_fix: args => fixClip(args),

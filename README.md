@@ -18,7 +18,7 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 |---|---|
 | `ob_env` | Probe FFmpeg/ffprobe, verified hardware encoder (`h264_videotoolbox` / `h264_nvenc` / `libx264`), `wikiDir`, optional Whisper / Chrome / TTS |
 | `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint`) for preferences, non-sensitive config, production logs, skills, and entities |
-| `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`), zero-API tiering, and DAG concurrent `waves` |
+| `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`), zero-API tiering, and DAG concurrent `waves`; with `timelinePath` it reviews the cut instead (score, cuts inside words, long pauses, flash frames, repeated takes) and returns `suggestedOps` for `ob_render` |
 | `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet; optional local whisper.cpp transcript with sentence and word timestamps (cached in `.ob-cache/`) |
 | `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips |
 | `ob_fix` | Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, cross-take `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`) |

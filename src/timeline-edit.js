@@ -66,6 +66,29 @@ async function layout(tl, sourceInfo) {
   return { items, total: cursor };
 }
 
+// Read-only layout for reviewers: same clip timing as the renderer and the editor.
+export async function loadTimelineLayout(input = {}) {
+  const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: true }) : null;
+  need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');
+  const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
+  let tl;
+  try {
+    tl = timelineAbs ? JSON.parse(fs.readFileSync(timelineAbs, 'utf8')) : input.timeline;
+  } catch (err) {
+    throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
+  }
+  need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
+  const sourceInfo = await makeSourceInfo(baseDir, timelineAbs ? baseDir : null);
+  const { items, total } = await layout(tl, sourceInfo);
+  return {
+    tl,
+    baseDir,
+    saved: Boolean(timelineAbs),
+    total,
+    items: items.map(it => ({ ...it, absSrc: resolveSafePath(it.clip.src, { cwd: baseDir, mustExist: true }) }))
+  };
+}
+
 function clipAt(tl, n) {
   const i = Number(n) - 1;
   need(Number.isInteger(i) && i >= 0 && i < tl.clips.length, `clip 序号超出范围：${n}（共 ${tl.clips.length} 段，从 1 开始）`);
