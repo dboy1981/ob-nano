@@ -99,7 +99,7 @@ test('renameSafe：跨盘 EXDEV 时改为复制再删除', t => {
   assert.equal(fs.existsSync(from), false);
 });
 
-test('findChrome：Windows 查 32 位 Program Files 里的 Edge，Linux 查 PATH 里的 microsoft-edge', t => {
+test('findChrome：Windows 查 32 位 Program Files 与 PATH 里的 Edge，Linux 查 PATH 里的 microsoft-edge 并优先 Chrome', t => {
   const dir = tmp(t);
   const pf86 = path.join(dir, 'pf86');
   const edge = path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe');
@@ -108,10 +108,24 @@ test('findChrome：Windows 查 32 位 Program Files 里的 Edge，Linux 查 PATH
   const winEnv = { ProgramFiles: path.join(dir, 'pf'), 'ProgramFiles(x86)': pf86, LOCALAPPDATA: path.join(dir, 'local'), PATH: '' };
   assert.equal(findChrome('win32', winEnv, path.join(dir, 'home')), edge);
 
+  // Edge on PATH (Windows): msedge.exe.
+  const winBin = path.join(dir, 'winbin');
+  fs.mkdirSync(winBin);
+  fs.writeFileSync(path.join(winBin, 'msedge.exe'), '');
+  assert.equal(findChrome('win32', { ...winEnv, 'ProgramFiles(x86)': path.join(dir, 'none'), PATH: winBin }, path.join(dir, 'home')),
+    path.join(winBin, 'msedge.exe'));
+
+  // Linux: Edge on PATH is found unless the machine also has Chrome/Chromium, which is preferred.
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'microsoft-edge'), '');
-  assert.equal(findChrome('linux', { PATH: bin }, path.join(dir, 'home')), path.join(bin, 'microsoft-edge'));
+  const home = path.join(dir, 'home');
+  const got = findChrome('linux', { PATH: bin }, home);
+  const preferred = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome'];
+  assert.ok(got === path.join(bin, 'microsoft-edge') || preferred.includes(path.basename(got)), got);
+  // A Chrome on PATH wins over one in the system folders.
+  fs.writeFileSync(path.join(bin, 'google-chrome'), '');
+  assert.equal(findChrome('linux', { PATH: bin }, home), path.join(bin, 'google-chrome'));
 
   const explicit = path.join(dir, 'my chrome');
   fs.writeFileSync(explicit, '');

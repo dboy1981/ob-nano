@@ -58,12 +58,13 @@ test('ob_render 变速曲线：逐帧取到正确源帧，音频时长一致，�
   };
   const one = await lumas();
   assert.equal(one.y.length, Math.round(map.duration * 24));
-  // Each output frame shows a source frame within one frame of its exact source time, in order.
+  // Each output frame shows a source frame within one frame of its exact source time, in order
+  // (plus half a frame for the ±1 luma rounding of x86 scaler/encoder SIMD).
   const frameOf = y => (y - 16) / 2;
   for (let j = 0; j < one.y.length; j++) {
     const exact = map.src(j / 24) * 24;
-    assert.ok(Math.abs(frameOf(one.y[j]) - exact) <= 1.01, `frame ${j}: source frame ${frameOf(one.y[j])}, exact ${exact.toFixed(2)}`);
-    if (j) assert.ok(one.y[j] >= one.y[j - 1], `frame ${j} goes backwards`);
+    assert.ok(Math.abs(frameOf(one.y[j]) - exact) <= 1.51, `frame ${j}: source frame ${frameOf(one.y[j])}, exact ${exact.toFixed(2)}`);
+    if (j) assert.ok(one.y[j] >= one.y[j - 1] - 1, `frame ${j} goes backwards`);
   }
   // Slow section really holds frames: several output frames per source frame around 2 s.
   const slow = one.y.slice(Math.round(map.out(1.6) * 24), Math.round(map.out(2.4) * 24));

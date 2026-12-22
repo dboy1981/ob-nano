@@ -148,6 +148,8 @@ test('ob_render 帧精度：片段起点不在帧网格上时，单段与多段�
   assert.equal(one.y.length, Math.round(5.2 * 24));
   assert.deepEqual(many.y, one.y);
   // Outside the wipe every output frame j shows the source frame nearest to its exact time.
+  // Luma steps by 2 per source frame; x86 scaler/encoder SIMD may round a flat frame by ±1, so a wrong
+  // frame (≥2 away) still fails while ±1 rounding passes.
   const expect = j => {
     const T = j / 24;
     const [ts, trim] = T >= 3.7 ? [3.7, 0.5] : T >= 2.0 ? [1.7, 1] : [0, 0];
@@ -155,6 +157,6 @@ test('ob_render 帧精度：片段起点不在帧网格上时，单段与多段�
   };
   for (let j = 0; j < one.y.length; j++) {
     if (j >= 40 && j < 49) continue;
-    assert.ok(Math.abs(one.y[j] - (16 + 2 * expect(j))) <= 0.5, `frame ${j}: luma ${one.y[j]}, expected source frame ${expect(j)}`);
+    assert.ok(Math.abs(one.y[j] - (16 + 2 * expect(j))) <= 1, `frame ${j}: luma ${one.y[j]}, expected source frame ${expect(j)}; lumas ${one.y.slice(Math.max(0, j - 3), j + 4)}`);
   }
 });
