@@ -9,7 +9,7 @@
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/dboy1981/ob-nano/releases/latest">Download</a> ·
   <a href="#get-started">Quick start</a> ·
-  <a href="#8-atomic-mcp-tools-5-kb-total-schema">MCP tools</a> ·
+  <a href="#8-atomic-mcp-tools">MCP tools</a> ·
   <a href="#long-productions-and-compact-replies">Long productions</a> ·
   <a href="#remake-a-reference-video">Remake a video</a> ·
   <a href="#connect-manually-over-stdio">Connect an agent</a>
@@ -28,7 +28,9 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 1. **Deterministic, cinema-grade, token-efficient media tooling** powered by Node.js 22+ and FFmpeg.
 2. **A lightweight local `grep + LLM wiki` memory (`ob_wiki`)** with strict separation between the **packaged read-only System Wiki (`system-wiki/`)** and your **personal writable User/Project Wiki (`~/.ob-nano/wiki` + `.ob-wiki/`)** — shared across every Agent platform, visible, editable, forgettable, secret-guarded, and CI-verified so user/test data never leaks into releases.
 
-## 8 Atomic MCP Tools (~5 KB total schema)
+## 8 Atomic MCP Tools
+
+Every parameter and reply field is documented, and each tool declares MCP behaviour hints and an output schema. Names, descriptions and parameters take about 19 KB of context; `ob-nano host doctor` reports the full size including output schemas.
 
 | Tool | Purpose |
 |---|---|

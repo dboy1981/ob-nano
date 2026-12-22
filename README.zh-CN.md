@@ -9,7 +9,7 @@
   <a href="README.md">English</a> ·
   <a href="https://github.com/dboy1981/ob-nano/releases/latest">下载</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#8-个原子-mcp-工具schema-总计仅-5-kb">MCP 工具</a> ·
+  <a href="#8-个原子-mcp-工具">MCP 工具</a> ·
   <a href="#长视频制作与精简回执">长视频制作</a> ·
   <a href="#复刻参考视频">复刻视频</a> ·
   <a href="#手动通过-stdio-连接">接入 Agent</a>
@@ -28,7 +28,9 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 1. **确定性、电影级、极致省 Token 的本地音视频内核**（Node.js 22.13+ & FFmpeg）。
 2. **跨平台共享的轻型本地 `grep + LLM wiki` 辅助记忆（`ob_wiki`）**：严格隔离**随包发布的只读系统 Wiki（`system-wiki/`）**与**用户自用/项目本地可写 Wiki（`~/.ob-nano/wiki` + `.ob-wiki/`）**；支持偏好、非敏感配置、制作记录与自沉淀 Skill，可见可改可忘、内置密钥拦截，并通过构建与 CI 闸门彻底杜绝用户数据或测试数据混入发版包。
 
-## 8 个原子 MCP 工具（Schema 总计仅 ~5 KB）
+## 8 个原子 MCP 工具
+
+每个参数和返回字段都有说明，每个工具都带 MCP 行为标注和返回结构。名称、描述与参数约占 19 KB 上下文；用 `ob-nano host doctor` 可查看含返回结构的总体积。
 
 | 工具 | 职责 |
 |---|---|

@@ -10,8 +10,9 @@ const MAX_LOCALE_BYTES = 64 * 1024;
 const MAX_ICON_BYTES = 184320;
 const MAX_WHEN_TO_USE_CHARS = 300;
 export const NODE_REQUEST_TIMEOUT_MS = Object.freeze({ min: 1000, max: 120000 });
-// OB-Nano enforces a tight 6KB total tools schema budget (vs 20KB in legacy OpenBacklot).
-export const TOOLS_BUDGET_BYTES = 6144;
+// Everything here is loaded into the agent's context. The budget leaves room to document every
+// parameter while staying below the 20KB of legacy OpenBacklot.
+export const TOOLS_BUDGET_BYTES = 19500;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const ID_RE = /^[a-z0-9-]{1,32}$/;
 const GITHUB_RELEASE_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

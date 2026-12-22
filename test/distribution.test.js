@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { validateCindyPlugin } from '../distribution/cindy-manifest-check.mjs';
+import { TOOLS_BUDGET_BYTES, validateCindyPlugin } from '../distribution/cindy-manifest-check.mjs';
 import { validateSystemWiki } from '../distribution/system-wiki-files.mjs';
 import { apply as applyDeepSeek } from '../plugins/deepseek/index.js';
 import { SUPPORTED_CLIENTS } from '../src/host-cli.js';
@@ -37,7 +37,7 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   const check = validateCindyPlugin(pluginDir);
   assert.equal(check.ok, true, 'Cindy 插件静态校验失败：' + check.errors.join('; '));
   assert.equal(check.toolCount, TOOLS.length);
-  assert.ok(check.toolsBytes < 6144);
+  assert.ok(check.toolsBytes <= TOOLS_BUDGET_BYTES);
   // Recall must cover the spoken aliases and steer them away from the full OpenBacklot plugin.
   const { whenToUse } = JSON.parse(fs.readFileSync(path.join(pluginDir, 'ghost.json'), 'utf8'));
   for (const alias of ['OB-Nano', 'obnano', 'ob nano', 'OpenBacklot Nano', '轻量片场']) {

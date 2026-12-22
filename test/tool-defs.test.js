@@ -1,0 +1,181 @@
+// Tool definitions are what agents read to pick and fill in a call. MCP clients also validate every
+// reply against outputSchema, so the second test checks real replies over standard stdio.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { runFfmpeg } from '../src/ffmpeg.js';
+import { TOOLS } from '../src/mcp-server.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(ROOT, 'bin', 'ob-nano.js');
+const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
+
+test('工具定义：参数与返回字段都有说明，标注齐全，写明边界与覆盖行为', () => {
+  const names = TOOLS.map(t => t.name);
+  for (const t of TOOLS) {
+    assert.ok(t.title && t.title !== t.name, `${t.name} 缺少 title`);
+    assert.ok(t.description.length >= 200 && t.description.length <= 1200, `${t.name} 描述长度 ${t.description.length}`);
+    for (const [kind, schema] of [['参数', t.inputSchema], ['返回字段', t.outputSchema]]) {
+      assert.equal(schema.type, 'object');
+      for (const [key, prop] of Object.entries(schema.properties)) {
+        assert.ok(prop.description?.trim(), `${t.name} 的${kind} ${key} 没有说明`);
+      }
+    }
+    for (const key of t.inputSchema.required ?? []) assert.ok(t.inputSchema.properties[key]);
+    // Replies differ by mode and detail, and errors carry only `error`: a closed schema would reject them.
+    assert.equal(t.outputSchema.required, undefined);
+    assert.equal(t.outputSchema.additionalProperties, undefined);
+    for (const hint of HINTS) assert.equal(typeof t.annotations[hint], 'boolean', `${t.name} 缺少 ${hint}`);
+    assert.ok(names.some(n => n !== t.name && t.description.includes(n)) || t.name === 'ob_wiki', `${t.name} 未说明与其他工具的分工`);
+    for (const [ref] of t.description.matchAll(/\bob_[a-z]+\b/g)) assert.ok(names.includes(ref), `${t.name} 提到不存在的 ${ref}`);
+    if (t.inputSchema.properties.out) assert.match(t.description, /replaced/, `${t.name} 未说明会替换同名输出`);
+  }
+  const hint = (name, key) => TOOLS.find(t => t.name === name).annotations[key];
+  for (const name of ['ob_wiki', 'ob_inspect', 'ob_frame', 'ob_fix', 'ob_synth', 'ob_render']) assert.equal(hint(name, 'destructiveHint'), true);
+  assert.equal(hint('ob_synth', 'openWorldHint'), true, 'edge-tts 会联网');
+});
+
+function typeOk(type, value) {
+  if (type === 'array') return Array.isArray(value);
+  if (type === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (type === 'integer') return Number.isInteger(value);
+  return typeof value === type;
+}
+
+function connect(env) {
+  const child = spawn(process.execPath, ['--no-warnings', BIN, 'mcp'], { cwd: ROOT, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const waiting = new Map();
+  createInterface({ input: child.stdout }).on('line', line => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    waiting.get(msg.id)?.(msg);
+    waiting.delete(msg.id);
+  });
+  let id = 0;
+  const request = (method, params = {}) => new Promise((resolve, reject) => {
+    const n = ++id;
+    const timer = setTimeout(() => reject(new Error(`${method} 超时`)), 120_000);
+    waiting.set(n, msg => { clearTimeout(timer); resolve(msg); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+  });
+  return { child, request };
+}
+
+test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputSchema', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 定义 '));
+  const { child, request } = connect({ OB_USER_WIKI_DIR: path.join(dir, 'wiki'), OB_BUDGET_PATH: undefined,
+    OB_RENDER_BUDGET_SEC: '0', OB_RENDER_SEGMENT_SEC: '0.5' });
+  t.after(() => {
+    child.kill();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  await request('initialize', { protocolVersion: '2025-06-18' });
+  const { tools } = (await request('tools/list')).result;
+  assert.deepEqual(tools, JSON.parse(JSON.stringify(TOOLS)), 'tools/list 应原样给出定义');
+
+  const seen = Object.fromEntries(tools.map(tool => [tool.name, new Set()]));
+  const call = async (name, args, fails = false) => {
+    const { result } = await request('tools/call', { name, arguments: args });
+    const data = result.structuredContent;
+    const label = `${name} ${JSON.stringify(args).slice(0, 160)}`;
+    assert.equal(Boolean(result.isError), fails, `${label}: ${result.content[0].text.slice(0, 300)}`);
+    const tool = tools.find(x => x.name === name);
+    for (const key of Object.keys(args)) assert.ok(tool.inputSchema.properties[key], `${label}: 未声明参数 ${key}`);
+    for (const [key, prop] of Object.entries(tool.outputSchema.properties)) {
+      if (!Object.hasOwn(data, key)) continue;
+      seen[name].add(key);
+      if (prop.type) assert.ok(typeOk(prop.type, data[key]), `${label}: ${key} 应为 ${prop.type}，实际 ${JSON.stringify(data[key])?.slice(0, 80)}`);
+    }
+    return data;
+  };
+  const file = name => path.join(dir, name);
+  const writeJson = (name, data) => { fs.writeFileSync(file(name), JSON.stringify(data)); return file(name); };
+
+  await call('ob_env', {});
+
+  const page = { category: 'preferences', slug: 'pace' };
+  await call('ob_wiki', { action: 'write', ...page, body: 'Fast cuts. See [[entities/nobody]].', tags: ['edit'] });
+  await call('ob_wiki', { action: 'write', ...page, body: 'More.', mode: 'append' });
+  await call('ob_wiki', { action: 'index' });
+  await call('ob_wiki', { action: 'search', query: 'cuts' });
+  await call('ob_wiki', { action: 'read', ...page });
+  await call('ob_wiki', { action: 'lint' });
+  await call('ob_wiki', { action: 'forget', ...page });
+  await call('ob_wiki', { action: 'read', ...page }, true);
+
+  const clip = file('a.mp4');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=24:duration=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', clip]);
+
+  const shotsPath = writeJson('shots.json', [{ id: 's1', action: 'walk' }, { id: 's2', action: 'run', dependsOn: 's1' }, { id: 's3' }]);
+  await call('ob_compile', { shotsPath });
+  const { reportPath } = await call('ob_compile', { shotsPath, detail: 'summary' });
+  await call('ob_compile', { shotsPath, detail: 'compact' });
+  await call('ob_compile', { reportPath, section: 'compiled', id: 's1' });
+  await call('ob_compile', { reportPath, section: 'compiled', limit: 3, detail: 'compact' });
+  const { handoffPath } = await call('ob_compile', { shotsPath, detail: 'handoff', brief: 'check' });
+  await call('ob_compile', { handoffPath });
+  const budgetPath = writeJson('budget.json', { run: 'defs', maxCalls: 1 });
+  await call('ob_compile', { shotsPath, budgetPath });
+  await call('ob_compile', { budgetPath });
+
+  await call('ob_inspect', { inputs: [{ path: clip, id: 'a', expectedDuration: 9 }], contactSheetOut: file('sheet.jpg'), transcribe: 'false' });
+  for (const detail of ['summary', 'compact', 'handoff']) await call('ob_inspect', { path: clip, transcribe: 'false', detail });
+
+  await call('ob_inspect', { path: clip, transcribe: 'false', budgetPath });
+
+  await call('ob_frame', { mode: 'tail', src: clip, out: file('tail.png') });
+  await call('ob_frame', { mode: 'times', src: clip, times: [0, 1], out: file('t.png') });
+  await call('ob_frame', { mode: 'times', src: clip, times: Array.from({ length: 12 }, (_, i) => i / 10), out: file('many.png'), detail: 'compact', maxBytes: 1024 });
+  await call('ob_frame', { mode: 'extract_audio', src: clip, out: file('voice.wav') });
+  await call('ob_frame', { mode: 'slice_grid', src: file('tail.png'), grid: { cols: 2, rows: 2 }, out: file('g.png') });
+  await call('ob_frame', { mode: 'pair', src: clip, compareSrc: clip, out: file('pair.jpg') });
+  await call('ob_frame', { mode: 'seam', src: clip, compareSrc: clip, out: file('seam.mp4') });
+  await call('ob_frame', { mode: 'scenes', src: clip, out: file('scenes.jpg') });
+  await call('ob_frame', { mode: 'scenes', src: clip, detail: 'compact' });
+  await call('ob_frame', { mode: 'similar', src: file('tail.png'), compareSrc: clip });
+  await call('ob_frame', { mode: 'sync', src: clip, compareSrc: file('voice.wav') });
+
+  await call('ob_fix', { src: clip, out: file('fixed.mp4'), cuts: [[0.5, 1]], speed: 1.25 });
+  await call('ob_fix', { splice: [{ src: clip, start: 0, end: 1, audioMaster: true }, { src: clip, start: 1, end: 2 }], out: file('spliced.mp4') });
+  await call('ob_fix', { src: clip, out: clip }, true);
+
+  await call('ob_synth', { mode: 'score', out: file('score.wav'), duration: 4, bpm: 120 });
+  await call('ob_synth', { mode: 'sfx', out: file('hit.wav') });
+  await call('ob_synth', { mode: '25d', image: file('tail.png'), out: file('move.mp4'), duration: 0.5, resolution: '720p' });
+  await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
+  await call('ob_frame', { mode: 'beats', src: file('score.wav') });
+
+  const timelinePath = writeJson('timeline.json', {
+    output: { path: 'film.mp4', resolution: '540p' },
+    clips: [{ src: 'a.mp4', trim: [0, 1], dialogue: 'Hello' }, { src: 'a.mp4', trim: [1, 2] }]
+  });
+  for (const detail of ['full', 'summary', 'compact']) await call('ob_compile', { timelinePath, detail });
+  const { rev } = await call('ob_render', { timelinePath, ops: [] });
+  await call('ob_render', { timelinePath, ops: [{ op: 'set', clip: 1, end: 0.8 }], expect: rev, detail: 'compact' });
+  await call('ob_render', { timelinePath, ops: [{ op: 'undo' }] });
+  await call('ob_render', { timelinePath, ops: [], expect: 'stale' }, true);
+  await call('ob_render', { timelinePath, dryRun: true });
+  // No time budget: every call renders one segment and asks to be repeated.
+  let draft;
+  for (let i = 0; i < 12 && !draft?.done; i++) draft = await call('ob_render', { timelinePath, preview: true, detail: 'summary' });
+  assert.equal(draft.done, true);
+  await call('ob_render', { timelinePath, finish: true, pipeline: ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'] });
+  await call('ob_render', { timelinePath, dryRun: true, budgetPath, detail: 'summary' });
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=180x320:rate=24:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file('black.mp4')]);
+  const badCut = writeJson('bad.json', { output: { path: 'bad-out.mp4' }, clips: [{ src: 'black.mp4' }] });
+  const stopped = await call('ob_render', { timelinePath: badCut, pipeline: ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'] });
+  assert.equal(stopped.phase, 'review');
+
+  // Speech engines are optional, so their fields cannot be produced on every machine.
+  const unreachable = { ob_synth: ['engine', 'segments'] };
+  for (const tool of tools) {
+    const missing = Object.keys(tool.outputSchema.properties).filter(k => !seen[tool.name].has(k) && !unreachable[tool.name]?.includes(k));
+    assert.deepEqual(missing, [], `${tool.name} 声明了从未返回的字段`);
+  }
+});
