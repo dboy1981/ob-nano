@@ -25,6 +25,11 @@ test('Cindy 入口 timeoutMs 必须落在宿主允许范围内，否则静态校
   fs.writeFileSync(path.join(bad, entry), src.replace(/timeoutMs\s*:\s*\d+/, 'timeoutMs: 300000'));
   const check = validateCindyPlugin(bad);
   assert.ok(check.errors.some(e => e.includes('timeoutMs=300000')), check.errors.join('; '));
+
+  // Cindy also refuses manifests whose whenToUse exceeds 300 characters.
+  const ghost = JSON.parse(fs.readFileSync(path.join(bad, 'ghost.json'), 'utf8'));
+  fs.writeFileSync(path.join(bad, 'ghost.json'), JSON.stringify({ ...ghost, whenToUse: 'x'.repeat(301) }));
+  assert.ok(validateCindyPlugin(bad).errors.some(e => e.includes('whenToUse')));
 });
 
 test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转发验证（含 system-wiki 隔离）', async t => {

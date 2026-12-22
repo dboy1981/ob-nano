@@ -8,6 +8,7 @@ const MAX_TOOLS = 48;
 const MAX_SCHEMA_BYTES = 16384;
 const MAX_LOCALE_BYTES = 64 * 1024;
 const MAX_ICON_BYTES = 184320;
+const MAX_WHEN_TO_USE_CHARS = 300;
 export const NODE_REQUEST_TIMEOUT_MS = Object.freeze({ min: 1000, max: 120000 });
 // OB-Nano enforces a tight 6KB total tools schema budget (vs 20KB in legacy OpenBacklot).
 export const TOOLS_BUDGET_BYTES = 6144;
@@ -45,6 +46,11 @@ export function validateCindyPlugin(pluginDir) {
   if (!SEMVER_RE.test(String(ghost.minCindyVersion ?? ''))) errors.push(`minCindyVersion 须符合 SemVer：${ghost.minCindyVersion}`);
   if (Object.hasOwn(ghost, 'namespace') || Object.hasOwn(ghost, 'anonymous')) errors.push('ghost.json 不得声明 namespace 或 anonymous');
   if (Object.hasOwn(ghost, 'skill')) errors.push('ghost.json 不得声明内嵌 skill 字段');
+  // Cindy refuses to install a manifest whose whenToUse is missing or longer than 300 characters.
+  const whenToUse = typeof ghost.whenToUse === 'string' ? ghost.whenToUse.trim() : '';
+  if (!whenToUse || [...ghost.whenToUse].length > MAX_WHEN_TO_USE_CHARS) {
+    errors.push(`whenToUse 必须是 1–${MAX_WHEN_TO_USE_CHARS} 字符的非空字符串（当前 ${[...String(ghost.whenToUse ?? '')].length}）`);
+  }
 
   if (ghost.githubRelease !== undefined) {
     if (!GITHUB_RELEASE_RE.test(String(ghost.githubRelease))) errors.push(`githubRelease 格式无效：${ghost.githubRelease}`);
