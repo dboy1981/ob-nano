@@ -146,6 +146,14 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.deepEqual(reply.result.tools, TOOLS);
 });
 
+test('Cindy 设置页颜色跟随宿主主题：深色主题下不得出现写死的字色或底色', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'plugins/cindy/settings.html'), 'utf8');
+  assert.match(html, /body\s*\{[^}]*color:\s*var\(--text-primary,/);
+  // Literal colors are only allowed as var() fallbacks.
+  const rest = html.replace(/var\(--[\w-]+,\s*#[0-9a-f]{3,8}\)/gi, '');
+  assert.deepEqual(rest.match(/#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\(/gi) ?? [], []);
+});
+
 test('品牌标志：README 引用的 SVG 存在，插件图标为 512×512 PNG', () => {
   const svg = fs.readFileSync(path.join(ROOT, 'assets/logo.svg'), 'utf8');
   assert.match(svg, /^<svg [^>]*viewBox="0 0 512 512"/);
