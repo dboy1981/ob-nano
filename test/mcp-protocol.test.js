@@ -198,7 +198,7 @@ test('标准 MCP stdio：ob_compile 返回说话人、参考图对应关系与�
     name: 'ob_compile',
     arguments: {
       targetModel: 'seedance',
-      cast: { '林晚': { ref: 'lin.png' }, '顾沉': { ref: 'gu.png' } },
+      cast: { '林晚': { look: '长发', ref: 'lin.png' }, '顾沉': { look: '短发', ref: 'gu.png' } },
       shots: [{ ...shot, id: 's1', speaker: '顾沉' }, { ...shot, id: 's2' }]
     }
   });

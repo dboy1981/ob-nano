@@ -119,3 +119,66 @@ test('ob_compile: 说话人缺失、不在镜头内与旁白的处理', () => {
   assert.match(solo.shot.videoPrompt, /林晚说：“签了它。”/);
   assert.deepEqual(compileDuo('kling', { line: '' }).codes, []);
 });
+
+const WARDROBE = {
+  '林晚': {
+    look: '黑长直发',
+    ref: 'lin.png',
+    outfits: {
+      '职场': { look: '白衬衫', ref: 'lin-office.png', refs: ['lin-office-side.png'] },
+      '晚宴': '墨绿长裙'
+    },
+    story: { secret: '早知道合同是假的' }
+  }
+};
+const compileWear = (targetModel, wear, cast = WARDROBE) => {
+  const res = compileStoryboard({ targetModel, cast, shots: [{ id: 's1', characters: ['林晚'], action: '抬眼', line: '好。', ...(wear ? { wear } : {}) }] });
+  return { shot: res.compiled[0], warnings: res.warnings, codes: res.warnings.map(w => w.code), ok: res.ok };
+};
+
+test('ob_compile: wear 逐镜切换服装，服装图替换基础图，story 不进提示词', () => {
+  for (const model of ['seedance', 'kling', 'veo', 'vidu', 'hailuo', 'generic']) {
+    const { shot, codes } = compileWear(model, { '林晚': '职场' });
+    assert.deepEqual(shot.refs, ['lin-office.png', 'lin-office-side.png']);
+    assert.match(shot.firstFramePrompt, /林晚（黑长直发，白衬衫）/);
+    assert.match(shot.videoPrompt, /白衬衫/, model);
+    assert.ok(!JSON.stringify(shot).includes('合同'), model);
+    assert.deepEqual(codes, []);
+  }
+  // An outfit without its own picture keeps the base face picture and is described in words.
+  const gala = compileWear('seedance', { '林晚': '晚宴' }).shot;
+  assert.deepEqual(gala.refs, ['lin.png']);
+  assert.match(gala.videoPrompt, /服装：林晚穿墨绿长裙/);
+});
+
+test('ob_compile: 不写 wear 时，outfits 与 story 不改变任何编译结果', () => {
+  const { outfits, story, ...plain } = WARDROBE['林晚'];
+  for (const model of ['seedance', 'kling', 'veo', 'vidu', 'hailuo', 'generic']) {
+    assert.deepEqual(compileWear(model), compileWear(model, null, { '林晚': plain }));
+  }
+});
+
+test('ob_compile: 服装写错时提醒并回退基础造型，不误用对象自带属性', () => {
+  for (const wrong of ['泳装', 'constructor']) {
+    const { shot, codes, warnings, ok } = compileWear('kling', { '林晚': wrong });
+    assert.equal(ok, true);
+    assert.deepEqual(codes, ['OUTFIT_UNKNOWN']);
+    assert.match(warnings[0].msg, /可选：职场、晚宴/);
+    assert.deepEqual(shot.refs, ['lin.png']);
+  }
+  assert.deepEqual(compileWear('kling', { '顾沉': '西装' }).codes, ['OUTFIT_UNKNOWN']);
+  assert.deepEqual(compileWear('kling', '职场').codes, []);
+});
+
+test('ob_compile: 缺外貌与缺参考图每个角色只提醒一次，单次无台词的路人不提醒参考图', () => {
+  const shots = Array.from({ length: 30 }, (_, i) => ({ id: `s${i}`, characters: ['甲'], action: '走过' }));
+  const res = compileStoryboard({ cast: { '甲': {}, '路人': { look: '灰外套' } }, shots: [...shots, { id: 'x', characters: ['路人'], action: '回头' }] });
+  assert.deepEqual(res.warnings.map(w => [w.id, w.code]), [['s0', 'MISSING_LOOK'], ['s0', 'MISSING_REF']]);
+
+  const speaking = compileStoryboard({ cast: { '乙': { look: '短发' } }, shots: [{ id: 'a', characters: ['乙'], action: '转身', line: '走。' }] });
+  assert.deepEqual(speaking.warnings.map(w => w.code), ['MISSING_REF']);
+
+  // Pictures exist only on outfits: name the choices when wear was forgotten.
+  const forgot = compileStoryboard({ cast: { '丙': { look: '短发', outfits: { '校服': { ref: 'c.png' } } } }, shots: [{ id: 'a', characters: ['丙'], action: '转身', line: '走。' }] });
+  assert.match(forgot.warnings[0].msg, /wear 指定服装（可选：校服）/);
+});

@@ -34,7 +34,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 |---|---|
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
 | `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint`），支持正则/标签/工作区同步检索与密钥拦截 |
-| `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
+| `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁，按 `wear` 逐镜切换角色服装，缺外貌或参考图时提醒）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度）→ `ok \| auto_trim \| hard_fail` + 单张多镜联系表 JPEG；可选本地 whisper.cpp 转写，带句级与词级时间戳（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐），绝不覆写原片 |
@@ -114,7 +114,7 @@ OB-Nano 不生成画面，也不从链接下载视频：镜头由 Agent 平台�
 | DeepSeek Harness | 把[插件 ZIP](https://github.com/dboy1981/ob-nano/releases/latest) 解压到一个长期保留的文件夹，在**插件 → 添加插件 → 安装第三方插件**中选择包含 `package.json` 的 `dsh-plugin-ob-nano` 文件夹并启用。 |
 | 其他 MCP 客户端（Claude Code、Codex、Cursor、Antigravity、OpenCode 等） | 运行 `npx skills add dboy1981/ob-nano --skill ob-nano-setup` 装上安装向导 Skill，然后让 Agent 帮你安装并连接 OB-Nano；也可以[手动通过 stdio 连接](#手动通过-stdio-连接)。 |
 
-`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，以及口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`，和复刻参考视频的 `ob-nano-remake`），运行 `npx skills add dboy1981/ob-nano`。
+`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，以及口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`，写短剧故事、人设与台词的 `ob-nano-screenwriting`，和复刻参考视频的 `ob-nano-remake`），运行 `npx skills add dboy1981/ob-nano`。
 
 ### 手动通过 stdio 连接
 

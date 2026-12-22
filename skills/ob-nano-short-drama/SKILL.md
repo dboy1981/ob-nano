@@ -8,8 +8,8 @@ description: 5-step industrial AI short-drama pipeline using OB-Nano: workspace 
 ## Recommended Workspace Layout (Plain Files, Git-Friendly)
 ```text
 my-drama/
-├── story.md          # Outline & latest episode state
-├── cast.json         # Character looks, ref image paths, voice WAV paths, scenes
+├── story.md          # Story card & current series state (one page)
+├── cast.json         # Character looks, outfits, ref image paths, voice WAV paths, scenes
 ├── assets/           # Cross-episode portraits, scenes, voice samples
 └── ep01/
     ├── shots.json    # Structured shot list
@@ -22,12 +22,13 @@ my-drama/
 ```
 
 ## 5 Steps
+No script yet, or weak characters or hooks? Read `ob-nano-screenwriting` (`ob-nano://skills/ob-nano-screenwriting`) first. Skip it when `shots.json` is already approved.
 Use detail=compact for specific compiled rows, QC exceptions and file-backed edits. Read truncated reports by section. Treat delta as a receipt, never another edit command.
 With a production budget, pass budgetPath per call. On use_handoff, transfer the returned path at a safe boundary and start a new run in the fresh session. Do not replay a finished operation.
 For a fresh session, use `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary use `detail:"handoff"` and a short brief on the file-backed tool call. Never replay an edit from a handoff.
 Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.
 
-1. **Recall & Compile**: recall missing preferences only → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Set `speaker` on every line in a multi-character shot (a name from `characters`, or `旁白` for voiceover). Fix any `errors`, `SPEAKER_AMBIGUOUS` and `SPEAKER_NOT_IN_SHOT`; inspect `waves` and `tier`.
+1. **Recall & Compile**: recall missing preferences only → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Set `speaker` on every line in a multi-character shot (a name from `characters`, or `旁白` for voiceover). Pick clothes with `wear` when a character has `outfits`. Fix any `errors`, `SPEAKER_AMBIGUOUS`, `SPEAKER_NOT_IN_SHOT` and `OUTFIT_UNKNOWN`, and fill `MISSING_LOOK` / `MISSING_REF` before paying for video; inspect `waves` and `tier`.
 2. **Batch Assets & First Frames**: Generate 2x2 character/storyboard grids with your Agent platform's image tool, then slice cleanly with `ob_frame(mode="slice_grid")`. Reuse prior-episode voices via `ob_frame(mode="extract_audio")`.
 3. **Wave-Parallel Video Generation**:
    - Wave 1 independent shots: dispatch concurrently via your platform's native parallel tool/subagent calls.

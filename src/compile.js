@@ -121,6 +121,19 @@ function resolveSpeaker(shot, chars) {
   return { name, others: present.filter(c => c !== name) };
 }
 
+// Character card for one shot: fixed looks plus the outfit chosen in shot.wear. An outfit's own pictures
+// replace the base ones, so two sets of clothes never reach the model together.
+function dressCharacter(info, wanted) {
+  const outfits = info.outfits && typeof info.outfits === 'object' ? info.outfits : {};
+  const refsOf = card => [card.ref, ...(Array.isArray(card.refs) ? card.refs : [])].filter(Boolean);
+  const names = Object.keys(outfits);
+  const found = names.includes(wanted) && outfits[wanted];
+  if (!found) return { look: info.look, refs: refsOf(info), names, unknown: Boolean(wanted) };
+  const outfit = typeof found === 'string' ? { look: found } : found;
+  const own = refsOf(outfit);
+  return { look: [info.look, outfit.look].filter(Boolean).join('，'), refs: own.length ? own : refsOf(info), names, clothes: outfit.look };
+}
+
 // "@图1、@图2 是林晚，@图3 是场景「办公室」": numbering follows the order of refs.
 function describeRefs(refs, refOwners) {
   const byOwner = new Map();
@@ -161,8 +174,11 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
   const firstFramePrompt = firstFrameParts.join('。');
 
   if (targetModel === 'seedance') {
+    // Looks come from the pictures here, so a chosen outfit is spelled out in case they show other clothes.
+    const clothes = castEntries.filter(([, info]) => info.clothes).map(([name, info]) => `${name}穿${info.clothes}`).join('；');
     const parts = [
       refs.length ? `参考图：${describeRefs(refs, refOwners)}` : '',
+      clothes ? `服装：${clothes}` : '',
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
       dialogue(`{${line}}`, name => `${name || '角色'}口型自然清晰说出：`),
@@ -276,9 +292,11 @@ export function compileStoryboard(input = {}) {
   const castDict = rawCast.characters && typeof rawCast.characters === 'object' ? rawCast.characters : rawCast;
   const sceneDict = Object.keys(rawScenes).length ? rawScenes : (rawCast.scenes && typeof rawCast.scenes === 'object' ? rawCast.scenes : {});
 
+  const usage = new Map();
   const compiled = normalized.map(shot => {
     const tier = classifyTier(shot);
     const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
+    const wear = shot.wear && typeof shot.wear === 'object' && !Array.isArray(shot.wear) ? shot.wear : {};
     const castEntries = [];
     const refOwners = new Map();
     const addRef = (ref, owner) => {
@@ -299,9 +317,22 @@ export function compileStoryboard(input = {}) {
         castEntries.push([name, { look: name }]);
         continue;
       }
-      castEntries.push([name, info]);
-      addRef(info.ref, name);
-      if (Array.isArray(info.refs)) for (const ref of info.refs) addRef(ref, name);
+      const wanted = String(wear[name] || '').trim();
+      const dressed = dressCharacter(info, wanted);
+      castEntries.push([name, dressed]);
+      for (const ref of dressed.refs) addRef(ref, name);
+      if (dressed.unknown) {
+        warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 里「${name}」的服装「${wanted}」不在 cast 的 outfits 中${dressed.names.length ? `（可选：${dressed.names.join('、')}）` : ''}，已按基础造型编译` });
+      }
+      const use = usage.get(name) || { shots: new Set(), speaks: false, noLook: null, noRef: null };
+      usage.set(name, use);
+      use.shots.add(shot.id);
+      if (speaker?.name === name && !speaker.offscreen) use.speaks = true;
+      if (!dressed.look) use.noLook ??= shot.id;
+      if (!dressed.refs.length) use.noRef ??= { id: shot.id, outfits: wanted ? [] : dressed.names };
+    }
+    for (const name of Object.keys(wear)) {
+      if (!chars.includes(name)) warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 的 wear 写了「${name}」，但该角色不在 characters 中` });
     }
 
     const sceneEntry = shot.scene ? sceneDict[shot.scene] : null;
@@ -325,6 +356,15 @@ export function compileStoryboard(input = {}) {
       ...(voiceRef ? { voiceRef } : {})
     };
   });
+
+  // One reminder per character, not per shot, so long episodes keep a short reply.
+  for (const [name, use] of usage) {
+    if (use.noLook) warnings.push({ id: use.noLook, code: 'MISSING_LOOK', msg: `角色「${name}」没有外貌描述，请在 cast 补 look（年龄、发型、固定特征）` });
+    if (use.noRef && (use.speaks || use.shots.size > 1)) {
+      const { id, outfits } = use.noRef;
+      warnings.push({ id, code: 'MISSING_REF', msg: `角色「${name}」在镜头 ${id} 没有参考图，跨镜头容易变脸，请在 cast 补 ref${outfits.length ? `，或在镜头 wear 指定服装（可选：${outfits.join('、')}）` : ''}` });
+    }
+  }
 
   const tierSummary = { i2v: 0, static_25d: 0, html_motion: 0 };
   for (const c of compiled) tierSummary[c.tier] = (tierSummary[c.tier] || 0) + 1;
