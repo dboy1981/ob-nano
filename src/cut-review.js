@@ -301,6 +301,7 @@ export async function reviewCut(input = {}) {
   // Apply from the end of the timeline backwards so earlier positions and clip numbers stay valid.
   fixes.sort((x, y) => y.pos - x.pos || y.order - x.order);
   issues.sort((x, y) => x.at - y.at || x.clip - y.clip);
+  const limit = input.detail === 'summary' ? Infinity : 80;
   const counts = { error: 0, warn: 0, info: 0 };
   for (const i of issues) counts[i.severity]++;
   const score = Math.max(0, 100 - Object.entries(counts).reduce((s, [k, v]) => s + PENALTY[k] * v, 0));
@@ -311,11 +312,11 @@ export async function reviewCut(input = {}) {
     duration: round(total),
     clipCount: items.length,
     counts,
-    issues: issues.slice(0, 80),
-    ...(issues.length > 80 ? { issuesTruncated: issues.length - 80 } : {}),
+    issues: issues.slice(0, limit),
+    ...(issues.length > limit ? { issuesTruncated: issues.length - limit } : {}),
     suggestedOps: fixes.map(f => f.op),
-    script: script.sort((x, y) => x.at - y.at).slice(0, 80),
-    ...(script.length > 80 ? { scriptTruncated: script.length - 80 } : {}),
+    script: script.sort((x, y) => x.at - y.at).slice(0, limit),
+    ...(script.length > limit ? { scriptTruncated: script.length - limit } : {}),
     ...(missing.size ? {
       transcriptsMissing: [...missing],
       hint: '这些素材还没有转写：停顿和切进发音仍按音频检查，但断句、重复台词检查已跳过。先用 ob_inspect 转写再复查'

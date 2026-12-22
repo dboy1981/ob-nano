@@ -25,6 +25,28 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, offline TTS, procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
 
+## Long productions and compact replies
+
+Use `detail:"summary"` with `ob_compile`, `ob_inspect` and `ob_render`. Omit it or use `"full"` for the original response. Prefer file paths. Summaries carry counts, exception positions or deliverable paths. Detailed snapshots live under the project's `.ob-cache/reports/`.
+
+1. Call `ob_compile` with `{"shotsPath":"shots.json","detail":"summary"}`.
+2. Use `ob_compile` to read a report from any of these tools. Substitute the returned path in `{"reportPath":"…","section":"compiled","id":"s17"}`. QC returns zero-based `flagged` offsets for `section:"items"`. Pages default to one item, with a maximum `limit` of 24. See the [workflow](skills/ob-nano/SKILL.md) for sections.
+3. Use `timelinePath` with `expect` to guard edits. Inline edits require full replies. On `reportError`, check the result before retrying any operation that may already have committed.
+
+Save these arguments in `render-args.json` and pass them to `ob_render` or the foreground CLI. Relative tool arguments use the process working directory. Relative assets inside a timeline use its directory.
+
+```json
+{"timelinePath":"timeline.json","detail":"summary","pipeline":["inspect","safe_fix","reinspect","render","verify"]}
+```
+
+```sh
+node bin/ob-nano.js call ob_render render-args.json --finish
+```
+
+This fixed sequence checks entire sources. Only simple, unlocked clips without audio tracks or timing dependencies qualify for automatic trimming. After checking a temporary copy, the renderer applies the trim in memory and preserves the originals and timeline. Hard failures or ambiguous edits stop with `phase:"review"`. Omit `pipeline` to render an already checked timeline directly.
+
+Resume only on `pending:true`. Resuming repeats preflight and reuses rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.
+
 ## Get started
 
 Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.

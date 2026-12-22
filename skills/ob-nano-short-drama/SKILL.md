@@ -22,6 +22,8 @@ my-drama/
 ```
 
 ## 5 Steps
+Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.
+
 1. **Recall & Compile**: `ob_wiki(action="index")` → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Fix any `errors`; inspect `waves` and `tier`.
 2. **Batch Assets & First Frames**: Generate 2x2 character/storyboard grids with your Agent platform's image tool, then slice cleanly with `ob_frame(mode="slice_grid")`. Reuse prior-episode voices via `ob_frame(mode="extract_audio")`.
 3. **Wave-Parallel Video Generation**:
@@ -34,5 +36,5 @@ my-drama/
    - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.
    - `ok` → review the single contact sheet JPEG for acting, lip-sync, and cross-shot face/wardrobe continuity.
 5. **Declarative Render & Log**:
-   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Repeat the same call while it returns `done:false`. For revisions, edit with `ob_render(timelinePath, ops=[...])` (e.g. `{op:"cut",start,end}`), lock approved shots with `{op:"set",clip,locked:true}`, and `undo` if a change is wrong.
+   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Resume only on `pending:true` with advancing progress. Stop on `phase:"review"`. For revisions, edit with `ob_render(timelinePath, ops=[...])` (e.g. `{op:"cut",start,end}`), lock approved shots with `{op:"set",clip,locked:true}`, and `undo` if a change is wrong.
    - Record key production lessons and model performance in `ob_wiki(action="write", category="productions", ...)`.

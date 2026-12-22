@@ -63,7 +63,7 @@ function buildAtempo(speed) {
   return parts.join(',');
 }
 
-function loadTimeline(input) {
+export function loadTimeline(input) {
   if (input.timeline && typeof input.timeline === 'object') return input.timeline;
   if (input.timelinePath) {
     const safe = resolveSafePath(input.timelinePath, { mustExist: true });
@@ -458,7 +458,8 @@ async function mixAudioGraph(ctx, outFile) {
     master = 'amix';
   }
   const targetLufs = tl.audio?.loudnorm !== false ? Number(tl.audio?.loudnorm ?? -16) : null;
-  if (targetLufs != null && Number.isFinite(targetLufs)) {
+  // Normalizing a synthetic, completely silent track can feed NaNs to the AAC encoder.
+  if ((inputs.length || mix.length > 1) && targetLufs != null && Number.isFinite(targetLufs)) {
     parts.push(`[${master}]loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[afinal]`);
     master = 'afinal';
   }
@@ -479,7 +480,7 @@ function concatListLine(file) {
   return `file '${file.replace(/'/g, "'\\''")}'`;
 }
 
-export async function renderTimeline(input = {}) {
+export async function renderTimeline(input = {}, { finish = false } = {}) {
   // ops: edit timeline.json in place (with undo history) instead of rendering.
   if (input.ops !== undefined) return editTimeline(input);
   const startedAt = Date.now();
@@ -506,7 +507,7 @@ export async function renderTimeline(input = {}) {
 
   // Resolve and probe every input asset
   const resolvedClips = [];
-  const allInputPaths = [];
+  const allInputPaths = input.timelinePath ? [resolveSafePath(input.timelinePath)] : [];
   const warnings = [];
   let cursor = 0;
 
@@ -721,7 +722,7 @@ export async function renderTimeline(input = {}) {
     sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
   });
 
-  const budgetMs = envNumber('OB_RENDER_BUDGET_SEC', 80, 0, 3600) * 1000;
+  const budgetMs = finish ? Infinity : envNumber('OB_RENDER_BUDGET_SEC', 80, 0, 3600) * 1000;
   const segFiles = windows.map(w => path.join(renderDir, `v-${segmentKey(w)}.mp4`));
   let rendered = 0;
   let lastSegMs = 0;

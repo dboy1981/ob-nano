@@ -10,10 +10,8 @@ function parseIntervals(stderr, startRe, endRe, totalDur) {
   let pendingStart = null;
   for (const line of String(stderr || '').split('\n')) {
     const ms = startRe.exec(line);
-    if (ms) {
-      pendingStart = Number(ms[1]);
-      continue;
-    }
+    // blackdetect prints start and end on the same line.
+    if (ms) pendingStart = Number(ms[1]);
     const me = endRe.exec(line);
     if (me) {
       const end = Number(me[1]);

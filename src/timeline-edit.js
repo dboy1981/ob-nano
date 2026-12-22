@@ -342,14 +342,14 @@ function snapshot(h, rev, text) {
   if (!fs.existsSync(file)) atomicWriteFile(file, text);
 }
 
-async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra = {} }) {
+async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra = {}, limit = 60 }) {
   const { items, total } = await layout(tl, sourceInfo);
   const pos = log.lastIndexOf(rev);
   return {
     rev,
     duration: round(total),
     clipCount: items.length,
-    clips: items.slice(0, 60).map(it => ({
+    clips: items.slice(0, limit).map(it => ({
       n: it.index + 1,
       id: it.clip.id,
       start: round(it.start),
@@ -362,7 +362,7 @@ async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra =
       ...(it.clip.locked ? { locked: true } : {}),
       ...(it.clip.dialogue ? { dialogue: it.clip.dialogue } : {})
     })),
-    ...(items.length > 60 ? { truncated: items.length - 60 } : {}),
+    ...(items.length > limit ? { truncated: items.length - limit } : {}),
     canUndo: pos > 0,
     canRedo: pos >= 0 && pos < log.length - 1,
     warnings,
@@ -371,6 +371,7 @@ async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra =
 }
 
 export async function editTimeline(input = {}) {
+  const limit = input.detail === 'summary' ? Infinity : 60;
   const ops = input.ops;
   need(Array.isArray(ops), 'ops 必须是数组；传 [] 只读取当前时间线');
   need(ops.length <= MAX_OPS, `一次最多 ${MAX_OPS} 条操作`);
@@ -397,7 +398,7 @@ export async function editTimeline(input = {}) {
   let log = h ? loadLog(h) : [];
   const warnings = [];
 
-  if (!ops.length) return summarize(tl, sourceInfo, { rev, log });
+  if (!ops.length) return summarize(tl, sourceInfo, { limit, rev, log });
 
   // Undo / redo move along the saved version log without creating new entries.
   if (ops.length === 1 && (ops[0]?.op === 'undo' || ops[0]?.op === 'redo')) {
@@ -412,7 +413,7 @@ export async function editTimeline(input = {}) {
     need(fs.existsSync(snap), `历史版本 ${targetRev} 已被清理（.ob-cache 可随时删除）`);
     const restored = fs.readFileSync(snap, 'utf8');
     atomicWriteFile(timelineAbs, restored);
-    return summarize(JSON.parse(restored), sourceInfo, { rev: targetRev, log, extra: { previousRev: rev, changed: true } });
+    return summarize(JSON.parse(restored), sourceInfo, { limit, rev: targetRev, log, extra: { previousRev: rev, changed: true } });
   }
   need(!ops.some(o => o?.op === 'undo' || o?.op === 'redo'), 'undo/redo 须单独提交');
 
@@ -439,10 +440,10 @@ export async function editTimeline(input = {}) {
   }
   const nextText = serialize(next);
   const nextRev = revisionOf(nextText);
-  if (nextRev === rev) return summarize(tl, sourceInfo, { rev, warnings, log, extra: { changed: false } });
+  if (nextRev === rev) return summarize(tl, sourceInfo, { limit, rev, warnings, log, extra: { changed: false } });
 
   if (!timelineAbs) {
-    return { ...(await summarize(next, sourceInfo, { rev: nextRev, warnings })), changed: true, previousRev: rev, timeline: next };
+    return { ...(await summarize(next, sourceInfo, { limit, rev: nextRev, warnings })), changed: true, previousRev: rev, timeline: next };
   }
 
   // Record the version being replaced, drop any redo branch, then append the new one.
@@ -456,5 +457,5 @@ export async function editTimeline(input = {}) {
   snapshot(h, nextRev, nextText);
   atomicWriteFile(timelineAbs, nextText);
   writeJsonCache(h.log, { revs: log });
-  return summarize(next, sourceInfo, { rev: nextRev, warnings, log, extra: { previousRev: rev, changed: true } });
+  return summarize(next, sourceInfo, { limit, rev: nextRev, warnings, log, extra: { previousRev: rev, changed: true } });
 }

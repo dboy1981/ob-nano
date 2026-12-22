@@ -91,6 +91,13 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   const sysIdx = await waitReply(3);
   assert.ok(sysIdx.result.structuredContent.count >= 4);
   assert.ok(sysIdx.result.structuredContent.pages.every(p => p.scope === 'system' && p.readOnly === true));
+  const shotsPath = path.join(tmpWiki, 'shots.json');
+  fs.writeFileSync(shotsPath, JSON.stringify([{ action: 'walk' }]));
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ob_compile', arguments: { shotsPath, detail: 'summary' } } }) + '\n');
+  const { result } = await waitReply(4);
+  assert.equal(result.structuredContent.shotCount, 1);
+  assert.ok(fs.existsSync(result.structuredContent.reportPath));
+  assert.ok(!result.structuredContent.compiled);
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
@@ -104,6 +111,10 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.equal(registered[0].id, 'ob-nano');
   assert.equal(registered[0].config.transport, 'stdio');
   assert.ok(registered[0].config.args.some(a => a.endsWith('bin/ob-nano.js')));
+  const { command, args } = registered[0].config;
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n';
+  const reply = JSON.parse(execFileSync(command, args, { input, encoding: 'utf8' }));
+  assert.deepEqual(reply.result.tools, TOOLS);
 });
 
 test('品牌标志：README 引用的 SVG 存在，插件图标为 512×512 PNG', () => {

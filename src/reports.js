@@ -1,0 +1,82 @@
+// Opt-in local snapshots. Reads are limited to named arrays in content-addressed reports.
+import fs from 'node:fs';
+import path from 'node:path';
+import { hashKey, writeJsonCache } from './cache.js';
+import { detectSecrets, need, resolveSafePath } from './security.js';
+
+const SECTIONS = new Set(['compiled', 'waves', 'errors', 'warnings', 'items', 'issues', 'script',
+  'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks']);
+const MAX_BYTES = 32 * 1024 * 1024;
+
+function reportDir(base, create) {
+  let dir = resolveSafePath(base, { mustExist: true });
+  need(!fs.realpathSync(dir).split(path.sep).includes('system-wiki'), '系统 Wiki 禁止写入报告');
+  for (const part of ['.ob-cache', 'reports']) {
+    dir = resolveSafePath(path.join(dir, part));
+    if (create && !fs.existsSync(dir)) fs.mkdirSync(dir, { mode: 0o700 });
+    need(fs.lstatSync(dir).isDirectory(), '报告目录不允许符号链接');
+  }
+  return dir;
+}
+
+export function readReport({ reportPath, section, id, offset = 0, limit = 1 }) {
+  need(SECTIONS.has(section), '请指定有效的报告 section');
+  need(Number.isSafeInteger(offset) && offset >= 0 && Number.isInteger(limit) && limit > 0 && limit <= 24,
+    'offset 须为非负整数，limit 须为 1–24');
+  const file = resolveSafePath(reportPath, { mustExist: true });
+  const name = path.basename(file);
+  need(/^ob_(compile|inspect|render)-[a-f0-9]{32}\.json$/.test(name), '无效的报告文件名');
+  const base = path.resolve(path.dirname(file), '../..');
+  need(path.dirname(file) === reportDir(base, false), '只允许读取 .ob-cache/reports 下的报告');
+  const st = fs.lstatSync(file);
+  need(st.isFile() && st.size <= MAX_BYTES, '无效或过大的报告');
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch { need(false, '无法解析报告'); }
+  need(name.endsWith('-' + hashKey(data, 32) + '.json'), '报告校验失败');
+  need(Array.isArray(data?.[section]), '报告中无此列表');
+  const rows = id === undefined ? data[section] : data[section].filter(row => row?.id === id);
+  const items = rows.slice(offset, offset + limit);
+  return { section, total: rows.length, offset, items, more: offset + items.length < rows.length };
+}
+
+function summarize(data) {
+  if (data.compiled) {
+    const { ok, shotCount, tierSummary, targetModel, aspect, errors, warnings, waves } = data;
+    return { ok, shotCount, tierSummary, targetModel, aspect, errors: errors.length, warnings: warnings.length, waveCount: waves.length };
+  }
+  if (data.mode === 'cut_review') {
+    const { mode, score, duration, clipCount, counts, suggestedOps, transcriptsMissing } = data;
+    return { mode, score, duration, clipCount, counts, suggestedOps: suggestedOps.length, transcriptsMissing: transcriptsMissing?.length || 0 };
+  }
+  if (data.items) {
+    const { contactSheet, summary, items } = data;
+    const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
+    return { contactSheet, summary, flagged };
+  }
+  const { clips, timeline, checks, warnings, qcWarnings, ...rest } = data;
+  return { ...rest, ...(checks && { checked: checks.length,
+    flaggedChecks: checks.filter(check => check.issues.length > 0).length }),
+    ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };
+}
+
+export function reportResult(tool, args, data) {
+  if (args.detail !== 'summary' || data.pending) return data;
+  const summary = summarize(data);
+  const src = tool === 'ob_inspect' ? (args.inputs?.[0]?.path || args.path)
+    : tool === 'ob_compile' ? (args.timelinePath || args.shotsPath)
+    : (args.timelinePath || data.outputPath);
+  const text = JSON.stringify(data);
+  // A failed cache write must not invite a retry of a committed edit or completed render.
+  if (detectSecrets(text)) return { ...summary, reportError: 'SECRET_BLOCKED' };
+  if (Buffer.byteLength(text) + 1 > MAX_BYTES) return { ...summary, reportError: 'REPORT_TOO_LARGE' };
+  try {
+    const dir = reportDir(src ? path.dirname(resolveSafePath(src)) : process.cwd(), true);
+    const file = path.join(dir, tool + '-' + hashKey(data, 32) + '.json');
+    if (fs.existsSync(file)) need(fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8') === text + '\n', '报告冲突');
+    else writeJsonCache(file, data);
+    return { ...summary, reportPath: file };
+  } catch {
+    return { ...summary, reportError: 'REPORT_UNAVAILABLE' };
+  }
+}

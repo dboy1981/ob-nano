@@ -12,7 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectEnv } from '../src/ffmpeg.js';
 import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
-import { handleRpcMessage } from '../src/mcp-server.js';
+import { need, resolveSafePath } from '../src/security.js';
+import { callTool, handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from '../src/wiki.js';
 
@@ -45,6 +46,7 @@ function usage() {
 
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
+  ob-nano call <tool> <args.json> [--finish]      Run one tool (finish: foreground render without segment yields)
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
   ob-nano host config <client>                   Print MCP client config
   ob-nano host setup <client> [--file <path>]    Merge MCP config safely with backup
@@ -69,6 +71,19 @@ async function main() {
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
     usage();
+    return;
+  }
+
+  if (cmd === 'call') {
+    const [, tool, file, flag] = argv;
+    const finish = flag === '--finish';
+    need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json> [--finish]');
+    const args = JSON.parse(fs.readFileSync(resolveSafePath(file, { mustExist: true }), 'utf8'));
+    need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');
+    if (finish) args.finish = true;
+    const data = await callTool(tool, args);
+    console.log(JSON.stringify(data));
+    if (data.ok === false) process.exitCode = 1;
     return;
   }
 

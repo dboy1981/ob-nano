@@ -25,6 +25,28 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
 
+## 长视频制作与精简回执
+
+`ob_compile`、`ob_inspect` 和 `ob_render` 支持 `detail:"summary"`。省略或传 `"full"` 保留原回执。优先传文件路径。摘要包含计数、异常位置或交付路径，明细保存在项目的 `.ob-cache/reports/`。按以下顺序传入工具参数。
+
+1. 给 `ob_compile` 传 `{"shotsPath":"shots.json","detail":"summary"}`。
+2. 继续用 `ob_compile` 读取任一工具的报告。将 `reportPath` 换成上一步返回值，例如 `{"reportPath":"…","section":"compiled","id":"s17"}`。批量质检的 `flagged` 是从 0 开始的异常位置，用 `section:"items"` 和 `offset` 定位。每页默认 1 条，`limit` 最多 24 条。可选列表见 [工作流](skills/ob-nano/SKILL.md)。
+3. 编辑时传 `timelinePath` 和 `expect` 保护版本。内联编辑需用完整回执。若有 `reportError`，请核对操作结果，已保存的修改不能盲目重放。
+
+把以下参数保存为 `render-args.json`，交给 `ob_render` 或运行前台 CLI。工具参数中的相对路径以进程工作目录为准，时间线内的相对路径以时间线所在目录为准。
+
+```json
+{"timelinePath":"timeline.json","detail":"summary","pipeline":["inspect","safe_fix","reinspect","render","verify"]}
+```
+
+```sh
+node bin/ob-nano.js call ob_render render-args.json --finish
+```
+
+固定流程检查整段源素材，自动裁切仅适用于无声、未锁定且无复杂同步关系的简单镜头。临时副本复检通过后只在本次渲染中套用裁切，保留原片和时间线。硬失败或需人工判断时返回 `phase:"review"`，停止渲染。已质检的时间线可省略 `pipeline` 直接渲染。
+
+只在 `pending:true` 时续调。续调会重新质检，已完成的渲染分段会复用。长任务可用 `--finish` 或允许长调用的 MCP 宿主中的 `finish:true`，跳过分段主动让出，仍受宿主及 FFmpeg 超时限制。报告可能含台词和路径，请勿分享缓存目录。省下的模型费用需根据宿主实际用量核算。
+
 ## 快速开始
 
 在存放素材的那台电脑上选择客户端。无论哪种方式，这台电脑都需要装好 **FFmpeg / ffprobe**。

@@ -7,9 +7,10 @@ import { inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
-import { renderTimeline } from './render.js';
+import { runRender } from './pipeline.js';
+import { readReport, reportResult } from './reports.js';
 import { reviewCut } from './cut-review.js';
-import { NanoError } from './security.js';
+import { NanoError, need } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { WIKI_CATEGORIES, defaultSystemWikiDir, defaultUserWikiDir, runWiki } from './wiki.js';
 
@@ -18,15 +19,17 @@ const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
+const detail = { enum: ['full', 'summary'] };
+
 export const TOOLS = Object.freeze([
   {
     name: 'ob_env',
-    description: 'Probe local FFmpeg/ffprobe, hardware encoder, wikiDir, and optional whisper/chrome/TTS capabilities.',
+    description: 'Probe FFmpeg, hardware, wiki, Whisper, Chrome and TTS.',
     inputSchema: { type: 'object', properties: {} }
   },
   {
     name: 'ob_wiki',
-    description: 'Lightweight local grep + LLM wiki memory: read-only packaged system-wiki + writable user (~/.ob-nano/wiki) & project (.ob-wiki) layers. Plain Markdown, blocks secrets.',
+    description: 'Local Markdown memory. System read-only, user/project writable. No secrets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -53,10 +56,16 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts in words/sentences, pauses, fillers, stutters, retakes, flash frames, repeats; uses cached ob_inspect transcripts) + script + suggestedOps for ob_render.',
+    description: 'Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). detail=summary saves report. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit.',
     inputSchema: {
       type: 'object',
       properties: {
+        detail,
+        reportPath: { type: 'string' },
+        section: { type: 'string' },
+        id: { type: 'string' },
+        offset: { type: 'integer' },
+        limit: { type: 'integer' },
         shots: { type: 'array' },
         shotsPath: { type: 'string' },
         timelinePath: { type: 'string' },
@@ -73,10 +82,11 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_inspect',
-    description: 'Batch L1 deterministic video/image/audio QC (decode/black/flicker/freeze/LUFS) -> ok/auto_trim/hard_fail + 1-image contact sheet. Optional whisper.cpp transcript with sentence timestamps (words in transcriptPath, cached).',
+    description: 'Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets.',
     inputSchema: {
       type: 'object',
       properties: {
+        detail,
         inputs: { type: 'array' },
         path: { type: 'string' },
         id: { type: 'string' },
@@ -89,7 +99,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_frame',
-    description: 'Extract: tail frame, timed/cropped frames, 24kHz voice, grid slice, A/B pair, cut seam. Analyze: scenes (shot cuts), similar (src@times[0] in compareSrc file/dir), sync (compareSrc audio offset).',
+    description: 'Extract tail/timed frames, 24kHz audio, grids, seam, scene cuts. similar finds src@times[0] in compareSrc file/dir. sync measures audio offset.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -110,7 +120,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_fix',
-    description: 'Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice with audioMaster, speed, zoomEnd, colorRef). Never overwrites src.',
+    description: 'Repair a copy: autoTrim, cuts, cross-take splice with audioMaster, speed, zoom, color match. Never overwrites src.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -130,7 +140,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_synth',
-    description: 'Zero-API local synthesis: 2.5D motion clip, Chrome HTML card, animatic, offline TTS, procedural score, or SFX.',
+    description: 'Local animation, HTML, TTS, score and SFX.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -157,12 +167,15 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. Transitions, fit, motion, speed ramps, texts, grade/LUT, J/L-cut, -16 LUFS + ducking, SRT/ASS, NLE export (fields: skill ob-nano-timeline). ops (no render): [] reads clips+rev; edits by output seconds / clip n (1-based): cut{start,end} split{at} move{clip,to} set{clip,...fields|start,end} set_all slip{clip,delta} retime{factor} copy remove insert{clip,to} settings undo redo. expect=rev guards concurrent edits.',
+    description: 'Segment render + verify. preview=540p. Retry only pending:true. finish=true runs to completion if host permits long calls. Optional pipeline: inspect,safe_fix,reinspect,render,verify. ops edits instead ([] reads clips+rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
+        detail,
+        pipeline: { type: 'array', items: { type: 'string' } },
+        finish: { type: 'boolean' },
         dryRun: { type: 'boolean' },
         preview: { type: 'boolean' },
         ops: { type: 'array', items: { type: 'object' } },
@@ -180,7 +193,7 @@ const HANDLERS = {
   ob_frame: args => extractFrame(args),
   ob_fix: args => fixClip(args),
   ob_synth: args => synthesizeLocal(args),
-  ob_render: args => renderTimeline(args)
+  ob_render: runRender
 };
 
 function loadSkillCatalog() {
@@ -195,10 +208,18 @@ function loadSkillCatalog() {
 
 export async function callTool(name, args = {}) {
   const fn = HANDLERS[name];
-  if (!fn) {
+  if (!Object.hasOwn(HANDLERS, name)) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
-  return await fn(args || {});
+  args ??= {};
+  if (name === 'ob_compile' && args.reportPath !== undefined) return readReport(args);
+  if (!['ob_compile', 'ob_inspect', 'ob_render'].includes(name)) return fn(args);
+  need(args.detail === undefined || ['summary', 'full'].includes(args.detail), 'detail 须为 summary 或 full');
+  if (args.detail === 'summary' && name === 'ob_render' && args.ops !== undefined) {
+    need(args.timelinePath, '摘要编辑须提供 timelinePath，内联编辑请使用 full');
+  }
+  const result = await fn(args);
+  return reportResult(name, args, result);
 }
 
 export async function handleRpcMessage(msg) {
@@ -227,7 +248,7 @@ export async function handleRpcMessage(msg) {
           resources: { listChanged: false }
         },
         serverInfo: { name: 'ob-nano', version: PKG.version },
-        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Call ob_wiki(action="index") to recall preferences/configs/production logs, then use ob_compile -> ob_inspect -> ob_frame/ob_fix/ob_synth -> ob_render.'
+        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. Read only needed report sections via ob_compile. See ob-nano://skills/ob-nano.'
       }
     };
   }

@@ -3,28 +3,28 @@
   "description": "Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.",
   "tools": {
     "ob_env": {
-      "description": "Probe local FFmpeg/ffprobe, hardware encoder, wikiDir, and optional whisper/chrome/TTS capabilities."
+      "description": "Probe FFmpeg, hardware, wiki, Whisper, Chrome and TTS."
     },
     "ob_wiki": {
-      "description": "Lightweight local grep + LLM wiki memory: read-only packaged system-wiki + writable user (~/.ob-nano/wiki) & project (.ob-wiki) layers. Plain Markdown, blocks secrets."
+      "description": "Local Markdown memory. System read-only, user/project writable. No secrets."
     },
     "ob_compile": {
-      "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts in words/sentences, pauses, fillers, stutters, retakes, flash frames, repeats; uses cached ob_inspect transcripts) + script + suggestedOps for ob_render."
+      "description": "Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). detail=summary saves report. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit."
     },
     "ob_inspect": {
-      "description": "Batch L1 deterministic video/image/audio QC (decode/black/flicker/freeze/LUFS) -> ok/auto_trim/hard_fail + 1-image contact sheet. Optional whisper.cpp transcript with sentence timestamps (words in transcriptPath, cached)."
+      "description": "Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets."
     },
     "ob_frame": {
-      "description": "Extract: tail frame, timed/cropped frames, 24kHz voice, grid slice, A/B pair, cut seam. Analyze: scenes (shot cuts), similar (src@times[0] in compareSrc file/dir), sync (compareSrc audio offset)."
+      "description": "Extract tail/timed frames, 24kHz audio, grids, seam, scene cuts. similar finds src@times[0] in compareSrc file/dir. sync measures audio offset."
     },
     "ob_fix": {
-      "description": "Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice with audioMaster, speed, zoomEnd, colorRef). Never overwrites src."
+      "description": "Repair a copy: autoTrim, cuts, cross-take splice with audioMaster, speed, zoom, color match. Never overwrites src."
     },
     "ob_synth": {
-      "description": "Zero-API local synthesis: 2.5D motion clip, Chrome HTML card, animatic, offline TTS, procedural score, or SFX."
+      "description": "Local animation, HTML, TTS, score and SFX."
     },
     "ob_render": {
-      "description": "Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. Transitions, fit, motion, speed ramps, texts, grade/LUT, J/L-cut, -16 LUFS + ducking, SRT/ASS, NLE export (fields: skill ob-nano-timeline). ops (no render): [] reads clips+rev; edits by output seconds / clip n (1-based): cut{start,end} split{at} move{clip,to} set{clip,...fields|start,end} set_all slip{clip,delta} retime{factor} copy remove insert{clip,to} settings undo redo. expect=rev guards concurrent edits."
+      "description": "Segment render + verify. preview=540p. Retry only pending:true. finish=true runs to completion if host permits long calls. Optional pipeline: inspect,safe_fix,reinspect,render,verify. ops edits instead ([] reads clips+rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline."
     }
   }
 }

@@ -34,17 +34,19 @@ function isWithin(candidate, root) {
 }
 
 function realOrResolved(target) {
-  const resolved = path.resolve(target);
-  try {
-    return fs.realpathSync(resolved);
-  } catch {
-    const parent = path.dirname(resolved);
-    if (parent !== resolved) {
-      try {
-        return path.join(fs.realpathSync(parent), path.basename(resolved));
-      } catch {}
+  // A new cache tree can be several levels below a symlink (including macOS /var).
+  // Resolve the nearest existing ancestor before checking the sandbox boundary.
+  let current = path.resolve(target);
+  const suffix = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...suffix);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target);
+      suffix.unshift(path.basename(current));
+      current = parent;
     }
-    return resolved;
   }
 }
 

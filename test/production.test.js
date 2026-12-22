@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { runFfmpeg } from '../src/ffmpeg.js';
+
+const bin = path.resolve('bin/ob-nano.js');
+const pipeline = ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'];
+
+function project(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 制作 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, OB_ROOTS: dir, OB_RENDER_SEGMENT_SEC: '0.6', OB_RENDER_BUDGET_SEC: '0' };
+  const options = { cwd: dir, env, encoding: 'utf8', timeout: 90000 };
+  const write = (name, value) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, JSON.stringify(value));
+    return file;
+  };
+  // A fresh server for each invocation also proves no session state is needed.
+  const rpc = (name, args, framed = false, failed = false) => {
+    const json = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const input = framed ? 'Content-Length: ' + Buffer.byteLength(json) + '\r\n\r\n' + json : json + '\n';
+    const raw = execFileSync(process.execPath, [bin, 'mcp'], { ...options, input });
+    const { result } = JSON.parse(framed ? raw.split('\r\n\r\n')[1] : raw);
+    assert.equal(Boolean(result.isError), failed, result.content[0].text.slice(0, 300));
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+    return result.structuredContent;
+  };
+  return { dir, write, rpc, options };
+}
+
+test('60 镜头双帧 MCP：兼容完整回执，摘要、分页、跨进程回读与 CLI 一致', t => {
+  const { dir, write, rpc, options } = project(t);
+  const shots = Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, duration: 4, action: '陈默翻开泛黄卷宗，抬头望向窗外', line: '这份记录被人改过。' }));
+  const shotsPath = write('分镜.json', shots);
+  const full = rpc('ob_compile', { shotsPath });
+  assert.deepEqual(full, rpc('ob_compile', { shotsPath, detail: 'full' }));
+  assert.ok(!fs.existsSync(path.join(dir, '.ob-cache')));
+  const summary = rpc('ob_compile', { shotsPath, detail: 'summary' }, true);
+  assert.equal(summary.shotCount, 60);
+  const bytes = obj => Buffer.byteLength(JSON.stringify(obj));
+  assert.ok(bytes(summary) < bytes(full) * 0.05);
+  assert.deepEqual(JSON.parse(fs.readFileSync(summary.reportPath)), full);
+  const query = { reportPath: summary.reportPath, section: 'compiled' };
+  assert.deepEqual(rpc('ob_compile', { ...query, id: 's17' }).items, [full.compiled[17]]);
+  const page = rpc('ob_compile', { ...query, offset: 58, limit: 4 }, true);
+  assert.deepEqual(page.items, full.compiled.slice(58));
+  assert.equal(page.more, false);
+  const cli = execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('args.json', query)], options);
+  assert.deepEqual(JSON.parse(cli).items, [full.compiled[0]]);
+  for (const bad of [{ limit: 25 }, { offset: -1 }, { section: '__proto__' }, { reportPath: shotsPath }]) {
+    assert.equal(rpc('ob_compile', { ...query, ...bad }, false, true).error.code, 'INVALID');
+  }
+  fs.writeFileSync(summary.reportPath, '{"compiled":["changed"]}');
+  assert.equal(rpc('ob_compile', query, false, true).error.code, 'INVALID');
+  fs.unlinkSync(summary.reportPath);
+  fs.symlinkSync(shotsPath, summary.reportPath);
+  assert.equal(rpc('ob_compile', query, true, true).error.code, 'INVALID');
+  assert.deepEqual(JSON.parse(fs.readFileSync(shotsPath)), shots);
+});
+
+test('报告拒绝凭据、越界路径与符号链接，不回显敏感文本', t => {
+  const { dir, write, rpc } = project(t);
+  const shotsPath = write('分镜.json', [{ action: 'sk-' + 'a'.repeat(36) }]);
+  const summary = rpc('ob_compile', { shotsPath, detail: 'summary' });
+  assert.equal(summary.reportError, 'SECRET_BLOCKED');
+  assert.ok(!JSON.stringify(summary).includes('aaaa'));
+  assert.ok(!fs.existsSync(path.join(dir, '.ob-cache')));
+  const err = rpc('ob_compile', { reportPath: path.join(os.homedir(), 'outside-ob-test.json'), section: 'items' }, false, true);
+  assert.equal(err.error.code, 'FORBIDDEN');
+  fs.symlinkSync(dir, path.join(dir, '.ob-cache'), 'dir');
+  const blocked = rpc('ob_compile', { shots: [{ action: 'test' }], detail: 'summary' });
+  assert.equal(blocked.reportError, 'REPORT_UNAVAILABLE');
+  assert.ok(!fs.existsSync(path.join(dir, 'reports')));
+});
+
+async function makeVideo(file, pattern) {
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', pattern, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file]);
+}
+const output = { path: '成片.mp4', resolution: '720p', fps: 24, hwAccel: 'none' };
+
+test('批量质检、剪辑摘要和审核报告可按需读取；硬失败不渲染、不反复续调', async t => {
+  const { dir, write, rpc } = project(t);
+  const file = path.join(dir, '黑场.mp4');
+  await makeVideo(file, 'color=black:size=160x120:rate=24:duration=1.5');
+  const qc = rpc('ob_inspect', { inputs: [{ path: file, id: 'a' }, { path: file, id: 'b' }], detail: 'summary' });
+  assert.equal(qc.summary.hard_fail, 2);
+  assert.deepEqual(qc.flagged, [0, 1]);
+  assert.equal(rpc('ob_compile', { reportPath: qc.reportPath, section: 'items', id: 'b' }).items[0].verdict, 'hard_fail');
+  const timelinePath = write('timeline.json', { output, clips: [{ src: '黑场.mp4' }] });
+  const args = { timelinePath, detail: 'summary' };
+  const blocked = rpc('ob_render', { ...args, pipeline });
+  assert.equal(blocked.reason, 'SOURCE_FAILED');
+  assert.equal(blocked.pending, false);
+  assert.ok(!fs.existsSync(path.join(dir, output.path)));
+  assert.equal(rpc('ob_render', { ...args, pipeline: ['render'] }, false, true).error.code, 'INVALID');
+  const review = rpc('ob_compile', args);
+  assert.equal(review.mode, 'cut_review');
+  assert.equal(typeof review.suggestedOps, 'number');
+  assert.ok(!('script' in review));
+  const read = rpc('ob_render', { ...args, ops: [] });
+  const changed = rpc('ob_render', { ...args, ops: [{ op: 'split', at: 0.6 }], expect: read.rev });
+  assert.equal(changed.clipCount, 2);
+  assert.ok(!('clips' in changed));
+  assert.equal(rpc('ob_compile', { reportPath: changed.reportPath, section: 'clips', offset: 1 }).items[0].n, 2);
+  assert.equal(rpc('ob_render', { ...args, ops: [], expect: read.rev }, true, true).error.code, 'CONFLICT');
+});
+
+test('CLI --finish 单进程完成分段渲染，自动裁切须复检，锁定镜头交由人工判断', async t => {
+  const { dir, write, rpc, options } = project(t);
+  const src = path.join(dir, '镜头.mp4');
+  await makeVideo(src, 'testsrc2=size=160x120:rate=24:duration=2.4,tpad=start_duration=0.96:start_mode=clone');
+  const original = fs.readFileSync(src);
+  const clip = { src: '镜头.mp4' };
+  const timelinePath = write('timeline.json', { output, clips: [clip] });
+  const timeline = fs.readFileSync(timelinePath);
+  const args = { timelinePath, pipeline, detail: 'summary' };
+  const locked = write('locked.json', { output, clips: [{ ...clip, locked: true }] });
+  assert.equal(rpc('ob_render', { ...args, timelinePath: locked }).reason, 'REVIEW_TRIM');
+  const first = rpc('ob_render', args);
+  assert.equal(first.pending, true);
+  assert.ok(!('checks' in first));
+  const raw = execFileSync(process.execPath, [bin, 'call', 'ob_render', write('args.json', args), '--finish'], options);
+  const final = JSON.parse(raw);
+  assert.equal(final.done, true);
+  assert.equal(final.verified, true);
+  assert.equal(final.repaired, 1);
+  assert.ok(final.segments.reused >= 1 && final.segments.renderedThisCall > 1);
+  assert.equal(rpc('ob_compile', { reportPath: final.reportPath, section: 'checks' }).items[0].recheck, 'ok');
+  assert.deepEqual(fs.readFileSync(timelinePath), timeline);
+  assert.deepEqual(fs.readFileSync(src), original);
+});
