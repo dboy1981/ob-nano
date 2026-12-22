@@ -89,11 +89,11 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_frame',
-    description: 'Deterministic extraction: tail frame PNG, timed/cropped frames, 24kHz voice sample, grid slice (2x2/3x3), A/B pair compare, or cut seam micro-clip.',
+    description: 'Extract: tail frame, timed/cropped frames, 24kHz voice, grid slice, A/B pair, cut seam. Analyze: scenes (shot cuts), similar (src@times[0] in compareSrc file/dir), sync (compareSrc audio offset).',
     inputSchema: {
       type: 'object',
       properties: {
-        mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam'] },
+        mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync'] },
         src: { type: 'string' },
         out: { type: 'string' },
         outPaths: { type: 'array', items: { type: 'string' } },
@@ -130,7 +130,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_synth',
-    description: 'Zero-video-API local synthesis: 2.5D motion clip, headless Chrome HTML motion card, animatic, offline TTS, procedural score, or built-in SFX.',
+    description: 'Zero-API local synthesis: 2.5D motion clip, Chrome HTML card, animatic, offline TTS, procedural score, or SFX.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -157,7 +157,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. J/L-cut, dissolve, look, -16 LUFS + BGM ducking, VAD SRT/ASS, NLE export, post-flight verify. ops (no render): [] reads clips+rev; edits by output seconds / clip n (1-based): cut{start,end} split{at} move{clip,to} set{clip,...fields|start,end} set_all slip{clip,delta} retime{factor} copy remove insert{clip,to} settings undo redo. expect=rev guards concurrent edits.',
+    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. Transitions, fit, motion, speed ramps, texts, grade/LUT, J/L-cut, -16 LUFS + ducking, SRT/ASS, NLE export (fields: skill ob-nano-timeline). ops (no render): [] reads clips+rev; edits by output seconds / clip n (1-based): cut{start,end} split{at} move{clip,to} set{clip,...fields|start,end} set_all slip{clip,delta} retime{factor} copy remove insert{clip,to} settings undo redo. expect=rev guards concurrent edits.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -1,6 +1,6 @@
 ---
 name: ob-nano-timeline
-description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, colour grade and LUTs, audio, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline.
+description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, speed ramps, colour grade and LUTs, text layers, audio, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline.
 ---
 
 # OB-Nano timeline.json Reference
@@ -42,7 +42,8 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | --- | --- |
 | `src` | Video file (required); turn stills into clips with `ob_synth` first |
 | `trim` | `[in, out]` in source seconds; default the whole file |
-| `speed` | 0.25–4, constant; audio is pitch-preserved |
+| `speed` | 0.25–4, constant; audio is pitch-preserved. Multiplies `ramp` when both are set |
+| `ramp` | Speed curve (see Speed ramps) |
 | `id`, `note` | Free labels; `locked: true` protects the clip from edit ops |
 | `transitionIn` | `{ "type", "duration" }` into this clip (see Transitions) |
 | `fit` | Overrides `output.fit` for this clip |
@@ -77,6 +78,19 @@ Use transitions sparingly: hard cuts for dialogue, `dissolve` for time passing, 
 - Runs over the whole clip; `ease` is `inout` (default) or `linear`. Zoom 1 → 1 means no motion.
 - Good defaults: slow push-in `1 → 1.12` on emotional beats, `1.2 → 1` pull-out to reveal, same zoom with `x` 0.3 → 0.7 for a pan across stills.
 
+## Speed ramps
+
+```json
+"ramp": [[2.0, 1], [2.4, 0.25], [3.6, 0.25], [4.0, 2]]
+```
+
+- Points are `[source second, speed]` in the clip's source file (the same seconds `ob_inspect` reports), linear between points and constant before the first and after the last. Speed 0.1–10 after multiplying by `speed`.
+- Because points use source seconds, `trim`, `split`, `cut` and `slip` keep the curve where it was.
+- Every output frame shows the source frame at its exact mapped time, also across render segments.
+- Audio follows the curve like tape: pitch drops in slow motion and rises when fast, and stays locked to the picture. For speech you want to keep natural, use a constant `speed`; or set `audio.mode` to `mute` and lay music or effects over the ramp.
+- Typical: normal speed into the action, a short ramp down to 0.2–0.3 for the hit, ramp up to 1.5–2 out of it.
+- NLE exports carry a ramped clip at its average speed.
+
 ## Colour (look)
 
 Timeline-level `look` applies to the whole cut after per-clip looks:
@@ -90,6 +104,35 @@ Timeline-level `look` applies to the whole cut after per-clip looks:
 - `adjust`: `exposure` −1…1, `contrast` 0.5–2, `saturation` 0–3 (0 = black and white), `gamma` 0.5–2, `temperature` 2000–12000 K (lower is warmer).
 - `grain` 1–20 and `vignette` exist only at timeline level.
 - A clip's `look` takes `grade`, `lut` and `adjust`; use it to match shots from different cameras before the global grade.
+
+## Text layers (texts)
+
+Top-level `texts` place titles and graphics in output seconds, above the colour grade and below subtitles:
+
+```json
+"texts": [
+  { "text": "第一集 · 重逢", "start": 0.3, "end": 2.8, "style": "title" },
+  { "text": "三年后，她回来了", "start": 0.7, "end": 2.8, "style": "subtitle", "animation": "slide_up" },
+  { "text": "林夏\n金牌律师", "start": 3, "end": 6, "style": "lower_third" },
+  { "text": "独家", "start": 0, "end": 60, "style": "tag" },
+  { "text": "太离谱了！", "start": 9.2, "end": 11, "style": "huazi", "x": 0.5, "y": 0.3 }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `text` | Text; `\n` starts a new line (in `lower_third` the first line is the name, the rest a smaller role line) |
+| `start`, `end` | Output seconds; `end` defaults to `start + 3` |
+| `style` | `title` (big centred), `subtitle` (line under a title), `lower_third` (name bar, bottom left), `tag` (corner badge, top right), `huazi` (bold stroked 花字), `plain` (default) |
+| `position` | `center`, `top`, `bottom`, `top_left`, `top_right`, `bottom_left`, `bottom_right`; or `x`/`y` 0–1 for the centre point |
+| `animation` | `fade` (default), `slide_up`, `none`; `fade` sets the seconds (default 0.3) |
+| `size` | Font size in output pixels (default scales with the frame) |
+| `color`, `bg`, `accent`, `font`, `rotate` | Text colour, box colour, accent (lower-third bar, 花字 shadow, tag box), font family, rotation −45–45° |
+| `html` | Instead of `text`: your own HTML laid out on the full frame |
+
+- Needs Chrome or Chromium (`ob_env` reports it; set `OB_NANO_CHROME` if it is installed elsewhere). Without it the render still finishes and warns that texts were skipped.
+- Keep titles clear of the subtitle area (bottom 20%) and corner tags small; one `huazi` per beat is plenty.
+- `cut` ops move and trim text layers with the cut; replace them all with `{ "op": "settings", "texts": [...] }`.
 
 ## audio (timeline)
 
@@ -124,7 +167,7 @@ Timeline-level `look` applies to the whole cut after per-clip looks:
 - `{ "op": "set_all", "src"?, "speed" | "transitionIn" | "audio" | "locked" | "fit" | "motion" | "look" }` on every unlocked clip (optionally only those from `src`)
 - `{ "op": "slip", "clip", "delta" | "start" }` move the trim window, keeping length
 - `{ "op": "retime", "factor" }` multiply every unlocked clip's speed
-- `{ "op": "settings", "output" | "look" | "audio" | "subtitles" | "sfx": {...} }` merge project settings
+- `{ "op": "settings", "output" | "look" | "audio" | "subtitles": {...} }` merge project settings; `"sfx"` / `"texts": [...]` replace the list
 - `{ "op": "undo" }`, `{ "op": "redo" }` (alone in a batch)
 
 `ops: []` just reads the timeline. `ob_compile(timelinePath)` reviews the cut and returns `suggestedOps` in this format.

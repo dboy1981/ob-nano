@@ -4,6 +4,9 @@ import path from 'node:path';
 import { editTimeline } from './timeline-edit.js';
 import { FIT_MODES, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
+import { clipTiming } from './timemap.js';
+import { writeVarispeedWav } from './varispeed.js';
+import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
 import { exportNle } from './nle-export.js';
@@ -159,9 +162,13 @@ function piecesForWindow(win, clips, fps) {
 
 function pieceSource(p, c, fps) {
   return {
-    from: Math.max(0, c.trimStart + p.localFrom * c.speed),
-    to: Math.min(c.trimEnd, c.trimStart + (p.localFrom + p.frames / fps) * c.speed)
+    from: Math.max(0, c.map.src(p.localFrom)),
+    to: Math.min(c.trimEnd, c.map.src(p.localFrom + p.frames / fps))
   };
+}
+
+function windowTexts(texts, win) {
+  return texts.filter(t => t.end > win.start + 1e-3 && t.start < win.end - 1e-3);
 }
 
 function windowCues(cues, win) {
@@ -216,11 +223,11 @@ async function encodeWindow(win, ctx, encoder, outFile) {
       const p = pieces[k];
       const c = clips[p.clip];
       const { from: srcFrom, to: srcTo } = pieceSource(p, c, fps);
-      const margin = c.speed / fps;
+      const margin = 2 * Math.max(c.map.speedAt(srcFrom), c.map.speedAt(srcTo)) / fps;
       const vIn = addInput(c.absSrc);
       // Keep a frame of margin either side; timestamps are relative to the exact sample time, so
       // fps picks the source frame nearest to each output frame.
-      parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts=(PTS-${srcFrom.toFixed(6)}/TB)/${c.speed.toFixed(4)}[pre${k}]`);
+      parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
       parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`));
       const vf = [
         `fps=${fps}:start_time=0`,
@@ -282,6 +289,37 @@ async function encodeWindow(win, ctx, encoder, outFile) {
     if (Number(look.grain) > 0) post.push(`noise=alls=${Math.max(1, Math.min(20, Math.round(Number(look.grain))))}:allf=t+u`);
     if (look.vignette) post.push('vignette=angle=PI/5');
 
+    // Text layers sit above the grade (titles are not colour-graded) and below subtitles.
+    const wTexts = windowTexts(ctx.texts, win);
+    if (wTexts.length) {
+      let tN = 0;
+      for (const t of wTexts) {
+        const png = await textPng(t, width, height, ctx.textDir);
+        if (!png) continue;
+        if (post.length) {
+          parts.push(`[${cur}]${post.join(',')}[vlook]`);
+          cur = 'vlook';
+          post.length = 0;
+        }
+        const dur = t.end - t.start;
+        const s = t.start - win.start;
+        const skip = Math.max(0, -s);
+        const tIn = addInput(png, ['-loop', '1', '-framerate', String(fps), '-t', dur.toFixed(4)]);
+        const fades = t.fade > 0
+          ? `,fade=t=in:st=0:d=${t.fade.toFixed(3)}:alpha=1,fade=t=out:st=${(dur - t.fade).toFixed(3)}:d=${t.fade.toFixed(3)}:alpha=1`
+          : '';
+        parts.push(`[${tIn}:v]format=rgba${fades},trim=start=${skip.toFixed(4)},setpts=PTS-STARTPTS+${Math.max(0, s).toFixed(4)}/TB[tx${tN}]`);
+        const rise = Math.round(Math.min(width, height) * 0.04);
+        const y = t.animation === 'slide_up'
+          ? `'if(lt(t,${(s + t.fade).toFixed(4)}),${rise}*(${(s + t.fade).toFixed(4)}-t)/${t.fade.toFixed(4)},0)'`
+          : '0';
+        const next = `vtx${tN}`;
+        parts.push(`[${cur}][tx${tN}]overlay=x=0:y=${y}:eof_action=pass:enable='between(t,${Math.max(0, s).toFixed(4)},${(t.end - win.start).toFixed(4)})'[${next}]`);
+        cur = next;
+        tN++;
+      }
+    }
+
     if (localCues.length) {
       if (hasAssFilter) {
         fs.writeFileSync(path.join(workDir, 'sub.ass'), formatAss(localCues, subtitle.assOptions), 'utf8');
@@ -320,6 +358,21 @@ async function encodeWindow(win, ctx, encoder, outFile) {
 }
 
 async function mixAudio(ctx, outFile) {
+  // Ramped clips get their audio pre-computed (frame-locked varispeed), then mixed like any other clip.
+  const rampWavs = {};
+  try {
+    for (const [i, c] of ctx.clips.entries()) {
+      if (!c.ramp || c.audioMode !== 'original' || !c.hasAudio) continue;
+      rampWavs[i] = await writeVarispeedWav({ absSrc: c.absSrc, trimStart: c.trimStart, trimEnd: c.trimEnd, map: c.map, duration: c.clipDuration },
+        `${outFile}.ramp${i}.wav`);
+    }
+    await mixAudioGraph({ ...ctx, rampWavs }, outFile);
+  } finally {
+    for (const f of Object.values(rampWavs)) fs.rmSync(f, { force: true });
+  }
+}
+
+async function mixAudioGraph(ctx, outFile) {
   const { clips, tl, bgmSpec, sfxList, totalDuration } = ctx;
   const inputs = [];
   const addInput = (file, extraArgs = []) => {
@@ -341,9 +394,15 @@ async function mixAudio(ctx, outFile) {
       const dIn = addInput(c.absDub, ['-vn']);
       parts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
     } else if (c.audioMode === 'original' && c.hasAudio) {
-      const aIn = addInput(c.absSrc, ['-vn']);
-      const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
-      parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
+      if (c.ramp && ctx.rampWavs?.[i]) {
+        // Speed ramp: pre-computed varispeed audio, already exactly clipDuration long.
+        const rIn = addInput(ctx.rampWavs[i]);
+        parts.push(`[${rIn}:a]atrim=end=${c.clipDuration.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
+      } else {
+        const aIn = addInput(c.absSrc, ['-vn']);
+        const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
+        parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
+      }
     } else {
       parts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
     }
@@ -464,9 +523,8 @@ export async function renderTimeline(input = {}) {
     const trimStart = Array.isArray(c.trim) ? Math.max(0, Number(c.trim[0]) || 0) : 0;
     const trimEnd = Array.isArray(c.trim) && c.trim[1] != null ? Math.min(srcDur, Number(c.trim[1])) : srcDur;
     need(trimEnd > trimStart + 0.05, `clips[${i}] trim 区间无效`);
-    const speed = c.speed != null ? Number(c.speed) : 1;
-    need(Number.isFinite(speed) && speed >= 0.25 && speed <= 4.0, `clips[${i}].speed 须在 0.25–4.0`);
-    const clipDuration = Number(((trimEnd - trimStart) / speed).toFixed(3));
+    const { speed, ramp, map } = clipTiming(c, trimStart, trimEnd, `clips[${i}]`);
+    const clipDuration = map.duration;
 
     const audioSpec = c.audio || {};
     const audioMode = audioSpec.mode || (info.audio ? 'original' : 'mute');
@@ -505,6 +563,8 @@ export async function renderTimeline(input = {}) {
       trimStart,
       trimEnd,
       speed,
+      ramp,
+      map,
       clipDuration,
       timelineStart: Number(cursor.toFixed(3)),
       transitionIn: trans,
@@ -543,6 +603,8 @@ export async function renderTimeline(input = {}) {
     });
   }
 
+  const texts = normalizeTexts(tl.texts, totalDuration);
+
   assertDistinctOutput(outPath, allInputPaths);
   const windows = planRenderWindows(resolvedClips, totalDuration, fps, {
     targetSec: envNumber('OB_RENDER_SEGMENT_SEC', 10, 0.5, 600)
@@ -562,7 +624,7 @@ export async function renderTimeline(input = {}) {
       if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
         const heard = c.audioMode === 'dub' && c.absDub
           ? { file: c.absDub, from: 0, to: c.clipDuration, speed: 1 }
-          : (c.audioMode === 'original' && c.hasAudio ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, speed: c.speed } : null);
+          : (c.audioMode === 'original' && c.hasAudio ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, map: c.map.out } : null);
         const tr = heard ? readCachedTranscript(heard.file) : null;
         if (tr) {
           const words = tr.segments.flatMap(s => s.words || []);
@@ -579,7 +641,7 @@ export async function renderTimeline(input = {}) {
           () => detectSpeechRanges(speechFile, c.sourceDuration))
         : [];
       const speechRanges = ranges
-        .map(([s, e]) => [Math.max(0, (s - c.trimStart) / c.speed), Math.min(c.clipDuration, (e - c.trimStart) / c.speed)])
+        .map(([s, e]) => [Math.max(0, c.map.out(Math.max(s, c.trimStart))), Math.min(c.clipDuration, c.map.out(Math.min(e, c.trimEnd)))])
         .filter(([s, e]) => e > s + 0.08);
       allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, { maxChars }));
     }
@@ -596,6 +658,7 @@ export async function renderTimeline(input = {}) {
       segments: windows.length,
       hasBgm: Boolean(bgmSpec),
       sfxCount: sfxList.length,
+      textCount: texts.length,
       dialogueClips: resolvedClips.filter(c => c.dialogue).length,
       transcriptClips,
       cueCount: allCues.length,
@@ -635,8 +698,10 @@ export async function renderTimeline(input = {}) {
   const ctx = {
     voiceChain,
     clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
-    look: timelineLook, subtitle, cues: allCues, hasAssFilter
+    look: timelineLook, subtitle, cues: allCues, hasAssFilter,
+    texts, textDir: path.join(renderDir, 'text')
   };
+  if (texts.length && !locateTools().chrome) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
   const fp = file => fileFingerprint(file);
   const segmentKey = win => hashKey({
     v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames,
@@ -646,12 +711,13 @@ export async function renderTimeline(input = {}) {
       const src = pieceSource(p, c, fps);
       return {
         src: fp(c.absSrc), from: Number(src.from.toFixed(6)), frames: p.frames, to: Number(src.to.toFixed(4)),
-        speed: c.speed, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
+        speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
         dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, motion: c.motion ? { ...c.motion, from: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
         look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y }))
       };
     }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
+    texts: windowTexts(texts, win).map(t => ({ html: hashKey(textHtml(t, width, height), 16), s: Number((t.start - win.start).toFixed(4)), e: Number((t.end - win.start).toFixed(4)), a: t.animation, f: t.fade })),
     sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
   });
 
@@ -705,7 +771,7 @@ export async function renderTimeline(input = {}) {
   // Audio: one fast audio-only pass, cached by everything that affects the mix.
   const audioKey = hashKey({
     v: RENDER_CACHE_VERSION, total: totalDuration,
-    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
+    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
     audio: tl.audio || null,
     bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking } : null,
     sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))

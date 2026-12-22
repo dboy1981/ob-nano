@@ -103,7 +103,7 @@ export async function reviewCut(input = {}) {
   const fixes = [];
   const missing = new Set();
   const spoken = [];
-  const toOut = (it, srcT) => round(it.start + (srcT - it.a) / it.speed);
+  const toOut = (it, srcT) => round(it.start + it.map.out(srcT));
   const add = (severity, code, it, at, msg, fix) => {
     const issue = { severity, code, clip: it.index + 1, at: round(at), src: path.basename(it.clip.src), msg, ...(fix ? { fix } : {}) };
     issues.push(issue);
@@ -176,7 +176,7 @@ export async function reviewCut(input = {}) {
     for (let k = 1; k < ranges.length; k++) {
       const gapFrom = ranges[k - 1][1];
       const gapTo = ranges[k][0];
-      if ((gapTo - gapFrom) / it.speed < PAUSE_SEC) continue;
+      if (it.map.out(gapTo) - it.map.out(gapFrom) < PAUSE_SEC) continue;
       flag('warn', 'LONG_PAUSE', gapFrom + PAUSE_KEEP, gapTo - PAUSE_KEEP, `停顿 ${round(gapTo - gapFrom)}s`);
     }
 

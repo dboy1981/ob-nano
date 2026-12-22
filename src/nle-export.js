@@ -105,9 +105,10 @@ ${spine}
       segments.push({
         id: crypto.randomUUID(),
         material_id: matId,
-        source_timerange: { start: us(c.trimStart), duration: us(c.clipDuration) },
+        source_timerange: { start: us(c.trimStart), duration: us(c.trimEnd - c.trimStart) },
         target_timerange: { start: us(c.timelineStart), duration: us(c.clipDuration) },
-        speed: c.speed || 1
+        // Average speed (speed ramps are exported as their average).
+        speed: Number(((c.trimEnd - c.trimStart) / c.clipDuration).toFixed(4))
       });
     }
     const audios = bgm ? [{ id: crypto.randomUUID(), type: 'music', path: bgm.absSrc, duration: us(totalDuration) }] : [];

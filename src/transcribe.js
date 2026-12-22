@@ -168,9 +168,10 @@ const TRAILING_SOFT_PUNCT = /[，,、；;：:。.]+$/u;
 
 // Subtitle cues for the part of a source heard in a clip: words in source range [from, to] are
 // placed at offset + (t - from) / speed and grouped by sentence, clause, pause and line length.
-export function transcriptCues(words, { from = 0, to = Infinity, speed = 1, offset = 0, maxChars = 16, minDur = 0.6, pauseSec = 0.5 } = {}) {
+export function transcriptCues(words, { from = 0, to = Infinity, speed = 1, map = null, offset = 0, maxChars = 16, minDur = 0.6, pauseSec = 0.5 } = {}) {
   const inside = words.filter(w => w.e > from + 0.02 && w.s < to - 0.02);
-  const place = t => offset + (Math.min(to, Math.max(from, t)) - from) / speed;
+  // map: source seconds -> clip seconds (speed ramps); otherwise a constant speed.
+  const place = t => { const c = Math.min(to, Math.max(from, t)); return offset + (map ? map(c) : (c - from) / speed); };
   const cues = [];
   let cur = [];
   const len = list => [...joinWords(list)].length;

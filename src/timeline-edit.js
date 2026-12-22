@@ -6,13 +6,14 @@ import path from 'node:path';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
+import { clipTiming } from './timemap.js';
 import { NanoError, atomicWriteFile, need, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
-const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx']);
+const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const round = (n, d = 3) => Number(Number(n).toFixed(d));
@@ -46,9 +47,8 @@ async function normalizeClip(clip, sourceInfo) {
   const a = Array.isArray(clip.trim) ? Math.max(0, Number(clip.trim[0]) || 0) : 0;
   const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(info.duration, Number(clip.trim[1])) : info.duration;
   need(b > a + 0.05, `trim 区间无效：${clip.src} [${a}, ${b}]`);
-  const speed = clip.speed != null ? Number(clip.speed) : 1;
-  need(Number.isFinite(speed) && speed >= 0.25 && speed <= 4, 'speed 须在 0.25–4');
-  return { clip, a, b, speed, sourceDuration: info.duration };
+  const { speed, ramp, map } = clipTiming(clip, a, b, 'clip');
+  return { clip, a, b, speed, ramp, map, sourceDuration: info.duration };
 }
 
 // Same placement rules as the renderer: overlap transitions (dissolve, wipes, slides…) overlap the previous clip.
@@ -57,7 +57,7 @@ async function layout(tl, sourceInfo) {
   let cursor = 0;
   for (let i = 0; i < tl.clips.length; i++) {
     const n = await normalizeClip(tl.clips[i], sourceInfo);
-    const dur = Number(((n.b - n.a) / n.speed).toFixed(3)); // same rounding as the renderer
+    const dur = n.map.duration; // same time map and rounding as the renderer
     const dissolve = overlapDuration(n.clip.transitionIn, dur, i);
     cursor = Math.max(0, cursor - dissolve);
     items.push({ ...n, index: i, start: cursor, end: cursor + dur, dur, dissolve });
@@ -113,21 +113,21 @@ function withTrim(clip, a, b) {
 
 // Remove clip-local output range [ls, le) from item; returns replacement clips.
 function cutItem(item, ls, le, warnings) {
-  const { clip, a, speed, dur } = item;
+  const { clip, dur, map } = item;
   if (ls <= EPS && le >= dur - EPS) return [];
   const overlays = clip.overlays;
   if (ls <= EPS) {
-    const c = withTrim(clip, a + le * speed, item.b);
+    const c = withTrim(clip, map.src(le), item.b);
     if (overlays) c.overlays = splitOverlays(overlays, le, dur);
     return [c];
   }
   if (le >= dur - EPS) {
-    const c = withTrim(clip, a, a + ls * speed);
+    const c = withTrim(clip, item.a, map.src(ls));
     if (overlays) c.overlays = splitOverlays(overlays, 0, ls);
     return [c];
   }
-  const first = withTrim(clip, a, a + ls * speed);
-  const second = withTrim(clip, a + le * speed, item.b);
+  const first = withTrim(clip, item.a, map.src(ls));
+  const second = withTrim(clip, map.src(le), item.b);
   delete second.transitionIn;
   second.id = `${clip.id || `c${item.index + 1}`}b`;
   if (overlays) {
@@ -168,6 +168,18 @@ async function applyOp(tl, op, ctx) {
         .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
         .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
     }
+    if (Array.isArray(tl.texts)) {
+      // Text layers live in output seconds: drop the removed span from each one.
+      const removed = end - start;
+      const shift = x => (x <= start ? x : x >= end ? x - removed : start);
+      tl.texts = tl.texts
+        .map(t => {
+          const ts = Number(t.start ?? 0);
+          const te = t.end == null ? ts + 3 : Number(t.end);
+          return { ...t, start: round(shift(ts)), end: round(shift(te)) };
+        })
+        .filter(t => t.end - t.start > 0.04);
+    }
     return;
   }
 
@@ -180,8 +192,8 @@ async function applyOp(tl, op, ctx) {
     const it = hits[0];
     assertUnlocked(it.clip, it.index + 1);
     const ls = at - it.start;
-    const first = withTrim(it.clip, it.a, it.a + ls * it.speed);
-    const second = withTrim(it.clip, it.a + ls * it.speed, it.b);
+    const first = withTrim(it.clip, it.a, it.map.src(ls));
+    const second = withTrim(it.clip, it.map.src(ls), it.b);
     delete second.transitionIn;
     second.id = `${it.clip.id || `c${it.index + 1}`}b`;
     if (it.clip.overlays) {
@@ -306,7 +318,7 @@ async function applyOp(tl, op, ctx) {
     for (const k of keys) {
       need(SETTINGS_KEYS.has(k), `settings 不支持：${k}（可用：${[...SETTINGS_KEYS].join(', ')}）`);
       if (op[k] === null) delete tl[k];
-      else if (k === 'sfx') tl.sfx = clone(op.sfx);
+      else if (k === 'sfx' || k === 'texts') tl[k] = clone(op[k]);
       else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
     }
     return;
@@ -345,6 +357,7 @@ async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra =
       src: path.basename(it.clip.src),
       trim: [round(it.a), round(it.b)],
       ...(it.speed !== 1 ? { speed: it.speed } : {}),
+      ...(it.ramp ? { ramp: true } : {}),
       ...(it.clip.transitionIn ? { transitionIn: it.clip.transitionIn.type } : {}),
       ...(it.clip.locked ? { locked: true } : {}),
       ...(it.clip.dialogue ? { dialogue: it.clip.dialogue } : {})
