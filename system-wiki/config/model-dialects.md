@@ -20,7 +20,7 @@ updated: 2026-12-22
 ## Characters and Outfits
 - `cast.<name>.look` holds what never changes. `cast.<name>.outfits.<outfit>` is `{look, ref, refs}` or a plain description, chosen per shot with `wear: {"<name>": "<outfit>"}`.
 - The outfit's look is added to the base look. Its pictures, if any, replace the base pictures.
-- `OUTFIT_UNKNOWN` flags a wrong outfit or character in `wear`. `MISSING_LOOK` and `MISSING_REF` appear once per character.
+- `OUTFIT_UNKNOWN` flags a wrong outfit or character in `wear`. `MISSING_LOOK` and `MISSING_REF` appear once per character. `MISSING_FILE` lists the pictures and voices of these shots that are not on disk (only with `castPath` / `scenesPath`).
 - Other cast fields such as `story` never enter a prompt.
 
 ## Cost Tier Routing

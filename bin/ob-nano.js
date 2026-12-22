@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectEnv } from '../src/ffmpeg.js';
 import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
-import { need, readJsonFile, resolveSafePath } from '../src/security.js';
+import { NanoError, need, readJsonFile, resolveSafePath, stripBom } from '../src/security.js';
 import { callTool, handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from '../src/wiki.js';
@@ -41,12 +41,24 @@ function parseFlags(argv) {
   return { pos, flags };
 }
 
+// `call <tool> -`: arguments from a pipe or here-document, so no temporary file is needed.
+async function readJsonStdin() {
+  need(!process.stdin.isTTY, '「-」表示从标准输入读取 JSON，请用管道或重定向传入');
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  try {
+    return JSON.parse(stripBom(Buffer.concat(chunks).toString('utf8')));
+  } catch (err) {
+    throw new NanoError('INVALID', `标准输入不是合法 JSON：${err.message}`);
+  }
+}
+
 function usage() {
   console.log(`ob-nano v${PKG.version} — Stateless MCP Video Engine + Local Grep/LLM Wiki
 
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
-  ob-nano call <tool> <args.json> [--finish]      Run one tool (finish: foreground render without segment yields)
+  ob-nano call <tool> <args.json|-> [--finish]    Run one tool; - reads the JSON from stdin (finish: foreground render without segment yields)
   ob-nano budget <budget.json>                   Read run counters and host-supplied usage
   ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
@@ -93,8 +105,8 @@ async function main() {
   if (cmd === 'call') {
     const [, tool, file, flag] = argv;
     const finish = flag === '--finish';
-    need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json> [--finish]');
-    const args = readJsonFile(resolveSafePath(file, { mustExist: true }));
+    need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json|-> [--finish]（- 表示从标准输入读取）');
+    const args = file === '-' ? await readJsonStdin() : readJsonFile(resolveSafePath(file, { mustExist: true }));
     need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');
     if (finish) args.finish = true;
     const data = await callTool(tool, args);

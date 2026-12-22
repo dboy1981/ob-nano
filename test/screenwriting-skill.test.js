@@ -53,6 +53,9 @@ test('编剧 Skill（标准 MCP stdio）：按需读取、不超过 6 KB，示�
   const castPath = path.join(dir, 'cast.json');
   const shotsPath = path.join(dir, 'shots.json');
   fs.writeFileSync(castPath, JSON.stringify(cast));
+  // Portraits and voices exist by the time video is made; without them ob_compile reports MISSING_FILE.
+  fs.mkdirSync(path.join(dir, 'assets'));
+  for (const [file] of contents[0].text.matchAll(/assets\/[\w-]+\.(?:png|wav)/g)) fs.writeFileSync(path.join(dir, file), 'x');
   const compile = async shots => {
     fs.writeFileSync(shotsPath, JSON.stringify({ ...storyboard, shots }));
     const res = await request('tools/call', { name: 'ob_compile', arguments: { shotsPath, castPath, detail: 'full' } });

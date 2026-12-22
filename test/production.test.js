@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -358,12 +358,14 @@ function unpack(table) {
 }
 
 test('compact 列式分镜可还原，重复引用去重，CLI 与标准双帧回执完全一致', t => {
-  const { rpc, write, options } = project(t);
+  const { dir, rpc, write, options } = project(t);
   const shots = Array.from({ length: 60 }, (_, i) => ({
     id: 's' + i, duration: 4, action: '从窗边走过', characters: [i % 2 ? '甲' : '乙'], line: '请进。'
   }));
   const cast = { 甲: { look: '长发', ref: 'assets/长发角色 #1.png', voice: '声线.wav' },
     乙: { look: '短发', ref: 'assets/短发角色 #2.png' } };
+  fs.mkdirSync(path.join(dir, 'assets'));
+  for (const file of [cast.甲.ref, cast.甲.voice, cast.乙.ref]) write(file, 'x');
   const args = { shotsPath: write('分镜.json', shots), castPath: write('角色.json', cast) };
   const full = rpc('ob_compile', args);
   const request = { ...args, detail: 'compact' };
@@ -479,4 +481,84 @@ test('compact 质检只列异常，帧分析可以超限分页，预算达线生
   assert.equal(frames.frames, 12);
   const page = rpc('ob_compile', { reportPath: frames.reportPath, section: 'frames', offset: 4 });
   assert.equal(page.items[0].path, outPaths[4]);
+});
+
+test('标准 MCP 与 CLI：出片前合并提醒缺少的参考图和音色，写剧本阶段不报错', t => {
+  const { dir, write, rpc } = project(t);
+  for (const sub of ['设定 #1', 'ep01', 'elsewhere']) fs.mkdirSync(path.join(dir, sub));
+  const castPath = write(path.join('设定 #1', 'cast.json'), {
+    characters: {
+      林晚: { look: '黑长直发', ref: 'assets/lin.png', voice: 'assets/lin.wav' },
+      顾沉: { look: '短发', ref: 'https://example.com/gu.png', refs: ['asset_123'], voice: 'assets/gu.wav' },
+      路人: { look: '灰外套', ref: 'assets/unused.png' }
+    },
+    scenes: { 办公室: { desc: '冷白顶灯', ref: 'assets/office.png' } }
+  });
+  const shotsPath = write(path.join('ep01', 'shots.json'), [
+    { id: 's1', characters: ['林晚'], scene: '办公室', action: '抬头', line: '签了它。' },
+    { id: 's2', characters: ['林晚', '顾沉'], speaker: '顾沉', scene: '办公室', action: '转身', line: '不。' }]);
+  const missing = res => res.warnings.filter(w => w.code === 'MISSING_FILE');
+
+  const first = rpc('ob_compile', { shotsPath, castPath });
+  assert.equal(first.ok, true);
+  const [warning, ...more] = missing(first);
+  assert.deepEqual(more, [], '合并成一条');
+  assert.equal(warning.id, 's1');
+  assert.match(warning.msg, /找不到 4 个参考文件/);
+  for (const name of ['lin.png', 'lin.wav', 'gu.wav', 'office.png']) assert.ok(warning.msg.includes(`assets/${name}`), name);
+  for (const name of ['example.com', 'asset_123', 'unused.png']) assert.ok(!warning.msg.includes(name), name);
+
+  const assets = path.join(dir, '设定 #1', 'assets');
+  fs.mkdirSync(assets);
+  for (const name of ['lin.png', 'lin.wav', 'office.png']) fs.writeFileSync(path.join(assets, name), 'x');
+  assert.match(missing(rpc('ob_compile', { shotsPath, castPath }))[0].msg, /找不到 1 个参考文件：「顾沉」音色 assets\/gu\.wav。/);
+  // The server may run outside OB_ROOTS; the folder of cast.json still decides.
+  const env = { ...process.env, OB_ROOTS: [path.join(dir, '设定 #1'), path.join(dir, 'ep01')].join(path.delimiter) };
+  const cli = JSON.parse(execFileSync(process.execPath, [bin, 'call', 'ob_compile', '-'], {
+    cwd: path.join(dir, 'elsewhere'), env, encoding: 'utf8', input: JSON.stringify({ shotsPath, castPath }) }));
+  assert.equal(missing(cli).length, 1);
+  fs.writeFileSync(path.join(assets, 'gu.wav'), 'x');
+  assert.deepEqual(missing(rpc('ob_compile', { shotsPath, castPath })), []);
+  // Inline cast has no folder to look in.
+  assert.deepEqual(missing(rpc('ob_compile', { shotsPath, cast: { 林晚: { look: 'x', ref: 'nope.png', voice: 'nope.wav' } } })), []);
+});
+
+test('标准 MCP：slice_grid 按期望画幅提醒，照常保存，不填不提醒', async t => {
+  const { dir, rpc } = project(t);
+  const image = async (name, size) => {
+    const file = path.join(dir, name);
+    await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=gray:size=${size}:d=1`, '-frames:v', '1', file]);
+    return file;
+  };
+  const slice = (src, aspect, failed = false) => rpc('ob_frame', { mode: 'slice_grid', src, grid: { cols: 2, rows: 2, ...(aspect ? { aspect } : {}) }, out: path.join(dir, 'p.png') }, false, failed);
+  const threeFour = await image('宫格 3x4.png', '1086x1448');
+  const bad = slice(threeFour, '9:16');
+  assert.equal(bad.panels.length, 4);
+  assert.ok(bad.panels.every(p => fs.existsSync(p.path)));
+  assert.match(bad.warnings[0], /543x724.*9:16/);
+  assert.equal(slice(threeFour, '3:4').warnings, undefined);
+  assert.equal(slice(threeFour).warnings, undefined);
+  assert.equal(slice(await image('tall.png', '941x1672'), '9:16').warnings, undefined, '取整误差不提醒');
+  for (const aspect of ['9x16', '0:16', 'tall']) assert.equal(slice(threeFour, aspect, true).error.code, 'INVALID');
+});
+
+test('CLI：call - 从标准输入读参数，与文件方式结果一致，错误输入给出说明', t => {
+  const { write, options } = project(t);
+  const args = { shots: [{ id: 's1', action: '抬头', line: '签了它。' }] };
+  const run = (argv, input) => spawnSync(process.execPath, [bin, 'call', ...argv], { ...options, input });
+  const viaFile = run(['ob_compile', write('参数.json', args)]);
+  assert.equal(viaFile.status, 0, viaFile.stderr);
+  // PowerShell may add a byte-order mark and CRLF.
+  for (const text of [JSON.stringify(args), `\uFEFF${JSON.stringify(args, null, 2).replace(/\n/g, '\r\n')}\r\n`]) {
+    const piped = run(['ob_compile', '-'], text);
+    assert.equal(piped.status, 0, piped.stderr);
+    assert.equal(piped.stdout, viaFile.stdout);
+  }
+  for (const [text, reason] of [['', /不是合法 JSON/], ['{oops', /不是合法 JSON/], ['[]', /JSON 对象/]]) {
+    const failed = run(['ob_compile', '-'], text);
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, reason);
+  }
+  assert.match(run(['ob_compile', '-', '--finish'], '{}').stderr, /用法/);
+  assert.doesNotMatch(run(['ob_render', '-', '--finish'], '{"timelinePath":"none.json"}').stderr, /用法/);
 });
