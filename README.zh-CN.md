@@ -1,12 +1,28 @@
+<h1 align="center">
+  <img src="assets/logo.svg" width="64" height="64" alt=""><br>
+  OpenBacklot Nano
+</h1>
+
+<p align="center"><strong>无控制台、无数据库、无状态机、零 npm 运行时依赖的跨 Agent 平台纯 MCP 短剧视频引擎 + 轻型本地 <code>grep + LLM wiki</code> 辅助记忆。</strong></p>
+
 <p align="center">
-  <img src="assets/logo.svg" width="128" height="128" alt="OpenBacklot Nano 标志">
+  <a href="README.md">English</a> ·
+  <a href="https://github.com/dboy1981/ob-nano/releases/latest">下载</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#8-个原子-mcp-工具schema-总计仅-5-kb">MCP 工具</a> ·
+  <a href="#长视频制作与精简回执">长视频制作</a> ·
+  <a href="#复刻参考视频">复刻视频</a> ·
+  <a href="#手动通过-stdio-连接">接入 Agent</a>
 </p>
 
-<h1 align="center">OpenBacklot Nano</h1>
+![从一句话到成片。示意图：AI Agent 用 ob_inspect 检查六段素材，再用 ob_render 渲染预告片。](.github/readme/hero-zh.webp)
 
-**无控制台、无数据库、无状态机、零 npm 运行时依赖的跨 Agent 平台纯 MCP 短剧视频引擎 + 轻型本地 `grep + LLM wiki` 辅助记忆。**
-
-[English](README.md)
+<p align="center">
+  <a href="LICENSE"><img src=".github/readme/license.svg" alt="MIT License"></a>
+  <a href="#快速开始"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
+  <a href="#手动通过-stdio-连接"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
+  <a href="https://glama.ai/mcp/servers/dboy1981/ob-nano"><img src="https://glama.ai/mcp/servers/dboy1981/ob-nano/badges/score.svg" alt="OpenBacklot Nano MCP server on Glama"></a>
+</p>
 
 OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生视频 API 彻底还给 Agent 平台（Claude Code、Codex、Cursor、Antigravity、OpenCode、Cindy Desktop、DeepSeek Harness 及任意标准 MCP 客户端），只专注做好两件事：
 1. **确定性、电影级、极致省 Token 的本地音视频内核**（Node.js 22.13+ & FFmpeg）。

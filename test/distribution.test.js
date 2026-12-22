@@ -166,6 +166,22 @@ test('品牌标志：README 引用的 SVG 存在，插件图标为 512×512 PNG'
   assert.equal(png.readUInt32BE(20), 512);
 });
 
+test('README 头部：图片、标签与导航锚点都指向真实存在的内容', () => {
+  // GitHub 的标题锚点规则：转小写、去掉标点、空格换成连字符。
+  const slug = title => title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+  for (const readme of ['README.md', 'README.zh-CN.md']) {
+    const text = fs.readFileSync(path.join(ROOT, readme), 'utf8');
+    const anchors = new Set([...text.replace(/^```[\s\S]*?^```/gm, '').matchAll(/^#{2,6} (.+?)\r?$/gm)].map(m => slug(m[1])));
+    const targets = [...text.matchAll(/(?:src|href)="([^"]+)"|\]\(([^)\s]+)\)/g)].map(m => m[1] ?? m[2]);
+    assert.ok(targets.some(target => target.startsWith('.github/readme/hero-')), `${readme} 缺少横幅`);
+    for (const target of targets) {
+      if (/^https?:/.test(target)) continue;
+      if (target.startsWith('#')) assert.ok(anchors.has(target.slice(1)), `${readme} 锚点失效：${target}`);
+      else assert.ok(fs.existsSync(path.join(ROOT, target)), `${readme} 引用的文件不存在：${target}`);
+    }
+  }
+});
+
 test('公开 Skills：catalog 与 SKILL.md frontmatter 一致，安装 Skill 覆盖全部 host 客户端', () => {
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'skills/catalog.json'), 'utf8'));
   for (const entry of catalog) {
