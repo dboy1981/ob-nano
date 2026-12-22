@@ -79,6 +79,15 @@ Save `budget.json` in the project, for example `{"run":"ep01-a","maxCalls":12,"m
 - Optional `maxContextTokens` checks current host-supplied `contextTokens`. `maxInputTokens` checks the sum of the run's `usage` array. Supply one final usage object per request, for example `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}` (illustrative, total input includes reads and writes). Use only actual run data. Missing totals are null. Neither bytes nor account-wide totals measure project billing.
 - Counters under `.ob-cache/usage/` beside the budget file are grouped by directory and run. Each sample contains only tool name, failure flag and byte counts. Use a new run after 4096 samples. On budgetError, verify committed changes before retrying.
 
+## Remake a reference video
+
+Give your agent a local video file and say "remake this with my product". The `ob-nano-remake` skill (`ob-nano://skills/ob-nano-remake`) guides it through shot detection, frames, transcript and music beats, a new shot list with prompts, and a cut that is checked against the reference.
+
+- **Keep the structure**: same shots, timing and rhythm, with new people, product and copy.
+- **Adapt the idea**: same hook and story beats, rewritten for a new topic.
+
+OB-Nano does not generate footage or download videos from links: your agent platform's video tools or your own camera supply the shots, and the agent needs to be able to view images. If you already have a [rea-video](https://github.com/JuneYaooo/rea-video) breakdown, the skill can read its `VIDEO.md`; it is optional. Only reuse footage, music, faces and brands you have the rights to.
+
 ## Get started
 
 Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.
@@ -89,7 +98,7 @@ Choose a client on the computer where you keep your footage. Every option needs 
 | DeepSeek Harness | Extract the [plugin ZIP](https://github.com/dboy1981/ob-nano/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-ob-nano` folder containing `package.json` and enable it. |
 | Other MCP clients (Claude Code, Codex, Cursor, Antigravity, OpenCode, …) | Install the setup skill via `npx skills add dboy1981/ob-nano --skill ob-nano-setup` and ask your agent to install and connect OB-Nano, or [connect manually over stdio](#connect-manually-over-stdio). |
 
-The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well (including `ob-nano-timeline`, the full `timeline.json` reference, and `ob-nano-playbooks`, end-to-end recipes for talking-head, beat-synced montage, multi-camera, vertical cut-downs, promos and voiceover), run `npx skills add dboy1981/ob-nano`.
+The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well (including `ob-nano-timeline`, the full `timeline.json` reference, and `ob-nano-playbooks`, end-to-end recipes for talking-head, beat-synced montage, multi-camera, vertical cut-downs, promos and voiceover, and `ob-nano-remake`, for remaking a reference video), run `npx skills add dboy1981/ob-nano`.
 
 ### Connect manually over stdio
 

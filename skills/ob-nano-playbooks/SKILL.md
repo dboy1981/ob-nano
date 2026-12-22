@@ -72,3 +72,7 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 ## 8. AI short drama
 
 Follow `ob-nano-short-drama` (shot list → waves → QC → render). For the music pass, use recipe 2 with `every:4` and `clips` limited to the montage stretch. Use recipe 6 for narrator lines.
+
+## 9. Remake a reference video (复刻视频)
+
+Follow `ob-nano-remake`: break the reference down, keep its structure or adapt its idea, then check the cut against it.

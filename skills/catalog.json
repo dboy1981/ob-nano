@@ -10,6 +10,11 @@
     "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, raw-footage triage."
   },
   {
+    "dir": "ob-nano-remake",
+    "name": "ob-nano-remake",
+    "description": "Break down a reference video and remake it: keep its structure with new content, or adapt the idea to a new topic. Optionally reads a rea-video VIDEO.md breakdown."
+  },
+  {
     "dir": "ob-nano-short-drama",
     "name": "ob-nano-short-drama",
     "description": "Industrial AI short-drama production workflow: 4-panel asset locking, tail-frame chaining, wave concurrency, L1 triage, and one-pass render."

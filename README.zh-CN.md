@@ -79,6 +79,15 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 - 可选 `maxContextTokens` 对照宿主提供的当前 `contextTokens`，`maxInputTokens` 对照本轮 `usage` 数组的累计输入。数组每项是一条最终请求用量，如 `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}`（示例数据，总输入包含读写）。只填本轮的真实记录，每个请求一次。无数据返回 null，不能用字节数或账号日总量推算项目账单。
 - 统计保存在预算文件旁的 `.ob-cache/usage/`。按目录和 run 分组，单轮最多记录 4096 次，达到容量就换 run。统计文件只含工具名、失败标记和字节数。出现 budgetError 时核对已完成的工作，避免重复提交。
 
+## 复刻参考视频
+
+把本地视频文件交给 Agent，说“照这条做一条我的产品版”。`ob-nano-remake` Skill（`ob-nano://skills/ob-nano-remake`）会引导它拆镜头、抽帧、转写台词、分析音乐节拍，写出新的分镜和提示词，再剪成片并与参考片对比。
+
+- **保结构**：镜头、时长和节奏不变，换人物、产品和文案。
+- **换内容**：保留开场钩子和叙事节拍，按新主题重写。
+
+OB-Nano 不生成画面，也不从链接下载视频：镜头由 Agent 平台的视频工具生成或自己拍摄，且 Agent 需要能看图。如果已有 [rea-video](https://github.com/JuneYaooo/rea-video) 的拆解结果，Skill 可以读取其中的 `VIDEO.md`，没有也能用。画面、音乐、肖像和品牌只使用你有权使用的。
+
 ## 快速开始
 
 在存放素材的那台电脑上选择客户端。无论哪种方式，这台电脑都需要装好 **FFmpeg / ffprobe**。
@@ -89,7 +98,7 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 | DeepSeek Harness | 把[插件 ZIP](https://github.com/dboy1981/ob-nano/releases/latest) 解压到一个长期保留的文件夹，在**插件 → 添加插件 → 安装第三方插件**中选择包含 `package.json` 的 `dsh-plugin-ob-nano` 文件夹并启用。 |
 | 其他 MCP 客户端（Claude Code、Codex、Cursor、Antigravity、OpenCode 等） | 运行 `npx skills add dboy1981/ob-nano --skill ob-nano-setup` 装上安装向导 Skill，然后让 Agent 帮你安装并连接 OB-Nano；也可以[手动通过 stdio 连接](#手动通过-stdio-连接)。 |
 
-`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，以及口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`），运行 `npx skills add dboy1981/ob-nano`。
+`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，以及口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`，和复刻参考视频的 `ob-nano-remake`），运行 `npx skills add dboy1981/ob-nano`。
 
 ### 手动通过 stdio 连接
 
