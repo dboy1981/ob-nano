@@ -154,14 +154,16 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. J/L-cut, dissolve, look, -16 LUFS + BGM ducking, VAD SRT/ASS, NLE export, post-flight verify.',
+    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. J/L-cut, dissolve, look, -16 LUFS + BGM ducking, VAD SRT/ASS, NLE export, post-flight verify. ops (no render): [] reads clips+rev; edits by output seconds / clip n (1-based): cut{start,end} split{at} move{clip,to} set{clip,...fields|start,end} set_all slip{clip,delta} retime{factor} copy remove insert{clip,to} settings undo redo. expect=rev guards concurrent edits.',
     inputSchema: {
       type: 'object',
       properties: {
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
         dryRun: { type: 'boolean' },
-        preview: { type: 'boolean' }
+        preview: { type: 'boolean' },
+        ops: { type: 'array', items: { type: 'object' } },
+        expect: { type: 'string' }
       }
     }
   }

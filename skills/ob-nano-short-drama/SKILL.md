@@ -34,5 +34,5 @@ my-drama/
    - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.
    - `ok` → review the single contact sheet JPEG for acting, lip-sync, and cross-shot face/wardrobe continuity.
 5. **Declarative Render & Log**:
-   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Repeat the same call while it returns `done:false`.
+   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Repeat the same call while it returns `done:false`. For revisions, edit with `ob_render(timelinePath, ops=[...])` (e.g. `{op:"cut",start,end}`), lock approved shots with `{op:"set",clip,locked:true}`, and `undo` if a change is wrong.
    - Record key production lessons and model performance in `ob_wiki(action="write", category="productions", ...)`.

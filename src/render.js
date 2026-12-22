@@ -1,6 +1,7 @@
 // ob_render: Declarative timeline.json -> resumable segmented hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
 import fs from 'node:fs';
 import path from 'node:path';
+import { editTimeline } from './timeline-edit.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
 import { exportNle } from './nle-export.js';
@@ -394,6 +395,8 @@ function concatListLine(file) {
 }
 
 export async function renderTimeline(input = {}) {
+  // ops: edit timeline.json in place (with undo history) instead of rendering.
+  if (input.ops !== undefined) return editTimeline(input);
   const startedAt = Date.now();
   const tl = loadTimeline(input);
   const dryRun = Boolean(input.dryRun);

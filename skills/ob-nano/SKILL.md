@@ -22,5 +22,6 @@ OB-Nano has **no web console, no database, and no state machine**. Keep all crea
 - Never write raw FFmpeg filter commands by hand when `ob_frame`, `ob_fix`, `ob_synth`, or `ob_render` handles it.
 - Batch `ob_inspect` per wave and review **1 contact sheet JPEG** instead of opening dozens of separate frames.
 - Trust `hard_fail` (0-token immediate retake) and `auto_trim` (1-step `ob_fix` rescue) before visual review.
+- Edit an existing cut with `ob_render(timelinePath, ops=[...])` instead of rewriting `timeline.json`: `ops=[]` lists clips with output times and a `rev`; ops address output seconds or 1-based clip numbers (`cut`, `split`, `move`, `set`, `set_all`, `slip`, `retime`, `copy`, `remove`, `insert`, `settings`). A batch is all-or-nothing, `locked:true` clips are protected, pass `expect=<rev>` to avoid overwriting someone else's change, and `undo`/`redo` step through saved versions.
 - Render drafts with `ob_render(preview=true)` before the final pass. When `ob_render` returns `done:false`, call it again with the same arguments until `done:true`; unchanged segments are reused from `.ob-cache/`, so re-renders after small edits are fast.
 - Never store API keys, tokens, or private keys in `ob_wiki` or project files.

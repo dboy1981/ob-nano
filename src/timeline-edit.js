@@ -1,0 +1,415 @@
+// Stateless local edits on timeline.json: every call reads the file, applies a batch of ops
+// atomically (all or nothing), writes it back, and snapshots versions under .ob-cache/history/
+// so undo/redo work without any database. Times in ops are seconds of the finished cut.
+import fs from 'node:fs';
+import path from 'node:path';
+import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { probeMedia } from './ffmpeg.js';
+import { NanoError, atomicWriteFile, need, resolveSafePath } from './security.js';
+
+const EPS = 1e-3;
+const MAX_OPS = 100;
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note']);
+const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked']);
+const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx']);
+
+const clone = v => JSON.parse(JSON.stringify(v));
+const round = (n, d = 3) => Number(Number(n).toFixed(d));
+const serialize = tl => JSON.stringify(tl, null, 2) + '\n';
+export const revisionOf = text => hashKey(text, 12);
+
+function conflict(message, details) {
+  return new NanoError('CONFLICT', message, details);
+}
+
+// Clip lengths need source durations when trim is omitted; probe once per file (cached).
+async function makeSourceInfo(baseDir, cacheBase) {
+  const memo = new Map();
+  return async src => {
+    const abs = resolveSafePath(src, { cwd: baseDir, mustExist: true });
+    if (!memo.has(abs)) {
+      const info = await cachedJson(cacheBase, 'analysis', { kind: 'probe', v: 1, file: fileFingerprint(abs) }, async () => {
+        const p = await probeMedia(abs);
+        return { duration: p.video?.duration ?? p.duration ?? 0, hasVideo: Boolean(p.video), hasAudio: Boolean(p.audio) };
+      });
+      memo.set(abs, info);
+    }
+    return memo.get(abs);
+  };
+}
+
+async function normalizeClip(clip, sourceInfo) {
+  need(clip && typeof clip.src === 'string', 'clip.src 必填');
+  const info = await sourceInfo(clip.src);
+  need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+  const a = Array.isArray(clip.trim) ? Math.max(0, Number(clip.trim[0]) || 0) : 0;
+  const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(info.duration, Number(clip.trim[1])) : info.duration;
+  need(b > a + 0.05, `trim 区间无效：${clip.src} [${a}, ${b}]`);
+  const speed = clip.speed != null ? Number(clip.speed) : 1;
+  need(Number.isFinite(speed) && speed >= 0.25 && speed <= 4, 'speed 须在 0.25–4');
+  return { clip, a, b, speed, sourceDuration: info.duration };
+}
+
+// Same placement rules as the renderer: dissolves overlap the previous clip.
+async function layout(tl, sourceInfo) {
+  const items = [];
+  let cursor = 0;
+  for (let i = 0; i < tl.clips.length; i++) {
+    const n = await normalizeClip(tl.clips[i], sourceInfo);
+    const dur = Number(((n.b - n.a) / n.speed).toFixed(3)); // same rounding as the renderer
+    const tr = n.clip.transitionIn;
+    const dissolve = i > 0 && tr?.type === 'dissolve' ? Math.min(dur * 0.4, Math.max(0.1, Number(tr.duration) || 0.25)) : 0;
+    cursor = Math.max(0, cursor - dissolve);
+    items.push({ ...n, index: i, start: cursor, end: cursor + dur, dur, dissolve });
+    cursor += dur;
+  }
+  return { items, total: cursor };
+}
+
+function clipAt(tl, n) {
+  const i = Number(n) - 1;
+  need(Number.isInteger(i) && i >= 0 && i < tl.clips.length, `clip 序号超出范围：${n}（共 ${tl.clips.length} 段，从 1 开始）`);
+  return i;
+}
+
+function assertUnlocked(clip, n) {
+  if (clip.locked) throw conflict(`第 ${n} 段已锁定（locked:true），先用 set 解锁`, { clip: n });
+}
+
+function splitOverlays(overlays, from, to) {
+  // Keep overlays (clip-local seconds) that intersect [from, to), re-based to `from`.
+  return (Array.isArray(overlays) ? overlays : [])
+    .map(o => ({ ...o, start: Number(o.start ?? 0), end: o.end == null ? null : Number(o.end) }))
+    .filter(o => (o.end == null || o.end > from + EPS) && o.start < to - EPS)
+    .map(o => ({ ...o, start: round(Math.max(0, o.start - from)), end: o.end == null ? undefined : round(Math.min(to, o.end) - from) }));
+}
+
+function withTrim(clip, a, b) {
+  return { ...clip, trim: [round(a, 4), round(b, 4)] };
+}
+
+// Remove clip-local output range [ls, le) from item; returns replacement clips.
+function cutItem(item, ls, le, warnings) {
+  const { clip, a, speed, dur } = item;
+  if (ls <= EPS && le >= dur - EPS) return [];
+  const overlays = clip.overlays;
+  if (ls <= EPS) {
+    const c = withTrim(clip, a + le * speed, item.b);
+    if (overlays) c.overlays = splitOverlays(overlays, le, dur);
+    return [c];
+  }
+  if (le >= dur - EPS) {
+    const c = withTrim(clip, a, a + ls * speed);
+    if (overlays) c.overlays = splitOverlays(overlays, 0, ls);
+    return [c];
+  }
+  const first = withTrim(clip, a, a + ls * speed);
+  const second = withTrim(clip, a + le * speed, item.b);
+  delete second.transitionIn;
+  second.id = `${clip.id || `c${item.index + 1}`}b`;
+  if (overlays) {
+    first.overlays = splitOverlays(overlays, 0, ls);
+    second.overlays = splitOverlays(overlays, le, dur);
+  }
+  if (clip.dialogue) {
+    delete second.dialogue;
+    warnings.push(`第 ${item.index + 1} 段被一分为二，台词保留在前半段，请核对字幕`);
+  }
+  return [first, second];
+}
+
+async function applyOp(tl, op, ctx) {
+  const { sourceInfo, warnings } = ctx;
+  need(op && typeof op === 'object' && typeof op.op === 'string', '每条操作须为 {op:"...", ...}');
+  const kind = op.op;
+
+  if (kind === 'cut') {
+    const start = Number(op.start);
+    const end = Number(op.end);
+    const { items, total } = await layout(tl, sourceInfo);
+    need(Number.isFinite(start) && Number.isFinite(end) && end > start + EPS, 'cut 需要 start < end（成片秒数）');
+    need(start >= -EPS && end <= total + EPS, `cut 区间超出成片时长 ${round(total)}s`);
+    const next = [];
+    for (const it of items) {
+      const ls = Math.max(start, it.start) - it.start;
+      const le = Math.min(end, it.end) - it.start;
+      if (le - ls <= EPS) { next.push(it.clip); continue; }
+      assertUnlocked(it.clip, it.index + 1);
+      next.push(...cutItem(it, ls, le, warnings));
+    }
+    need(next.length > 0, '不能删除全部画面');
+    tl.clips = next;
+    if (Array.isArray(tl.sfx)) {
+      const removed = end - start;
+      tl.sfx = tl.sfx
+        .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
+        .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
+    }
+    return;
+  }
+
+  if (kind === 'split') {
+    const at = Number(op.at);
+    const { items } = await layout(tl, sourceInfo);
+    const hits = items.filter(it => at > it.start + EPS && at < it.end - EPS);
+    need(hits.length > 0, `split 位置 ${at}s 不在任何片段内部`);
+    if (hits.length > 1) throw conflict(`${at}s 落在叠化转场里，换个位置分割`, { at });
+    const it = hits[0];
+    assertUnlocked(it.clip, it.index + 1);
+    const ls = at - it.start;
+    const first = withTrim(it.clip, it.a, it.a + ls * it.speed);
+    const second = withTrim(it.clip, it.a + ls * it.speed, it.b);
+    delete second.transitionIn;
+    second.id = `${it.clip.id || `c${it.index + 1}`}b`;
+    if (it.clip.overlays) {
+      first.overlays = splitOverlays(it.clip.overlays, 0, ls);
+      second.overlays = splitOverlays(it.clip.overlays, ls, it.dur);
+    }
+    if (it.clip.dialogue) {
+      delete second.dialogue;
+      warnings.push(`第 ${it.index + 1} 段已分割，台词保留在前半段，请核对字幕`);
+    }
+    tl.clips.splice(it.index, 1, first, second);
+    return;
+  }
+
+  if (kind === 'move') {
+    const i = clipAt(tl, op.clip);
+    assertUnlocked(tl.clips[i], op.clip);
+    const [c] = tl.clips.splice(i, 1);
+    const to = Math.max(1, Math.min(tl.clips.length + 1, Number(op.to) || 1));
+    tl.clips.splice(to - 1, 0, c);
+    return;
+  }
+
+  if (kind === 'set') {
+    const i = clipAt(tl, op.clip);
+    const clip = tl.clips[i];
+    const fields = Object.keys(op).filter(k => k !== 'op' && k !== 'clip');
+    const unlocking = fields.length === 1 && fields[0] === 'locked' && op.locked === false;
+    if (!unlocking) assertUnlocked(clip, op.clip);
+    const next = { ...clip };
+    for (const k of fields) {
+      if (k === 'start' || k === 'end') continue;
+      need(CLIP_FIELDS.has(k), `set 不支持字段：${k}`);
+      if (op[k] === null) delete next[k];
+      else next[k] = clone(op[k]);
+    }
+    if (op.start != null || op.end != null) {
+      const n = await normalizeClip(clip, sourceInfo);
+      next.trim = [round(op.start ?? n.a, 4), round(op.end ?? n.b, 4)];
+    }
+    await normalizeClip(next, sourceInfo);
+    tl.clips[i] = next;
+    return;
+  }
+
+  if (kind === 'set_all') {
+    const fields = Object.keys(op).filter(k => k !== 'op' && k !== 'src');
+    need(fields.length > 0, 'set_all 至少要改一个字段');
+    for (const k of fields) need(BULK_FIELDS.has(k), `set_all 不支持字段：${k}（可用：${[...BULK_FIELDS].join(', ')}）`);
+    let changed = 0;
+    for (let i = 0; i < tl.clips.length; i++) {
+      const c = tl.clips[i];
+      if (c.locked || (op.src && c.src !== op.src)) continue;
+      const next = { ...c };
+      for (const k of fields) {
+        if (op[k] === null) delete next[k];
+        else next[k] = clone(op[k]);
+      }
+      await normalizeClip(next, sourceInfo);
+      tl.clips[i] = next;
+      changed++;
+    }
+    if (!changed) warnings.push('set_all 没有命中任何未锁定片段');
+    return;
+  }
+
+  if (kind === 'slip') {
+    const i = clipAt(tl, op.clip);
+    assertUnlocked(tl.clips[i], op.clip);
+    const n = await normalizeClip(tl.clips[i], sourceInfo);
+    const len = n.b - n.a;
+    const wanted = op.start != null ? Number(op.start) : n.a + Number(op.delta || 0);
+    need(Number.isFinite(wanted), 'slip 需要 start 或 delta（原素材秒数）');
+    const a = Math.max(0, Math.min(n.sourceDuration - len, wanted));
+    if (Math.abs(a - wanted) > EPS) warnings.push(`第 ${op.clip} 段滑动受原片边界限制，实际起点 ${round(a)}s`);
+    tl.clips[i] = withTrim(tl.clips[i], a, a + len);
+    return;
+  }
+
+  if (kind === 'retime') {
+    const f = Number(op.factor);
+    need(Number.isFinite(f) && f > 0, 'retime 需要正数 factor');
+    for (let i = 0; i < tl.clips.length; i++) {
+      const c = tl.clips[i];
+      if (c.locked) continue;
+      const s = (c.speed != null ? Number(c.speed) : 1) * f;
+      need(s >= 0.25 && s <= 4, `第 ${i + 1} 段变速后为 ${round(s)}，超出 0.25–4`);
+      tl.clips[i] = { ...c, speed: round(s, 4) };
+    }
+    return;
+  }
+
+  if (kind === 'copy') {
+    const i = clipAt(tl, op.clip);
+    const c = clone(tl.clips[i]);
+    c.id = `${c.id || `c${i + 1}`}-copy`;
+    delete c.locked;
+    tl.clips.splice(i + 1, 0, c);
+    return;
+  }
+
+  if (kind === 'remove') {
+    const i = clipAt(tl, op.clip);
+    assertUnlocked(tl.clips[i], op.clip);
+    need(tl.clips.length > 1, '不能删除最后一段');
+    tl.clips.splice(i, 1);
+    return;
+  }
+
+  if (kind === 'insert') {
+    need(op.clip && typeof op.clip === 'object', 'insert 需要 clip:{src, trim?, ...}');
+    for (const k of Object.keys(op.clip)) need(CLIP_FIELDS.has(k), `insert 不支持字段：${k}`);
+    await normalizeClip(op.clip, sourceInfo);
+    const to = op.to == null ? tl.clips.length + 1 : Math.max(1, Math.min(tl.clips.length + 1, Number(op.to)));
+    tl.clips.splice(to - 1, 0, clone(op.clip));
+    return;
+  }
+
+  if (kind === 'settings') {
+    const keys = Object.keys(op).filter(k => k !== 'op');
+    need(keys.length > 0, 'settings 至少要改一项');
+    for (const k of keys) {
+      need(SETTINGS_KEYS.has(k), `settings 不支持：${k}（可用：${[...SETTINGS_KEYS].join(', ')}）`);
+      if (op[k] === null) delete tl[k];
+      else if (k === 'sfx') tl.sfx = clone(op.sfx);
+      else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
+    }
+    return;
+  }
+
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, undo, redo）`);
+}
+
+function historyPaths(baseDir, timelineAbs) {
+  const dir = cacheDir(baseDir, 'history', `${path.basename(timelineAbs, '.json').replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(timelineAbs, 8)}`);
+  return { dir, log: path.join(dir, 'log.json') };
+}
+
+function loadLog(h) {
+  const log = readJsonCache(h.log);
+  return Array.isArray(log?.revs) ? log.revs : [];
+}
+
+function snapshot(h, rev, text) {
+  const file = path.join(h.dir, `${rev}.json`);
+  if (!fs.existsSync(file)) atomicWriteFile(file, text);
+}
+
+async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra = {} }) {
+  const { items, total } = await layout(tl, sourceInfo);
+  const pos = log.lastIndexOf(rev);
+  return {
+    rev,
+    duration: round(total),
+    clipCount: items.length,
+    clips: items.slice(0, 60).map(it => ({
+      n: it.index + 1,
+      id: it.clip.id,
+      start: round(it.start),
+      end: round(it.end),
+      src: path.basename(it.clip.src),
+      trim: [round(it.a), round(it.b)],
+      ...(it.speed !== 1 ? { speed: it.speed } : {}),
+      ...(it.clip.transitionIn ? { transitionIn: it.clip.transitionIn.type } : {}),
+      ...(it.clip.locked ? { locked: true } : {}),
+      ...(it.clip.dialogue ? { dialogue: it.clip.dialogue } : {})
+    })),
+    ...(items.length > 60 ? { truncated: items.length - 60 } : {}),
+    canUndo: pos > 0,
+    canRedo: pos >= 0 && pos < log.length - 1,
+    warnings,
+    ...extra
+  };
+}
+
+export async function editTimeline(input = {}) {
+  const ops = input.ops;
+  need(Array.isArray(ops), 'ops 必须是数组；传 [] 只读取当前时间线');
+  need(ops.length <= MAX_OPS, `一次最多 ${MAX_OPS} 条操作`);
+  const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: true }) : null;
+  need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');
+  const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
+  // Inline timelines are returned, not saved, so they leave no cache behind.
+  const sourceInfo = await makeSourceInfo(baseDir, timelineAbs ? baseDir : null);
+
+  const text = timelineAbs ? fs.readFileSync(timelineAbs, 'utf8') : serialize(input.timeline);
+  let tl;
+  try {
+    tl = JSON.parse(text);
+  } catch (err) {
+    throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
+  }
+  need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
+  const rev = revisionOf(text);
+  if (input.expect && input.expect !== rev) {
+    throw conflict('时间线已被修改，请重新读取后再改', { expect: input.expect, current: rev });
+  }
+
+  const h = timelineAbs ? historyPaths(baseDir, timelineAbs) : null;
+  let log = h ? loadLog(h) : [];
+  const warnings = [];
+
+  if (!ops.length) return summarize(tl, sourceInfo, { rev, log });
+
+  // Undo / redo move along the saved version log without creating new entries.
+  if (ops.length === 1 && (ops[0]?.op === 'undo' || ops[0]?.op === 'redo')) {
+    need(h, 'undo/redo 需要 timelinePath');
+    const pos = log.lastIndexOf(rev);
+    const target = ops[0].op === 'undo' ? pos - 1 : pos + 1;
+    if (pos < 0 || target < 0 || target >= log.length) {
+      throw conflict(ops[0].op === 'undo' ? '没有可撤销的版本' : '没有可重做的版本', { rev });
+    }
+    const targetRev = log[target];
+    const snap = path.join(h.dir, `${targetRev}.json`);
+    need(fs.existsSync(snap), `历史版本 ${targetRev} 已被清理（.ob-cache 可随时删除）`);
+    const restored = fs.readFileSync(snap, 'utf8');
+    atomicWriteFile(timelineAbs, restored);
+    return summarize(JSON.parse(restored), sourceInfo, { rev: targetRev, log, extra: { previousRev: rev, changed: true } });
+  }
+  need(!ops.some(o => o?.op === 'undo' || o?.op === 'redo'), 'undo/redo 须单独提交');
+
+  const next = clone(tl);
+  for (let k = 0; k < ops.length; k++) {
+    try {
+      await applyOp(next, ops[k], { sourceInfo, warnings });
+    } catch (err) {
+      if (err instanceof NanoError) {
+        err.details = { ...(err.details || {}), opIndex: k, op: ops[k]?.op };
+        err.message = `第 ${k + 1} 条操作（${ops[k]?.op}）失败，整组未保存：${err.message}`;
+      }
+      throw err;
+    }
+  }
+  const nextText = serialize(next);
+  const nextRev = revisionOf(nextText);
+  if (nextRev === rev) return summarize(tl, sourceInfo, { rev, warnings, log, extra: { changed: false } });
+
+  if (!timelineAbs) {
+    return { ...(await summarize(next, sourceInfo, { rev: nextRev, warnings })), changed: true, previousRev: rev, timeline: next };
+  }
+
+  // Record the version being replaced, drop any redo branch, then append the new one.
+  snapshot(h, rev, text);
+  let pos = log.lastIndexOf(rev);
+  if (pos < 0) {
+    log.push(rev);
+    pos = log.length - 1;
+  }
+  log = [...log.slice(0, pos + 1), nextRev].slice(-200);
+  snapshot(h, nextRev, nextText);
+  atomicWriteFile(timelineAbs, nextText);
+  writeJsonCache(h.log, { revs: log });
+  return summarize(next, sourceInfo, { rev: nextRev, warnings, log, extra: { previousRev: rev, changed: true } });
+}
