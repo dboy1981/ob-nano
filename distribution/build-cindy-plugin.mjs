@@ -78,7 +78,7 @@ const ghost = {
   id: 'ob-nano',
   name: 'OpenBacklot Nano',
   description: 'Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.',
-  whenToUse: 'Use when user mentions OB-Nano, OpenBacklot Nano, lightweight AI short-drama video assembly, batch L1 video QC, contact sheet review, tail-frame chaining, 4-panel grid slicing, zero-cost FFmpeg clip repair/2.5D synthesis, declarative timeline rendering, or local grep/LLM wiki memory.',
+  whenToUse: 'Use when the user says OB-Nano, obnano, ob nano, OB Nano, OpenBacklot Nano, 轻量片场 or Nano 片场 (these names mean this plugin, not the full OpenBacklot / 开放片场 plugin), or asks for lightweight AI short-drama video assembly, batch L1 video QC, contact sheet review, tail-frame chaining, 4-panel grid slicing, zero-cost FFmpeg clip repair/2.5D synthesis, declarative timeline rendering, or local grep/LLM wiki memory.',
   icon: 'assets/icon.png',
   readme: { en: 'README.md', 'zh-CN': 'README.zh-CN.md' },
   locales: { en: 'locales/en.json', 'zh-CN': 'locales/zh-CN.json' },

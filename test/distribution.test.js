@@ -33,6 +33,12 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   assert.equal(check.ok, true, 'Cindy 插件静态校验失败：' + check.errors.join('; '));
   assert.equal(check.toolCount, TOOLS.length);
   assert.ok(check.toolsBytes < 6144);
+  // Recall must cover the spoken aliases and steer them away from the full OpenBacklot plugin.
+  const { whenToUse } = JSON.parse(fs.readFileSync(path.join(pluginDir, 'ghost.json'), 'utf8'));
+  for (const alias of ['OB-Nano', 'obnano', 'ob nano', 'OpenBacklot Nano', '轻量片场']) {
+    assert.ok(whenToUse.includes(alias), `whenToUse 缺少别名 ${alias}`);
+  }
+  assert.match(whenToUse, /not the full OpenBacklot/);
 
   const workerPath = path.join(pluginDir, 'node/worker.cjs');
   const tmpWiki = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-cindy-wiki-'));
