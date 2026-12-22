@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="OpenBacklot Nano">
+  <rect width="512" height="512" rx="116" fill="#0B5A50"/>
+  <g fill="#F6B94A" transform="translate(-11 0) rotate(-8 267 151)">
+    <path d="M166 124 H210 L194 178 H150 Z"/><path d="M224 124 H268 L252 178 H208 Z"/><path d="M282 124 H326 L310 178 H266 Z"/><path d="M340 124 H384 L368 178 H324 Z"/>
+  </g>
+  <path d="M164 404V322a92 92 0 0 1 184 0v82" fill="none" stroke="#FFF6E3" stroke-width="64" stroke-linecap="round"/>
+  <path d="M238 300v80l60-40z" fill="#F6B94A" stroke="#F6B94A" stroke-width="10" stroke-linejoin="round"/>
+</svg>

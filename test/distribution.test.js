@@ -82,6 +82,18 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.ok(registered[0].config.args.some(a => a.endsWith('bin/ob-nano.js')));
 });
 
+test('品牌标志：README 引用的 SVG 存在，插件图标为 512×512 PNG', () => {
+  const svg = fs.readFileSync(path.join(ROOT, 'assets/logo.svg'), 'utf8');
+  assert.match(svg, /^<svg [^>]*viewBox="0 0 512 512"/);
+  for (const readme of ['README.md', 'README.zh-CN.md']) {
+    assert.ok(fs.readFileSync(path.join(ROOT, readme), 'utf8').includes('src="assets/logo.svg"'), `${readme} 未引用标志`);
+  }
+  const png = fs.readFileSync(path.join(ROOT, 'plugins/cindy/assets/icon.png'));
+  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+  assert.equal(png.readUInt32BE(16), 512);
+  assert.equal(png.readUInt32BE(20), 512);
+});
+
 test('公开 Skills：catalog 与 SKILL.md frontmatter 一致，安装 Skill 覆盖全部 host 客户端', () => {
   const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'skills/catalog.json'), 'utf8'));
   for (const entry of catalog) {

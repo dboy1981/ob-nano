@@ -1,8 +1,12 @@
-# OpenBacklot Nano (OB-Nano)
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="OpenBacklot Nano logo">
+</p>
 
-[简体中文](README.zh-CN.md)
+<h1 align="center">OpenBacklot Nano</h1>
 
 **Stateless, zero-database, zero-console, zero-npm-dependency MCP video production engine + lightweight local `grep + LLM wiki` memory for any AI Agent platform.**
+
+[简体中文](README.zh-CN.md)
 
 OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs back to your Agent platform (Claude Code, Codex, Cursor, Antigravity, OpenCode, Cindy Desktop, DeepSeek Harness, or any standard MCP client) and focuses strictly on two things:
 1. **Deterministic, cinema-grade, token-efficient media tooling** powered by Node.js 22+ and FFmpeg.

@@ -1,8 +1,12 @@
-# OpenBacklot Nano（OB-Nano）
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="OpenBacklot Nano 标志">
+</p>
 
-[English](README.md)
+<h1 align="center">OpenBacklot Nano</h1>
 
 **无控制台、无数据库、无状态机、零 npm 运行时依赖的跨 Agent 平台纯 MCP 短剧视频引擎 + 轻型本地 `grep + LLM wiki` 辅助记忆。**
+
+[English](README.md)
 
 OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生视频 API 彻底还给 Agent 平台（Claude Code、Codex、Cursor、Antigravity、OpenCode、Cindy Desktop、DeepSeek Harness 及任意标准 MCP 客户端），只专注做好两件事：
 1. **确定性、电影级、极致省 Token 的本地音视频内核**（Node.js 22.13+ & FFmpeg）。
