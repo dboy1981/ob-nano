@@ -142,6 +142,8 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_frame', { mode: 'times', src: clip, times: Array.from({ length: 12 }, (_, i) => i / 10), out: file(`many-${'x'.repeat(80)}.png`), detail: 'compact', maxBytes: 1024 });
   await call('ob_frame', { mode: 'extract_audio', src: clip, out: file('voice.wav') });
   await call('ob_frame', { mode: 'slice_grid', src: file('tail.png'), grid: { cols: 2, rows: 2 }, out: file('g.png') });
+  const odd = await call('ob_frame', { mode: 'slice_grid', src: file('tail.png'), grid: { cols: 2, rows: 1, aspect: '9:16' }, out: file('odd.png') });
+  assert.equal(odd.warnings.length, 1);
   await call('ob_frame', { mode: 'pair', src: clip, compareSrc: clip, out: file('pair.jpg') });
   await call('ob_frame', { mode: 'seam', src: clip, compareSrc: clip, out: file('seam.mp4') });
   await call('ob_frame', { mode: 'scenes', src: clip, out: file('scenes.jpg') });

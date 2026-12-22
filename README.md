@@ -36,7 +36,7 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 |---|---|
 | `ob_env` | Probe FFmpeg/ffprobe, verified hardware encoder (`h264_videotoolbox` / `h264_nvenc` / `libx264`), `wikiDir`, optional Whisper / Chrome / TTS |
 | `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint`) for preferences, non-sensitive config, production logs, skills, and entities |
-| `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`) that names who speaks (`speaker`) and, for Seedance, what each reference image shows, switches character outfits per shot (`wear`), flags characters without a look or reference image, zero-API tiering, and DAG concurrent `waves`; with `timelinePath` it reviews the cut instead (score, cuts inside words, long pauses, fillers, stutters, restarted sentences, flash frames, repeated takes), returns the spoken `script` in output time and `suggestedOps` for `ob_render` |
+| `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`) that names who speaks (`speaker`) and, for Seedance, what each reference image shows, switches character outfits per shot (`wear`), flags characters without a look or reference image and files missing on disk, zero-API tiering, and DAG concurrent `waves`; with `timelinePath` it reviews the cut instead (score, cuts inside words, long pauses, fillers, stutters, restarted sentences, flash frames, repeated takes), returns the spoken `script` in output time and `suggestedOps` for `ob_render` |
 | `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet; optional local whisper.cpp transcript with sentence and word timestamps (cached in `.ob-cache/`); `inputs:[{shotsPath}]` finds takes by shot id and checks the spoken lines against the script |
 | `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips; analyse footage: shot changes, find similar shots across a folder, sync cameras and audio recorders by sound; analyse music: BPM, beats, bar starts and sections |
 | `ob_fix` | Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, cross-take `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`) |
@@ -59,6 +59,12 @@ Save these arguments in `render-args.json` and pass them to `ob_render` or the f
 
 ```sh
 node bin/ob-nano.js call ob_render render-args.json --finish
+```
+
+Use `-` instead of a file to pipe the JSON in. Windows PowerShell 5.1 garbles non-ASCII text in pipes; use a file there.
+
+```sh
+echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call ob_render -
 ```
 
 This fixed sequence checks entire sources. Only simple, unlocked clips without audio tracks or timing dependencies qualify for automatic trimming. After checking a temporary copy, the renderer applies the trim in memory and preserves the originals and timeline. Hard failures or ambiguous edits stop with `phase:"review"`. Omit `pipeline` to render an already checked timeline directly.

@@ -208,7 +208,7 @@ export const TOOLS = Object.freeze([
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times: [x, y, width, height] in source pixels', 'number'),
         range: list('scenes/extract_audio: [start, end] seconds', 'number'),
-        grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px)}'),
+        grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair and seam; file or folder for similar and sync'),
         window: list('seam without compareSrc: [start, end] seconds of src', 'number'),
         width: int('tail/times/pair: output width in pixels, keeps proportions')
@@ -220,6 +220,7 @@ export const TOOLS = Object.freeze([
       out: str('File written'),
       frames: any('times: time and path per image'),
       panels: any('slice_grid: row, col and path per panel'),
+      warnings: any('slice_grid: panels do not have the shape in grid.aspect'),
       seamMetric: any('seam: meanAbsDiff (0-255) and seamless'),
       scenes: any('scenes: start and end per shot'),
       matches: any('similar: src, at, from, to and score (0-1), best first'),

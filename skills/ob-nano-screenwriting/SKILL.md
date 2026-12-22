@@ -89,7 +89,7 @@ One episode moves one question forward. Cut any scene that changes neither power
 
 Read it once before compiling: does it start in conflict, does the turn change something, does the end leave a question, is each voice recognisable? Fix only what fails.
 
-Then call `ob_compile({shotsPath, castPath, detail:"summary"})`. Fix `errors`, `DIALOGUE_PACE` (shorten the line before lengthening the shot), `SPEAKER_*`, `OUTFIT_UNKNOWN` and `MISSING_LOOK`. `MISSING_REF` is expected until the portraits exist; clear it before paying for video. It cannot judge the story. Continue with `ob-nano-short-drama`.
+Then call `ob_compile({shotsPath, castPath, detail:"summary"})`. Fix `errors`, `DIALOGUE_PACE` (shorten the line before lengthening the shot), `SPEAKER_*`, `OUTFIT_UNKNOWN` and `MISSING_LOOK`. `MISSING_REF` and `MISSING_FILE` are expected until the portraits and voices exist; clear them before paying for video. It cannot judge the story. Continue with `ob-nano-short-drama`.
 
 ## 5. Series state
 

@@ -30,6 +30,14 @@ async function extractRawRgb(file, seconds, side = 160) {
   return stdout.length >= expected ? stdout.subarray(0, expected) : null;
 }
 
+const ASPECT_TOLERANCE = 0.05;
+
+function parseAspect(value) {
+  const [, w, h] = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(String(value)) || [];
+  need(Number(w) > 0 && Number(h) > 0, `grid.aspect 须为宽:高，例如 9:16（当前 ${value}）`);
+  return w / h;
+}
+
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
   const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats'];
@@ -169,6 +177,7 @@ export async function extractFrame(input = {}) {
     const cols = Math.max(1, Math.min(6, Number(grid.cols ?? input.cols ?? 2)));
     const rows = Math.max(1, Math.min(6, Number(grid.rows ?? input.rows ?? 2)));
     const total = cols * rows;
+    const wanted = grid.aspect == null ? null : parseAspect(grid.aspect);
     const rawOutPaths = Array.isArray(grid.outPaths) ? grid.outPaths : (Array.isArray(input.outPaths) ? input.outPaths : null);
     let outPaths;
     if (rawOutPaths && rawOutPaths.length) {
@@ -210,7 +219,10 @@ export async function extractFrame(input = {}) {
         throw err;
       }
     }
-    return { mode: 'slice_grid', cols, rows, panels };
+    const warnings = wanted && Math.abs(cropW / cropH / wanted - 1) > ASPECT_TOLERANCE
+      ? [`每格 ${cropW}x${cropH}，与期望画幅 ${String(grid.aspect).trim()} 不符，直接用作首帧会被裁切或留边；请按该画幅重新生成宫格，或核对 cols / rows`]
+      : null;
+    return { mode: 'slice_grid', cols, rows, panels, ...(warnings ? { warnings } : {}) };
   }
 
   if (mode === 'pair') {
