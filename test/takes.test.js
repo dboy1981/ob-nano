@@ -1,0 +1,185 @@
+// Storyboard -> takes on disk: line check in QC, first cut from shots.json, and speech level matching.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { runFfmpeg } from '../src/ffmpeg.js';
+import { checkLine, lineSimilarity } from '../src/inspect.js';
+import { measureLoudness } from '../src/loudness.js';
+import { findTakes, loadShots } from '../src/takes.js';
+
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ob-nano.js');
+
+function project(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ob nano 粗剪 #% o'k "));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ep = path.join(dir, 'ep01');
+  fs.mkdirSync(path.join(ep, 'takes'), { recursive: true });
+  const write = (name, value) => {
+    const file = path.join(ep, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+    return file;
+  };
+  const env = { ...process.env, OB_ROOTS: dir };
+  // One fresh standard MCP server per call.
+  const rpc = (name, args, failed = false) => {
+    const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n';
+    const raw = execFileSync(process.execPath, ['--no-warnings', BIN, 'mcp'], { cwd: dir, env, input, encoding: 'utf8', timeout: 90_000 });
+    const { result } = JSON.parse(raw);
+    assert.equal(Boolean(result.isError), failed, result.content[0].text.slice(0, 400));
+    return failed ? result.content[0].text : result.structuredContent;
+  };
+  return { dir, ep, write, rpc };
+}
+
+async function makeClip(file, { volume = 1, silent = false, duration = 1.5 } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=160x284:rate=24:duration=${duration}`,
+    ...(silent ? ['-an'] : ['-f', 'lavfi', '-i', `sine=frequency=440:duration=${duration}`, '-af', `volume=${volume}`, '-c:a', 'aac', '-ar', '48000']),
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-t', String(duration), file]);
+}
+
+test('台词核对：中文按字、英文按词并看顺序；念错、没声音要提醒，没转写不算通过', () => {
+  assert.ok(lineSimilarity('签了它，从今天起你自由了。', '簽了它,从今天起你自由了') > 0.85);
+  assert.ok(lineSimilarity('I never signed that paper', 'You have never been one of us') < 0.3);
+  assert.equal(lineSimilarity('给我3天OK吗', '给我3天 ok 吗'), 1);
+  assert.equal(lineSimilarity('', '你好'), null);
+
+  const item = { expectedLine: '你根本不配做顾家的人' };
+  const code = heard => checkLine(item, heard).issue?.code;
+  assert.equal(code({ hasAudio: true, asr: { text: '我爸也签过这份合同' } }), 'LINE_MISMATCH');
+  assert.equal(code({ hasAudio: true, asr: { text: '你根本不配做故家的人。' } }), undefined);
+  assert.equal(code({ hasAudio: true, asr: { text: '。' } }), 'LINE_UNHEARD');
+  assert.equal(code({ hasAudio: false }), 'LINE_UNHEARD');
+  assert.equal(code({ hasAudio: true, lufs: -70 }), 'LINE_UNHEARD');
+  assert.deepEqual(checkLine(item, { hasAudio: true, lufs: -20 }), { line: 'unchecked' });
+  assert.deepEqual(checkLine({ expectedLine: null }, { hasAudio: false }), {});
+  // Homophones in a very short line are not worth an alarm.
+  assert.equal(checkLine({ expectedLine: '他在哪' }, { hasAudio: true, asr: { text: '她在那' } }).issue, undefined);
+});
+
+test('按镜头编号找素材：最长编号优先、取最新版本、修复版优先、忽略预览与隐藏文件', t => {
+  const { ep, write } = project(t);
+  const shotsPath = write('shots.json', '\uFEFF' + JSON.stringify([{ id: 's1' }, { id: 's1-2' }, { id: 's10' }, { id: '镜头É' }, { id: 's3', take: 'other/x.mp4' }, { id: 's4' }]));
+  for (const f of ['takes/s1.mp4', 'takes/s1_take2.mp4', 'takes/S1_take10.MP4', 'takes/s1.preview.mp4', 'takes/.s1_take99.mp4', 'takes/s1_take11.png',
+    'takes/s1-2.mp4', 'takes/s10.mov', 'takes/s4.mp4', 'fixed/s4.mp4', 'other/x.mp4']) write(f, 'x');
+  write(`takes/${'镜头É'.normalize('NFD')}_2.mp4`, 'x');
+  const { files, missing, picked } = findTakes(loadShots(shotsPath));
+  const rel = id => path.relative(ep, files.get(id)).split(path.sep).join('/').normalize('NFC');
+  assert.equal(rel('s1'), 'takes/S1_take10.MP4');
+  assert.equal(rel('s1-2'), 'takes/s1-2.mp4');
+  assert.equal(rel('s10'), 'takes/s10.mov');
+  assert.equal(rel('镜头É'), 'takes/镜头É_2.mp4');
+  assert.equal(rel('s3'), 'other/x.mp4');
+  assert.equal(rel('s4'), 'fixed/s4.mp4');
+  assert.deepEqual(missing, []);
+  assert.deepEqual(picked, ['s1: S1_take10.MP4 (3)']);
+});
+
+test('标准 MCP：ob_inspect 直接读分镜，按波次带出台词，三种回执都能看到核对结果', async t => {
+  const { ep, write, rpc } = project(t);
+  const shotsPath = write('shots.json', { shots: [
+    { id: 's1', duration: 1.5, action: '抬头', line: '签了它。' },
+    { id: 's2', duration: 1.5, action: '转身' },
+    { id: 's3', duration: 1.5, tier: 'static_25d', visual: '空镜', line: '三年后。' },
+    { id: 's4', duration: 1.5, action: '离开' }] });
+  for (const id of ['s1', 's2', 's3']) await makeClip(path.join(ep, 'takes', `${id}.mp4`), { silent: true });
+
+  const inputs = [{ shotsPath }];
+  const full = rpc('ob_inspect', { inputs, transcribe: 'false' });
+  assert.deepEqual(full.items.map(i => i.id), ['s1', 's2', 's3']);
+  assert.deepEqual(full.missing, ['s4']);
+  assert.deepEqual(full.lineCheck, { checked: 0, flagged: 1, unchecked: 0 });
+  assert.deepEqual(full.items[0].issues.map(i => i.code), ['LINE_UNHEARD']);
+  assert.equal(full.items[0].verdict, 'ok');
+  assert.ok(!('line' in full.items[0]));
+  assert.deepEqual(full.items[2].issues, [], '本地合成的静态镜头不要求有人声');
+
+  const summary = rpc('ob_inspect', { inputs, transcribe: 'false', detail: 'summary' });
+  assert.deepEqual(summary.flagged, [0]);
+  assert.deepEqual(summary.missing, ['s4']);
+  assert.equal(summary.lineCheck.flagged, 1);
+  const compact = rpc('ob_inspect', { inputs, transcribe: 'false', detail: 'compact' });
+  assert.equal(compact.lineCheck.flagged, 1);
+  assert.deepEqual(compact.missing, ['s4']);
+
+  const wave = rpc('ob_inspect', { inputs: [{ shotsPath, ids: ['s2'] }], transcribe: 'false', detail: 'handoff' });
+  assert.ok(wave.handoffPath, JSON.stringify(wave));
+  assert.ok(!wave.lineCheck);
+  assert.match(rpc('ob_inspect', { inputs: [{ shotsPath, ids: ['nope'] }] }, true), /没有镜头：nope/);
+  assert.match(rpc('ob_inspect', { inputs: [{ shotsPath, ids: ['s4'] }] }, true), /缺：s4/);
+  // Ordinary inputs keep their old reply shape.
+  assert.deepEqual(Object.keys(rpc('ob_inspect', { path: path.join(ep, 'takes', 's2.mp4'), transcribe: 'false' })), ['contactSheet', 'summary', 'items']);
+});
+
+test('标准 MCP：from_shots 从分镜建时间线、填台词，不静默漏镜头，不覆盖已剪内容，可撤销', async t => {
+  const { ep, write, rpc } = project(t);
+  const shots = [{ id: 's1', action: 'a', line: '签了它。' }, { id: 's2', action: 'b' }, { id: 's3', action: 'c', line: '不。' }];
+  const shotsPath = write('shots.json', { aspect: '16:9', shots });
+  await makeClip(path.join(ep, 'takes', 's1.mp4'));
+  fs.copyFileSync(path.join(ep, 'takes', 's1.mp4'), path.join(ep, 'takes', 's3_2.mp4'));
+  const timelinePath = path.join(ep, 'timeline.json');
+  const build = (extra = {}, failed = false, more = []) => rpc('ob_render', { timelinePath, ops: [{ op: 'from_shots', shotsPath: 'shots.json', ...extra }, ...more] }, failed);
+  const read = () => JSON.parse(fs.readFileSync(timelinePath, 'utf8'));
+
+  assert.match(build({}, true), /缺少镜头文件：s2/);
+  assert.ok(!fs.existsSync(timelinePath), '失败时不留下半成品');
+  const part = build({ partial: true });
+  assert.equal(part.created, true);
+  assert.equal(part.canUndo, false);
+  assert.deepEqual(part.fromShots, { clips: 2, missing: ['s2'] });
+  assert.ok(part.warnings.some(w => /s2/.test(w)));
+
+  fs.copyFileSync(path.join(ep, 'takes', 's1.mp4'), path.join(ep, 'takes', 's2.mp4'));
+  assert.match(build({}, true), /replace:true/);
+  const all = build({ replace: true }, false, [{ op: 'settings', output: { resolution: '540p' } }]);
+  assert.equal(all.clipCount, 3);
+  assert.deepEqual(read(), {
+    clips: [{ id: 's1', src: 'takes/s1.mp4', dialogue: '签了它。' }, { id: 's2', src: 'takes/s2.mp4' }, { id: 's3', src: 'takes/s3_2.mp4', dialogue: '不。' }],
+    output: { path: 'ep01_final.mp4', aspect: '16:9', resolution: '540p' },
+    audio: { levelMatch: true }
+  });
+  rpc('ob_render', { timelinePath, ops: [{ op: 'undo' }] });
+  assert.equal(read().clips.length, 2);
+
+  rpc('ob_render', { timelinePath, ops: [{ op: 'set', clip: 1, locked: true }] });
+  assert.match(build({ replace: true }, true), /已锁定/);
+  assert.match(build({ take: 'x' }, true), /不支持字段：take/);
+  assert.match(rpc('ob_render', { timelinePath, ops: [{ op: 'retime', factor: 1 }, { op: 'from_shots', shotsPath }] }, true), /第一条/);
+  assert.match(rpc('ob_render', { timelinePath: path.join(ep, 'none.json'), ops: [] }, true), /找不到/);
+  assert.equal(rpc('ob_render', { timelinePath, dryRun: true }).dialogueClips, 2);
+});
+
+test('标准 MCP：人声响度默认只提醒，levelMatch 拉齐，环境声与单独关闭的镜头不动', async t => {
+  const { ep, write, rpc } = project(t);
+  await makeClip(path.join(ep, 'loud.mp4'), { volume: 4, duration: 3 });
+  await makeClip(path.join(ep, 'soft.mp4'), { volume: 0.4, duration: 3 });
+  const render = (name, audio, clips) => {
+    const timelinePath = write(`${name}.json`, { output: { path: `${name}.mp4`, resolution: '540p' }, subtitles: { mode: 'none' }, clips, audio: { loudnorm: false, ...audio } });
+    return rpc('ob_render', { timelinePath, finish: true });
+  };
+  const level = async (name, from) => (await measureLoudness(path.join(ep, `${name}.mp4`), from + 0.3, from + 2.7)).lufs;
+  const speech = [{ src: 'loud.mp4', dialogue: '一。' }, { src: 'soft.mp4', dialogue: '二。' }];
+
+  const plain = render('plain', {}, speech);
+  assert.ok(plain.qcWarnings.some(w => /相差.*levelMatch/.test(w)), JSON.stringify(plain.qcWarnings));
+  const gap = await level('plain', 0) - await level('plain', 3);
+  assert.ok(gap > 15, `原样保留响度差 ${gap}`);
+
+  const matched = render('matched', { levelMatch: true }, speech);
+  assert.deepEqual(matched.qcWarnings, []);
+  const rest = Math.abs(await level('matched', 0) - await level('matched', 3));
+  assert.ok(rest < 1.5, `拉齐后仍差 ${rest}`);
+
+  const quiet = await level('plain', 3);
+  render('ambience', { levelMatch: true }, [speech[0], { src: 'soft.mp4' }]);
+  assert.ok(Math.abs(await level('ambience', 3) - quiet) < 1);
+  render('whisper', { levelMatch: true }, [speech[0], { ...speech[1], audio: { levelMatch: false } }]);
+  assert.ok(Math.abs(await level('whisper', 3) - quiet) < 1);
+  // No speech known at all: neither measured nor mentioned.
+  assert.deepEqual(render('mute', {}, [{ src: 'loud.mp4' }, { src: 'soft.mp4' }]).qcWarnings, []);
+});

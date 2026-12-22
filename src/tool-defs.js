@@ -158,7 +158,7 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration (s), expectedLine (script to compare with the speech)}]', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration (s), expectedLine (script to compare with the speech)}], or [{shotsPath, takes (folder), ids:[shot id]}] to find takes named after their shot id beside shots.json and check their lines', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
         contactSheetOut: str('JPEG to write with sample frames of every clip that did not hard_fail'),
@@ -170,6 +170,9 @@ export const TOOLS = Object.freeze([
     outputSchema: reply({
       summary: obj('Number of files per verdict'),
       items: any('Per file: id, verdict, issues, duration, res, lufs, suggestedFix, transcript, segments, lineMatch (0-1). compact may omit healthy files'),
+      lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
+      missing: list('Shot ids without a file', 'string'),
+      picked: list('Shots with several takes, and the one used', 'string'),
       flagged: list('summary: positions in items that need attention, from 0', 'integer'),
       contactSheet: any('Contact sheet path, or null'),
       ...saved
@@ -309,7 +312,7 @@ export const TOOLS = Object.freeze([
     name: 'ob_render',
     title: 'Edit and render timeline',
     description: 'Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n' +
-      '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev. Never repeat an edit that succeeded.\n' +
+      '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
       '- dryRun=true: check the timeline and its length. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\n' +
       'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means a pipeline check stopped on blockedClip. ' +
       'To find what to edit, review the cut with ob_compile; to repair a single clip use ob_fix. Source clips are never changed. ' +
@@ -318,14 +321,14 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         budgetPath,
-        timelinePath: str('timeline.json; paths inside are relative to it'),
+        timelinePath: str('timeline.json; paths inside are relative to it. Only from_shots can create it'),
         timeline: obj('Inline timeline {output:{path}, clips:[{src, trim:[in, out]}], ...}; edits to it are returned, not saved'),
         detail, maxBytes, brief,
         pipeline: list('Check raw clips and trim faults before rendering; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
         finish: bool('Render to the end in one long call instead of returning pending'),
         dryRun: bool('Validate only; write no video'),
         preview: bool('Render <name>.preview.mp4 at 540p'),
-        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}; {op:"undo"} or {op:"redo"} alone', 'object'),
+        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"from_shots",shotsPath,takes,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
         expect: str('rev from the last read; the edit fails if the file has changed since')
       }
     },
@@ -344,6 +347,7 @@ export const TOOLS = Object.freeze([
       checks: any('Pipeline: result per clip'),
       rev: str('Edit: new timeline version, for expect'),
       changed: bool('Edit: the timeline was changed'),
+      fromShots: obj('from_shots: clips built, missing shots and takes picked'),
       clips: any('Edit: clip numbers with output times'),
       delta: any('Edit with compact: changed fields only'),
       ...saved

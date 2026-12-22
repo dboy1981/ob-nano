@@ -291,7 +291,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Files: [{path, id, expectedDuration (s), expectedLine (script to compare with the speech)}]"
+            "description": "Files: [{path, id, expectedDuration (s), expectedLine (script to compare with the speech)}], or [{shotsPath, takes (folder), ids:[shot id]}] to find takes named after their shot id beside shots.json and check their lines"
           },
           "path": {
             "type": "string",
@@ -619,7 +619,7 @@
     },
     {
       "name": "ob_render",
-      "description": "Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev. Never repeat an edit that succeeded.\n- dryRun=true: check the timeline and its length. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\nIf a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means a pipeline check stopped on blockedClip. To find what to edit, review the cut with ob_compile; to repair a single clip use ob_fix. Source clips are never changed. Timeline fields and ops are documented in the resource ob-nano://skills/ob-nano-timeline.",
+      "description": "Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n- dryRun=true: check the timeline and its length. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\nIf a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means a pipeline check stopped on blockedClip. To find what to edit, review the cut with ob_compile; to repair a single clip use ob_fix. Source clips are never changed. Timeline fields and ops are documented in the resource ob-nano://skills/ob-nano-timeline.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -629,7 +629,7 @@
           },
           "timelinePath": {
             "type": "string",
-            "description": "timeline.json; paths inside are relative to it"
+            "description": "timeline.json; paths inside are relative to it. Only from_shots can create it"
           },
           "timeline": {
             "type": "object",
@@ -677,7 +677,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Edits in order; clips count from 1, times are output seconds: {op:\"cut\",start,end}, {op:\"split\",at}, {op:\"move\",clip,to}, {op:\"copy\"|\"remove\",clip}, {op:\"insert\",clip:{src},to}, {op:\"set\",clip,start,end,...clip fields} (source seconds), {op:\"set_all\",...fields}, {op:\"slip\",clip,delta}, {op:\"retime\",factor}, {op:\"settings\",audio|look|output|subtitles:{}}, {op:\"beats\",every}; {op:\"undo\"} or {op:\"redo\"} alone"
+            "description": "Edits in order; clips count from 1, times are output seconds: {op:\"cut\",start,end}, {op:\"split\",at}, {op:\"move\",clip,to}, {op:\"copy\"|\"remove\",clip}, {op:\"insert\",clip:{src},to}, {op:\"set\",clip,start,end,...clip fields} (source seconds), {op:\"set_all\",...fields}, {op:\"slip\",clip,delta}, {op:\"retime\",factor}, {op:\"settings\",audio|look|output|subtitles:{}}, {op:\"beats\",every}, {op:\"from_shots\",shotsPath,takes,partial,replace} first in the batch; {op:\"undo\"} or {op:\"redo\"} alone"
           },
           "expect": {
             "type": "string",

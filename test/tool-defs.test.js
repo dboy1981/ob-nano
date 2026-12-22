@@ -128,6 +128,13 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   for (const detail of ['summary', 'compact', 'handoff']) await call('ob_inspect', { path: clip, transcribe: 'false', detail });
 
   await call('ob_inspect', { path: clip, transcribe: 'false', budgetPath });
+  // Storyboard-driven check: one shot has two takes, one has none.
+  fs.mkdirSync(file('takes'));
+  for (const name of ['s1.mp4', 's1_2.mp4']) fs.copyFileSync(clip, path.join(dir, 'takes', name));
+  const boardPath = writeJson('board.json', [{ id: 's1', duration: 2, action: 'walk', line: 'Hello there' }, { id: 's2', action: 'run' }]);
+  for (const detail of ['full', 'summary', 'compact']) await call('ob_inspect', { inputs: [{ shotsPath: boardPath }], transcribe: 'false', detail });
+  const cut = await call('ob_render', { timelinePath: file('rough.json'), ops: [{ op: 'from_shots', shotsPath: 'board.json', partial: true }] });
+  assert.equal(cut.fromShots.clips, 1);
 
   await call('ob_frame', { mode: 'tail', src: clip, out: file('tail.png') });
   await call('ob_frame', { mode: 'times', src: clip, times: [0, 1], out: file('t.png') });

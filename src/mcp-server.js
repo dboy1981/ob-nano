@@ -9,6 +9,7 @@ import { inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
+import { expandShotInputs } from './takes.js';
 import { runRender } from './pipeline.js';
 import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
 import { readReport, reportResult } from './reports.js';
@@ -63,12 +64,14 @@ export async function callTool(name, args = {}) {
   }
   args ??= {};
   if (['ob_compile', 'ob_inspect', 'ob_render', 'ob_frame'].includes(name)) checkCompact(args);
+  const request = args;
+  if (name === 'ob_inspect') args = expandShotInputs(args);
   const file = args.budgetPath === undefined ? process.env.OB_BUDGET_PATH : args.budgetPath;
   if (file === undefined) return execute(name, args);
   const query = name === 'ob_compile' && args.budgetPath !== undefined && Object.keys(args).length === 1;
   const budget = openBudget(file, Object.keys(HANDLERS), query);
   if (query) return budget;
-  const requestBytes = Buffer.byteLength(JSON.stringify(args));
+  const requestBytes = Buffer.byteLength(JSON.stringify(request));
   const { budgetPath: _file, ...input } = args;
   const production = ['ob_compile', 'ob_inspect', 'ob_render'].includes(name) &&
     input.reportPath === undefined && input.handoffPath === undefined;

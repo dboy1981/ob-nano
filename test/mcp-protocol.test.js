@@ -112,7 +112,7 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const list = await rpc.request('tools/list');
   assert.equal(list.result.tools.length, 8);
   const schemaBytes = Buffer.byteLength(JSON.stringify(list.result.tools), 'utf8');
-  assert.ok(schemaBytes < 27000, `工具定义体积超出预算，当前 ${schemaBytes} B`);
+  assert.ok(schemaBytes < 28000, `工具定义体积超出预算，当前 ${schemaBytes} B`);
 
   const resList = await rpc.request('resources/list');
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano'));

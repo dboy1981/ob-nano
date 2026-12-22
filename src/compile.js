@@ -51,7 +51,9 @@ function estimateSpeechSeconds(line) {
   return cjk / 5.2 + latin / 15.0;
 }
 
-function classifyTier(shot) {
+export const shotIdOf = (raw, idx) => String(raw?.id || `s${String(idx + 1).padStart(2, '0')}`).trim();
+
+export function classifyTier(shot) {
   if (shot.tier && ['i2v', 'static_25d', 'html_motion'].includes(shot.tier)) return shot.tier;
   if (shot.type === 'title' || shot.type === 'card' || shot.html) return 'html_motion';
   const hasLine = Boolean(String(shot.line || '').trim());
@@ -257,7 +259,7 @@ export function compileStoryboard(input = {}) {
   const seenIds = new Set();
 
   const normalized = shotsArr.map((raw, idx) => {
-    const id = String(raw?.id || `s${String(idx + 1).padStart(2, '0')}`).trim();
+    const id = shotIdOf(raw, idx);
     if (seenIds.has(id)) {
       errors.push({ id, code: 'DUPLICATE_ID', msg: `镜头编号重复：${id}` });
     }
