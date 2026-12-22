@@ -14,8 +14,8 @@
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json"
   },
-  "version": "0.1.2",
-  "releaseNotes": "OpenBacklot Nano v0.1.2: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
+  "version": "0.2.0",
+  "releaseNotes": "OpenBacklot Nano v0.2.0: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
   "entry": "main.js",
   "command": "ob-nano",
   "settingsHtml": "settings.html",
