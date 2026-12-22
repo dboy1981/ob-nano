@@ -164,6 +164,9 @@ export async function reviewCut(input = {}) {
     // Everything to take out inside the clip, in source seconds; merged into one safe plan below.
     const remove = [];
     const flag = (severity, code, from, to, msg) => {
+      from = Math.max(from, it.a);
+      to = Math.min(to, it.b);
+      if (to - from < 0.05) return;
       const issue = add(severity, code, it, toOut(it, from), msg, { op: 'cut', start: toOut(it, from), end: toOut(it, to) });
       remove.push({ from, to, issue });
     };

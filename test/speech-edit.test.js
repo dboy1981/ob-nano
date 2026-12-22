@@ -95,7 +95,9 @@ test('口播粗剪：语气词、重说、口吃、长停顿一次修干净，�
     { op: 'set', clip: 1, start: 2.68 }
   ]);
 
-  await callTool('ob_render', { timelinePath: tlPath, ops: r.suggestedOps });
+  const applied = await callTool('ob_render', { timelinePath: tlPath, ops: r.suggestedOps });
+  const ids = applied.clips.map(c => c.id).filter(Boolean);
+  assert.equal(new Set(ids).size, ids.length, `clip ids stay unique: ${ids}`);
   const after = await callTool('ob_compile', { timelinePath: tlPath });
   assert.equal(after.score, 100, JSON.stringify(after.issues));
   assert.ok(!after.issues.some(i => i.severity !== 'info'));

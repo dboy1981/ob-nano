@@ -415,6 +415,15 @@ export async function editTimeline(input = {}) {
       throw err;
     }
   }
+  // Splitting the same clip twice would repeat ids (c1b, c1b); keep them unique for NLE export.
+  const seen = new Set();
+  for (const c of next.clips) {
+    if (!c.id) continue;
+    let id = c.id;
+    for (let k = 2; seen.has(id); k++) id = `${c.id}${k}`;
+    c.id = id;
+    seen.add(id);
+  }
   const nextText = serialize(next);
   const nextRev = revisionOf(nextText);
   if (nextRev === rev) return summarize(tl, sourceInfo, { rev, warnings, log, extra: { changed: false } });
