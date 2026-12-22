@@ -108,7 +108,30 @@ function computeDagWaves(shots) {
   return { waves, depsMap, errors };
 }
 
-function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspect, style }) {
+const NARRATOR = /^(旁白|画外音|解说|narrator|narration|voice-?over|v\.?o\.?|o\.?s\.?)$/i;
+
+// Who says shot.line: a visible character, an off-screen voice, or unknown (several people, no speaker).
+function resolveSpeaker(shot, chars) {
+  if (!String(shot.line || '').trim()) return null;
+  const present = [...new Set(chars)];
+  const name = String(shot.speaker || '').trim();
+  if (!name) return present.length === 1 ? { name: present[0], others: [] } : { name: '', others: [], ambiguous: present.length > 1 };
+  if (NARRATOR.test(name)) return { name, others: present, offscreen: true };
+  if (present.length && !present.includes(name)) return { name, others: present, offscreen: true, notInShot: true };
+  return { name, others: present.filter(c => c !== name) };
+}
+
+// "@图1、@图2 是林晚，@图3 是场景「办公室」": numbering follows the order of refs.
+function describeRefs(refs, refOwners) {
+  const byOwner = new Map();
+  refs.forEach((ref, idx) => {
+    const owner = [...refOwners.get(ref)].join('和');
+    byOwner.set(owner, [...(byOwner.get(owner) || []), `@图${idx + 1}`]);
+  });
+  return [...byOwner].map(([owner, tags]) => `${tags.join('、')} 是${owner}`).join('，');
+}
+
+function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style }) {
   const charLooks = castEntries.map(([name, info]) => `${name}（${info.look || name}）`).join('；');
   const sceneDesc = sceneEntry?.desc ? `场景：${sceneEntry.desc}` : (shot.scene ? `场景：${shot.scene}` : '');
   const framing = shot.framing || '';
@@ -117,6 +140,15 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspe
   const action = shot.action || '';
   const line = String(shot.line || '').trim();
   const sound = String(shot.sound || '').trim();
+
+  const who = speaker?.name || '';
+  const silent = speaker?.others.join('、') || '';
+  // Chinese dialogue sentence shared by every dialect except Veo; `say` builds the on-screen wording.
+  const dialogue = (quoted, say) => {
+    if (!line) return '';
+    if (speaker.offscreen) return `画外音（${who}）：${quoted}${silent ? '，画面中人物不开口' : ''}`;
+    return `${say(who)}${quoted}${silent ? `，${silent}不说话` : ''}`;
+  };
 
   const firstFrameParts = [
     style,
@@ -129,12 +161,11 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspe
   const firstFramePrompt = firstFrameParts.join('。');
 
   if (targetModel === 'seedance') {
-    const refTags = refs.map((_, idx) => `@图${idx + 1}`).join(' ');
     const parts = [
-      refTags ? `参考 ${refTags}` : '',
+      refs.length ? `参考图：${describeRefs(refs, refOwners)}` : '',
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
-      line ? `角色口型自然清晰说出：{${line}}` : '',
+      dialogue(`{${line}}`, name => `${name || '角色'}口型自然清晰说出：`),
       sound ? `环境与音效：${sound}` : '',
       style ? `整体质感：${style}` : '',
       '动作连贯物理自然，无静止拖尾，无文字水印'
@@ -145,12 +176,18 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspe
   if (targetModel === 'veo') {
     const camEn = CAMERA_EN[camera] || camera || 'cinematic camera movement';
     const frameEn = FRAMING_EN[framing] || framing || 'medium shot';
+    let veoDialogue = '';
+    if (line && speaker.offscreen) {
+      veoDialogue = `Off-screen voiceover (${who}): "${line}".${silent ? ' No on-screen character speaks.' : ''}`;
+    } else if (line) {
+      veoDialogue = `${who ? `${who} speaks` : 'Spoken dialogue'} (natural lip-sync): "${line}".${silent ? ` ${silent} stays silent.` : ''}`;
+    }
     const parts = [
       `${frameEn}, ${camEn}.`,
       style ? `Style: ${style}.` : '',
       charLooks ? `Characters: ${charLooks}.` : '',
       action || visual,
-      line ? `Spoken dialogue (natural lip-sync): "${line}".` : '',
+      veoDialogue,
       sound ? `Audio / SFX: ${sound}.` : '',
       `Aspect ratio ${aspect}, clean frame with no text or watermark.`
     ].filter(Boolean);
@@ -162,7 +199,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspe
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
       charLooks ? `人物一致性：${charLooks}` : '',
-      line ? `人物清晰说出台词：“${line}”` : '',
+      dialogue(`“${line}”`, name => `${name || '人物'}清晰说出台词：`),
       sound ? `音效：${sound}` : '',
       style,
       '运动流畅自然，保持首帧光线与人物服装一致，无文字水印'
@@ -176,7 +213,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, targetModel, aspe
     sceneDesc,
     action || visual,
     charLooks ? `人物：${charLooks}` : '',
-    line ? `对白：“${line}”` : '',
+    dialogue(`“${line}”`, name => (name ? `${name}说：` : '对白：')),
     sound ? `声效：${sound}` : '',
     style
   ].filter(Boolean);
@@ -243,8 +280,17 @@ export function compileStoryboard(input = {}) {
     const tier = classifyTier(shot);
     const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
     const castEntries = [];
-    const refs = [];
-    let voiceRef = null;
+    const refOwners = new Map();
+    const addRef = (ref, owner) => {
+      if (ref) refOwners.set(ref, (refOwners.get(ref) || new Set()).add(owner));
+    };
+    const speaker = resolveSpeaker(shot, chars);
+    if (speaker?.ambiguous) {
+      warnings.push({ id: shot.id, code: 'SPEAKER_AMBIGUOUS', msg: `镜头 ${shot.id} 有多个角色和台词但没写 speaker，视频模型可能让错的人开口，请用 speaker 指定说话人` });
+    } else if (speaker?.notInShot) {
+      warnings.push({ id: shot.id, code: 'SPEAKER_NOT_IN_SHOT', msg: `说话人「${speaker.name}」不在镜头 ${shot.id} 的 characters 中，已按画外音处理；若应出镜请加入 characters` });
+    }
+    const voiceRef = (speaker?.name && castDict[speaker.name]?.voice) || null;
 
     for (const name of chars) {
       const info = castDict[name];
@@ -254,20 +300,17 @@ export function compileStoryboard(input = {}) {
         continue;
       }
       castEntries.push([name, info]);
-      if (info.ref) refs.push(info.ref);
-      if (Array.isArray(info.refs)) refs.push(...info.refs.filter(Boolean));
-      if (!voiceRef && info.voice && (shot.speaker === name || (!shot.speaker && shot.line))) {
-        voiceRef = info.voice;
-      }
+      addRef(info.ref, name);
+      if (Array.isArray(info.refs)) for (const ref of info.refs) addRef(ref, name);
     }
 
     const sceneEntry = shot.scene ? sceneDict[shot.scene] : null;
-    if (sceneEntry?.ref) refs.push(sceneEntry.ref);
-    const uniqueRefs = [...new Set(refs)];
+    addRef(sceneEntry?.ref, `场景「${shot.scene}」`);
+    const uniqueRefs = [...refOwners.keys()];
     const deps = depsMap.get(shot.id) || [];
 
     const { firstFramePrompt, videoPrompt } = compileDialect({
-      shot, castEntries, sceneEntry, refs: uniqueRefs, targetModel, aspect, style
+      shot, castEntries, sceneEntry, refs: uniqueRefs, refOwners, speaker, targetModel, aspect, style
     });
 
     return {

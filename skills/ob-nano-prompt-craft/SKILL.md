@@ -9,7 +9,7 @@ description: On-demand prompt craft guidelines for AI video generation models (S
 - **Physics Over Literature**: Rewrite abstract literary moves ("凌空一剑") into clear body-silhouette mechanics ("steps forward, pivots hips, slashes diagonally from upper-right to lower-left, coat hem whips back").
 - **Dialogue Pacing**: Target ≤ 5 Chinese characters/sec (or ≤ 14 English chars/sec) with 0.35s breath buffer; `ob_compile` automatically flags cramped lines (`DIALOGUE_PACE`).
 - **Model Dialects**:
-  - `seedance`: Uses `@图1` reference anchors, `{curly brace}` spoken dialogue, and native sound cues.
+  - `seedance`: Uses `@图1` reference anchors labelled with the character or scene they show (upload images in `refs` order), `{curly brace}` spoken dialogue, and native sound cues.
   - `veo`: Clean English camera/framing terminology + explicit spoken quote + SFX.
   - `kling` / `vidu` / `hailuo`: Lead with framing + camera motion, keep wardrobe/lighting locked to first frame, explicitly forbid baked-in subtitles/watermarks.
 - **Cost Discipline**: Reserve I2V budget for character acting, dialogue, and kinetic combat; route establishing/empty/title shots to `ob_synth(mode="25d"|"html")`.

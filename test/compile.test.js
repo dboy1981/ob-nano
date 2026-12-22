@@ -50,3 +50,72 @@ test('ob_compile: Veo 英文方言、循环依赖拦截与 shotsPath 文件读�
   assert.ok(cyclic.errors.some(e => e.code === 'DEPENDENCY_CYCLE'));
   assert.match(cyclic.compiled[0].videoPrompt, /close-up, slow dolly push-in/);
 });
+
+const DUO = {
+  cast: {
+    characters: {
+      '林晚': { look: '白衬衫长发', ref: 'lin.png', refs: ['lin-side.png'], voice: 'lin.wav' },
+      '顾沉': { look: '黑西装短发', ref: 'gu.png', voice: 'gu.wav' }
+    },
+    scenes: { '办公室': { desc: '夜晚办公室', ref: 'office.png' } }
+  }
+};
+const duoShot = extra => ({ id: 's1', duration: 5, framing: '中景', scene: '办公室', characters: ['林晚', '顾沉'], action: '两人对峙', line: '签了它。', ...extra });
+const compileDuo = (targetModel, extra) => {
+  const res = compileStoryboard({ ...DUO, targetModel, shots: [duoShot(extra)] });
+  return { shot: res.compiled[0], codes: res.warnings.map(w => w.code) };
+};
+
+test('ob_compile: 多人镜头在所有方言中写明说话人，并让其他角色不说话', () => {
+  const expected = {
+    seedance: '顾沉口型自然清晰说出：{签了它。}，林晚不说话',
+    kling: '顾沉清晰说出台词：“签了它。”，林晚不说话',
+    veo: '顾沉 speaks (natural lip-sync): "签了它。". 林晚 stays silent.',
+    vidu: '顾沉说：“签了它。”，林晚不说话',
+    hailuo: '顾沉说：“签了它。”，林晚不说话',
+    generic: '顾沉说：“签了它。”，林晚不说话'
+  };
+  for (const [model, text] of Object.entries(expected)) {
+    const { shot, codes } = compileDuo(model, { speaker: '顾沉' });
+    assert.ok(shot.videoPrompt.includes(text), `${model}: ${shot.videoPrompt}`);
+    assert.equal(shot.voiceRef, 'gu.wav');
+    assert.deepEqual(codes, []);
+  }
+});
+
+test('ob_compile: Seedance 参考图逐张标明角色与场景，编号与 refs 顺序一致', () => {
+  const { shot } = compileDuo('seedance', { speaker: '顾沉' });
+  assert.deepEqual(shot.refs, ['lin.png', 'lin-side.png', 'gu.png', 'office.png']);
+  assert.ok(shot.videoPrompt.startsWith('参考图：@图1、@图2 是林晚，@图3 是顾沉，@图4 是场景「办公室」。'), shot.videoPrompt);
+
+  // One group picture shared by two characters keeps a single number.
+  const shared = compileStoryboard({
+    targetModel: 'seedance',
+    cast: { '甲': { ref: 'both.png' }, '乙': { ref: 'both.png' } },
+    shots: [{ characters: ['甲', '乙'], action: '并肩走' }]
+  }).compiled[0];
+  assert.deepEqual(shared.refs, ['both.png']);
+  assert.match(shared.videoPrompt, /@图1 是甲和乙/);
+});
+
+test('ob_compile: 说话人缺失、不在镜头内与旁白的处理', () => {
+  const ambiguous = compileDuo('seedance', {});
+  assert.deepEqual(ambiguous.codes, ['SPEAKER_AMBIGUOUS']);
+  assert.equal(ambiguous.shot.voiceRef, undefined);
+
+  const absent = compileDuo('kling', { characters: ['林晚'], speaker: '顾沉' });
+  assert.deepEqual(absent.codes, ['SPEAKER_NOT_IN_SHOT']);
+  assert.equal(absent.shot.voiceRef, 'gu.wav');
+  assert.match(absent.shot.videoPrompt, /画外音（顾沉）：“签了它。”，画面中人物不开口/);
+
+  const narrated = compileDuo('veo', { speaker: '旁白' });
+  assert.deepEqual(narrated.codes, []);
+  assert.match(narrated.shot.videoPrompt, /Off-screen voiceover \(旁白\).*No on-screen character speaks\./);
+
+  // A single character needs no speaker; silent shots never warn.
+  const solo = compileDuo('vidu', { characters: ['林晚'] });
+  assert.deepEqual(solo.codes, []);
+  assert.equal(solo.shot.voiceRef, 'lin.wav');
+  assert.match(solo.shot.videoPrompt, /林晚说：“签了它。”/);
+  assert.deepEqual(compileDuo('kling', { line: '' }).codes, []);
+});
