@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { detectScenes, findSimilar, syncTakes } from './footage.js';
+import { beatsReport } from './beats.js';
 import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildCropFilter(crop, width) {
@@ -31,11 +32,12 @@ async function extractRawRgb(file, seconds, side = 160) {
 
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync'];
+  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
   if (mode === 'sync') return syncTakes(input);
+  if (mode === 'beats') return beatsReport(input);
 
   const src = resolveSafePath(input.src, { mustExist: true });
   const info = await probeMedia(src);

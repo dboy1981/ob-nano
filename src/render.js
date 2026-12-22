@@ -436,7 +436,12 @@ async function mixAudioGraph(ctx, outFile) {
   }
   if (bgmSpec) {
     const bIn = addInput(bgmSpec.absSrc, ['-stream_loop', '-1', '-vn']);
-    parts.push(`[${bIn}:a]atrim=duration=${totalDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${bgmSpec.volume.toFixed(3)}[abgm_raw]`);
+    // from: start point inside the music; fades are clamped to half the programme each.
+    const fadeIn = Math.min(bgmSpec.fadeIn, totalDuration / 2);
+    const fadeOut = Math.min(bgmSpec.fadeOut, totalDuration / 2);
+    const fades = (fadeIn > 0 ? `,afade=t=in:st=0:d=${fadeIn.toFixed(3)}` : '') +
+      (fadeOut > 0 ? `,afade=t=out:st=${(totalDuration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : '');
+    parts.push(`[${bIn}:a]atrim=start=${bgmSpec.from.toFixed(3)}:duration=${totalDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${bgmSpec.volume.toFixed(3)}${fades}[abgm_raw]`);
     if (bgmSpec.ducking) {
       parts.push(`[${dialogue}]asplit=2[adlg_keep][adlg_sc]`);
       mix[0] = '[adlg_keep]';
@@ -585,7 +590,10 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   const bgmSpec = tl.audio?.bgm?.src ? {
     absSrc: resolveRel(tl.audio.bgm.src, true),
     volume: Math.max(0.01, Math.min(1.0, Number(tl.audio.bgm.volume ?? 0.14))),
-    ducking: tl.audio.bgm.ducking !== false
+    ducking: tl.audio.bgm.ducking !== false,
+    from: Math.max(0, Number(tl.audio.bgm.from) || 0),
+    fadeIn: Math.max(0, Math.min(10, Number(tl.audio.bgm.fadeIn) || 0)),
+    fadeOut: Math.max(0, Math.min(10, Number(tl.audio.bgm.fadeOut ?? 1) || 0))
   } : null;
   if (bgmSpec) allInputPaths.push(bgmSpec.absSrc);
 
@@ -771,7 +779,8 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     v: RENDER_CACHE_VERSION, total: totalDuration,
     clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
     audio: tl.audio || null,
-    bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking } : null,
+    bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
+      from: bgmSpec.from, fadeIn: bgmSpec.fadeIn, fadeOut: bgmSpec.fadeOut } : null,
     sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
   });
   const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);

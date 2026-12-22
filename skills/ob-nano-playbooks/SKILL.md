@@ -1,0 +1,74 @@
+---
+name: ob-nano-playbooks
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage. Use when a user asks for a finished video of one of these kinds.
+---
+
+# OB-Nano Playbooks
+
+Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano-timeline`; this page is about order and judgement. In every recipe:
+
+- Keep sources untouched; write to `out/`, `vo/`, `music/` next to `timeline.json`.
+- Edit with `ob_render(timelinePath, ops=[...], expect=rev)` instead of rewriting the file. Use `detail:"summary"` on long timelines.
+- Before showing the final render, render one `preview:true` pass and ask the user for corrections.
+- Store taste the user states ("always 9:16", "no transitions") with `ob_wiki` write, so the next job starts from it.
+
+## 1. Talking head (口播精剪)
+
+1. `ob_inspect` the takes (with whisper.cpp this caches transcripts and sentence `segments`).
+2. Draft `timeline.json` with one clip per take, `audio.voiceEnhance: true`, and `subtitles: {mode:"burn_in"}` if the user wants captions.
+3. `ob_compile({timelinePath})` lists long pauses, fillers, stutters, restarted sentences and cuts inside words. Summarise these for the user, then apply `suggestedOps`.
+4. Drop whole sentences by cutting their `at`–`end` range from the review `script`.
+5. Hide jump cuts with a slow push-in on alternate clips: `motion` `1 → 1.08`, or `set_all` with a `motion` and override every second clip.
+6. Optional: add `texts` for a `lower_third` name card at 1–4 s and a quiet `bgm` (volume 0.08–0.12, ducking on). Then preview and render.
+
+## 2. Beat-synced montage (卡点混剪)
+
+1. `ob_frame({mode:"beats", src:"music/track.mp3"})`. Read `bpm`, `downbeats` (bar starts) and `sections` (louder/quieter parts). If `confidence` < 0.5, the tempo may be the `altBpm` reading; listen before trusting it.
+2. Pick the music window. To start at the chorus, take the first bar of a high-`energy` section and set `audio.bgm.from` to it. Then set `audio.bgm.ducking:false` (there is no dialogue), and keep `fadeOut` at about 1–2 s.
+3. Choose shots: `ob_frame({mode:"scenes", src, out})` on each source. Lay clips in order, with trims slightly longer than one cut length (bar = `4 × 60 / bpm` s).
+4. `ob_render({timelinePath, ops:[{op:"beats", every:4}]})` snaps every cut and the ending to the bar grid. Use `every:2` for faster sections, or `clips:[a,b]` with a different `every` per section in one batch.
+5. Accent the drops: on the hit, use a short `ramp` slow-down or a fast transition (`zoomin`, `smoothleft`, `slideup`) of ≤ 0.2 s; overlapping transitions shorten the clip before them, so run `beats` again after adding them. Add `sfx` `impact`/`whoosh` from `ob_synth` at the cut times.
+6. Run `preview`. If a cut still feels late, `slip` that clip instead of moving the cut.
+
+Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting on every beat for more than 4 bars tires the eye.
+
+## 3. Multi-camera interview (多机位访谈)
+
+1. `ob_frame({mode:"sync", src:"camA.mp4", compareSrc:"camB.mp4"})` (or a folder with more cameras and a separate recorder). The reply is `offset` seconds per file.
+2. To show camera B at A-time T, trim B from `T - offset`. Use the best audio for every clip. Set `audio:{mode:"dub", dubSrc:"recorder.wav"}` and trim the recorder on the same clock, or keep camera A's audio and `mute` B.
+3. Cut on sentence boundaries from `ob_inspect` `segments`: wide shot for the question, close-up for the answer, and a cutaway on a long answer.
+4. Match colour with a per-clip `look` (`adjust` `temperature`/`exposure`) before the global grade.
+5. Add `lower_third` titles for each speaker on first appearance, then add subtitles.
+
+## 4. Landscape to vertical cut-down (横转竖)
+
+1. Copy the 16:9 timeline and set `output.aspect:"9:16"` and `output.fit:"blur"`. Use `cover` on a clip when its subject must fill the frame.
+2. `cover` crops from the centre. To keep an off-centre subject, give that clip a static `motion` with a little zoom aimed at it, e.g. `{from:{zoom:1.15,x:0.3,y:0.5},to:{zoom:1.15,x:0.3,y:0.5}}` (`x` 0 = left edge). At zoom 1 there is nothing to aim.
+3. Shorten to 15/30/60 s. Use `ob_compile({timelinePath})` and the `script` to keep the strongest sentences. Cut the rest with `cut` ops.
+4. Burn in subtitles (`burn_in`). Keep titles in the top third; the bottom 20% is for captions and platform UI.
+
+## 5. Product promo with titles (产品宣传片)
+
+1. Stills to motion: `ob_synth({mode:"25d", image, motion:"zoom_in", duration:3})` per product shot. Use `html` for spec cards or a logo sting.
+2. Music: the user's track, or `ob_synth({mode:"score", style:"cinematic", bpm:110, duration})`. Then `beats` with `every:4` so shots change on bars.
+3. Titles in `texts`: hook `title` 0.3–2.5 s, feature lines as `subtitle` with `slide_up`, price or CTA as `huazi` near the end, and a brand `tag` the whole time.
+4. Transitions: one family only (e.g. `slideleft` or `smoothleft`, 0.2–0.3 s). Use `look.grade:"vivid"` or a LUT for brand colour.
+5. Make 16:9, 9:16 and 1:1 versions by changing `output.aspect` and the output path. Texts are placed relative to the frame.
+
+## 6. Voiceover and dubbing (配音)
+
+1. Write the script one sentence per line. Run `ob_synth({mode:"tts", text, voice, out:"vo/vo.wav"})`. Kokoro voices (`zf_xiaobei`, `zm_yunxi`, …) work offline once set up, edge-tts voices (`zh-CN-YunxiNeural`…) need the network, and macOS `say` is the fallback. `ob_env` lists what is installed.
+2. For multi-line text the reply includes `segments`, one `[start, end]` per line. These give subtitle times (`dialogue` per clip) and cut points: make each shot last as long as its line.
+3. Lay picture clips to the line lengths. Put the VO on the first clip with `audio:{mode:"dub", dubSrc:"vo/vo.wav"}`, or as one clip per line with per-line files. Set `bgm` with ducking on.
+4. To replace the voice in a clip (dubbing), synthesise one line per sentence. Then set each clip's `audio` to `dub` with its line file and `jCutSec` 0.1–0.2 if the line should lead the picture.
+
+## 7. Raw-footage triage (素材整理)
+
+1. `ob_frame({mode:"scenes", src, out:"qc/<name>.png"})` for each source: one contact sheet per file instead of watching it.
+2. `ob_frame({mode:"similar", src:"ref.png" | clip, times:[t], compareSrc:"footage/"})` finds alternate takes of a shot.
+3. `ob_inspect` the candidates in one batch (up to 24). Trust `hard_fail`; rescue `auto_trim` with `ob_fix`.
+4. Write a selects `timeline.json` (one clip per keeper, `note` with why). It becomes the starting point for any recipe above.
+
+## 8. AI short drama
+
+Follow `ob-nano-short-drama` (shot list → waves → QC → render). For the music pass, use recipe 2 with `every:4` and `clips` limited to the montage stretch. Use recipe 6 for narrator lines.

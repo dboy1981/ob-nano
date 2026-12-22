@@ -8,6 +8,7 @@ import { timelineDelta } from './compact.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
+import { analyzeBeats } from './beats.js';
 import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
@@ -140,6 +141,72 @@ function cutItem(item, ls, le, warnings) {
     warnings.push(`第 ${item.index + 1} 段被一分为二，台词保留在前半段，请核对字幕`);
   }
   return [first, second];
+}
+
+// Cut to the music: move each cut (and the programme end) to the nearest beat grid point by
+// trimming or extending the clip before it. Grid = every N beats counted from the first bar start.
+// Music time = programme time + bgm.from. Locked, ramped or too-short clips are left alone.
+async function snapToBeats(tl, op, ctx) {
+  const { sourceInfo, warnings, baseDir } = ctx;
+  const music = op.src ?? tl.audio?.bgm?.src;
+  need(typeof music === 'string', 'beats 需要 src（音乐文件）或已设置 audio.bgm.src');
+  const every = op.every == null ? 4 : Number(op.every);
+  need(Number.isInteger(every) && every >= 1 && every <= 32, 'beats.every 须为 1–32 的整数（每几拍一刀，4≈一小节）');
+  const offset = Number(op.from ?? (op.src ? 0 : tl.audio?.bgm?.from) ?? 0) || 0;
+  const tolerance = op.tolerance == null ? Infinity : Number(op.tolerance);
+  const first = op.clips?.[0] ?? 1;
+  const last = op.clips?.[1] ?? tl.clips.length;
+  need(Number.isInteger(first) && Number.isInteger(last) && first >= 1 && last >= first && last <= tl.clips.length,
+    'beats.clips 须为 [起, 止] 片段序号');
+  const abs = resolveSafePath(music, { cwd: baseDir, mustExist: true });
+  const a = await analyzeBeats(abs);
+  const base = Math.max(0, a.beats.indexOf(a.downbeats[0]));
+  const grid = a.beats
+    .filter((_, i) => (((i - base) % every) + every) % every === 0)
+    .map(t => t - offset)
+    .filter(t => t > 0.05);
+  need(grid.length > 1, '音乐在成片范围内的节拍太少');
+  const spacing = (60 / a.bpm) * every;
+  const minDur = Math.min(0.5, spacing * 0.5);
+  let snapped = 0;
+  const skipped = [];
+  const before = (await layout(tl, sourceInfo)).items;
+  for (let k = first - 1; k < last; k++) {
+    const { items } = await layout(tl, sourceInfo);
+    const it = items[k];
+    const isLast = k === items.length - 1;
+    const boundary = isLast ? it.end : items[k + 1].start;
+    const lead = boundary - it.end; // negative with an overlap transition into the next clip
+    if (it.clip.locked || it.ramp) { skipped.push(k + 1); continue; }
+    const maxEnd = it.start + (it.sourceDuration - it.a) / it.speed;
+    const target = grid
+      .map(g => ({ g, end: g - lead }))
+      .filter(x => x.end - it.start >= minDur && x.end <= maxEnd + EPS && Math.abs(x.g - boundary) <= tolerance)
+      .sort((p, q) => Math.abs(p.g - boundary) - Math.abs(q.g - boundary))[0];
+    if (!target) { skipped.push(k + 1); continue; }
+    if (Math.abs(target.g - boundary) < 0.5 / 1000) { snapped++; continue; }
+    const b = Math.min(it.sourceDuration, it.a + (target.end - it.start) * it.speed);
+    tl.clips[k] = withTrim(it.clip, it.a, b);
+    if (it.clip.overlays) tl.clips[k].overlays = splitOverlays(it.clip.overlays, 0, target.end - it.start);
+    snapped++;
+  }
+  // Text layers and sound effects live in programme seconds: keep them on the same clip moment.
+  const after = (await layout(tl, sourceInfo)).items;
+  const remap = t => {
+    const k = before.findLastIndex(it => t >= it.start - EPS);
+    if (k < 0) return t;
+    return round(after[k].start + Math.min(t - before[k].start, after[k].dur));
+  };
+  if (Array.isArray(tl.sfx)) tl.sfx = tl.sfx.map(x => ({ ...x, at: remap(Number(x.at) || 0) }));
+  if (Array.isArray(tl.texts)) {
+    tl.texts = tl.texts.map(x => {
+      const st = Number(x.start ?? 0);
+      return { ...x, start: remap(st), ...(x.end == null ? {} : { end: Math.max(remap(st) + 0.1, remap(Number(x.end))) }) };
+    });
+  }
+  if (skipped.length) warnings.push(`beats：第 ${skipped.join('、')} 段未卡点（锁定、变速曲线、素材不够长或超出 tolerance）`);
+  ctx.notes.beats = { bpm: a.bpm, every, confidence: a.confidence, snapped, skipped: skipped.length };
+  if (a.confidence < 0.5) warnings.push(`beats：节拍置信度 ${a.confidence}，切分节奏较自由，请试听；也可改 every 或参考 altBpm ${a.altBpm}`);
 }
 
 async function applyOp(tl, op, ctx) {
@@ -325,7 +392,9 @@ async function applyOp(tl, op, ctx) {
     return;
   }
 
-  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, undo, redo）`);
+  if (kind === 'beats') return snapToBeats(tl, op, ctx);
+
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, undo, redo）`);
 }
 
 function historyPaths(baseDir, timelineAbs) {
@@ -423,9 +492,10 @@ export async function editTimeline(input = {}) {
   need(!ops.some(o => o?.op === 'undo' || o?.op === 'redo'), 'undo/redo 须单独提交');
 
   const next = clone(tl);
+  const notes = {};
   for (let k = 0; k < ops.length; k++) {
     try {
-      await applyOp(next, ops[k], { sourceInfo, warnings });
+      await applyOp(next, ops[k], { sourceInfo, warnings, baseDir, notes });
     } catch (err) {
       if (err instanceof NanoError) {
         err.details = { ...(err.details || {}), opIndex: k, op: ops[k]?.op };
@@ -445,13 +515,13 @@ export async function editTimeline(input = {}) {
   }
   const nextText = serialize(next);
   const nextRev = revisionOf(nextText);
-  if (nextRev === rev) return summarize(tl, sourceInfo, { limit, rev, warnings, log, extra: { changed: false } });
+  if (nextRev === rev) return summarize(tl, sourceInfo, { limit, rev, warnings, log, extra: { changed: false, ...notes } });
 
   if (!timelineAbs) {
-    return { ...(await summarize(next, sourceInfo, { limit, rev: nextRev, warnings })), changed: true, previousRev: rev, timeline: next };
+    return { ...(await summarize(next, sourceInfo, { limit, rev: nextRev, warnings })), ...notes, changed: true, previousRev: rev, timeline: next };
   }
 
-  const extra = { previousRev: rev, changed: true };
+  const extra = { ...notes, previousRev: rev, changed: true };
   if (compact) extra.delta = timelineDelta(tl, next);
   // Record the version being replaced, drop any redo branch, then append the new one.
   snapshot(h, rev, text);

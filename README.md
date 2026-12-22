@@ -20,10 +20,10 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 | `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint`) for preferences, non-sensitive config, production logs, skills, and entities |
 | `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`), zero-API tiering, and DAG concurrent `waves`; with `timelinePath` it reviews the cut instead (score, cuts inside words, long pauses, fillers, stutters, restarted sentences, flash frames, repeated takes), returns the spoken `script` in output time and `suggestedOps` for `ob_render` |
 | `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet; optional local whisper.cpp transcript with sentence and word timestamps (cached in `.ob-cache/`) |
-| `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips; analyse footage: shot changes, find similar shots across a folder, sync cameras and audio recorders by sound |
+| `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips; analyse footage: shot changes, find similar shots across a folder, sync cameras and audio recorders by sound; analyse music: BPM, beats, bar starts and sections |
 | `ob_fix` | Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, cross-take `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`) |
-| `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, offline TTS, procedural score, and SFX |
-| `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
+| `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, TTS (offline Kokoro, edge-tts or macOS `say`; one line per sentence returns per-line timings), procedural score, and SFX |
+| `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, `beats` snaps cuts to the music, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking with start point and fades, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
 
 ## Long productions and compact replies
 
@@ -89,7 +89,7 @@ Choose a client on the computer where you keep your footage. Every option needs 
 | DeepSeek Harness | Extract the [plugin ZIP](https://github.com/dboy1981/ob-nano/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-ob-nano` folder containing `package.json` and enable it. |
 | Other MCP clients (Claude Code, Codex, Cursor, Antigravity, OpenCode, …) | Install the setup skill via `npx skills add dboy1981/ob-nano --skill ob-nano-setup` and ask your agent to install and connect OB-Nano, or [connect manually over stdio](#connect-manually-over-stdio). |
 
-The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well (including `ob-nano-timeline`, the full `timeline.json` reference), run `npx skills add dboy1981/ob-nano`.
+The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well (including `ob-nano-timeline`, the full `timeline.json` reference, and `ob-nano-playbooks`, end-to-end recipes for talking-head, beat-synced montage, multi-camera, vertical cut-downs, promos and voiceover), run `npx skills add dboy1981/ob-nano`.
 
 ### Connect manually over stdio
 
@@ -117,6 +117,10 @@ Any other stdio MCP client can run `node --no-warnings /absolute/path/to/ob-nano
 `ob_inspect` can transcribe dialogue locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and return sentence timestamps, with word timings in a cached JSON file. Install `whisper-cli` (macOS: `brew install whisper-cpp`) and put a multilingual ggml model such as `ggml-base.bin` or `ggml-large-v3-turbo.bin` in `~/.ob-nano/models/` (or set `OB_NANO_WHISPER_MODEL`). `OB_NANO_WHISPER_LANG` sets the language (default `auto`). Without them, everything else works and transcription is skipped.
 
 Results are cached in `.ob-cache/` next to the media (render segments next to `timeline.json`). The folder can be deleted at any time and is never committed or packaged.
+
+### Optional: Kokoro voices
+
+`ob_synth` TTS uses [Kokoro](https://github.com/hexgrad/kokoro) when it finds a Python with `kokoro` and `misaki[zh]` installed: a venv at `~/.ob-nano/kokoro`, or any Python named by `OB_NANO_KOKORO_PYTHON`. OB-Nano never installs it. Kokoro needs PyTorch (1–2 GB) and Python 3.10–3.12, and downloads its model from Hugging Face on first use (set `HF_ENDPOINT` to use a mirror). Pick a voice by name (`zf_xiaobei`, `zm_yunxi`, `af_heart`…). Without Kokoro, edge-tts and macOS `say` still work. The `ob-nano-setup` skill has the exact commands.
 
 ### Direct CLI Access to Local Wiki Memory
 

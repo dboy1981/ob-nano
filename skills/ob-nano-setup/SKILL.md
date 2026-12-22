@@ -71,7 +71,7 @@ Clients load MCP servers at startup, so ask the user to restart the client or op
 
 ## 6. Optional: workflow skills
 
-`npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-timeline`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
+`npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-playbooks`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-timeline`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
 
 ## 7. Optional: speech transcription
 
@@ -80,6 +80,18 @@ Only if the user wants dialogue transcribed (for subtitles or cutting between se
 1. Install whisper.cpp: macOS `brew install whisper-cpp`; elsewhere build or download `whisper-cli` from https://github.com/ggml-org/whisper.cpp.
 2. Download one multilingual model into `~/.ob-nano/models/` (e.g. `ggml-base.bin` for speed, `ggml-large-v3-turbo.bin` for accuracy) from the whisper.cpp model list on Hugging Face or a mirror the user trusts.
 3. Call `ob_env` and confirm `optional.whisper: true` and `optional.whisperModel` names the file.
+
+## 8. Optional: Kokoro voices (offline TTS)
+
+Only if the user wants natural offline narration. OB-Nano never installs Kokoro itself; it calls a Python the user sets up. Ask first: PyTorch plus the model is roughly 1–2 GB, and Kokoro needs Python 3.10–3.12.
+
+1. Create the venv OB-Nano looks for (or any Python, then set `OB_NANO_KOKORO_PYTHON` to its full path in the MCP server's `env`):
+   - macOS / Linux: `python3 -m venv ~/.ob-nano/kokoro` then `~/.ob-nano/kokoro/bin/pip install "kokoro>=0.9" "misaki[zh]"`
+   - Windows: `py -3.12 -m venv %USERPROFILE%\.ob-nano\kokoro` then `%USERPROFILE%\.ob-nano\kokoro\Scripts\pip install "kokoro>=0.9" "misaki[zh]"`
+2. The first `tts` call downloads the model (about 330 MB) from Hugging Face. Where that is blocked, add `HF_ENDPOINT` (a Hugging Face mirror the user trusts) to the MCP server's `env`.
+3. Call `ob_env`: `optional.tts` lists `kokoro`. Then `ob_synth({mode:"tts", text:"你好，世界", voice:"zf_xiaobei", out:"vo/test.wav"})`.
+
+Chinese voices: `zf_xiaobei`, `zf_xiaoni`, `zf_xiaoxiao`, `zf_xiaoyi`, `zm_yunjian`, `zm_yunxi`, `zm_yunxia`, `zm_yunyang`. English: `af_heart`, `af_bella`, `am_michael`, `bf_emma`, `bm_george`.
 
 ## Update and uninstall
 

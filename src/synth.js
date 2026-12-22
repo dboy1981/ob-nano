@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
@@ -69,6 +70,63 @@ function buildScoreExpr(style, dur, bpm = 96) {
     `0.10*sin(2*PI*${notes[3]}*t)*(0.5+0.5*cos(2*PI*t/${(beat * 8).toFixed(3)}))`
   ].join('+');
   return `aevalsrc='${expr}':s=48000:d=${d},lowpass=f=2400,afade=t=in:st=0:d=0.6,afade=t=out:st=${Math.max(0, d - 1.0).toFixed(2)}:d=1.0`;
+}
+
+const TTS_PAUSE = 0.3;
+
+// engine (CLI/back-compat) > voice naming (zf_xiaobei = Kokoro, zh-CN-…Neural = Edge) > the
+// best installed engine: Kokoro (offline, open weights) > edge-tts (online) > macOS say.
+export function pickTtsEngine(input, tools) {
+  const wanted = input.engine && input.engine !== 'auto' ? input.engine
+    : KOKORO_VOICE.test(input.voice || '') ? 'kokoro'
+      : /^[a-z]{2,3}-[A-Z]{2,3}-/.test(input.voice || '') ? 'edge-tts'
+        : null;
+  const have = { kokoro: tools.kokoro, 'edge-tts': tools.edgeTts, 'macos-say': tools.say };
+  if (wanted) {
+    need(Object.hasOwn(have, wanted), `未知 TTS 引擎：${wanted}（可用：kokoro, edge-tts, macos-say）`);
+    if (!have[wanted]) {
+      throw new NanoError('TOOL_MISSING', wanted === 'kokoro'
+        ? '未配置 Kokoro：设置 OB_NANO_KOKORO_PYTHON 指向已安装 kokoro 的 Python，或建立 ~/.ob-nano/kokoro 虚拟环境'
+        : `本机未检测到 ${wanted}`, { tool: wanted });
+    }
+    return wanted;
+  }
+  const found = ['kokoro', 'edge-tts', 'macos-say'].find(e => have[e]);
+  if (!found) throw new NanoError('TOOL_MISSING', '本机未检测到可用 TTS（Kokoro、edge-tts 或 macOS say）', { tool: 'tts' });
+  return found;
+}
+
+async function speakLine(engine, tools, text, voice, dir, i) {
+  if (engine === 'edge-tts') {
+    const file = path.join(dir, `edge_${i}.mp3`);
+    await runBinary(tools.edgeTts, ['--voice', voice || 'zh-CN-YunxiNeural', '--text', text, '--write-media', file],
+      { step: 'edge_tts', timeoutMs: 60_000 });
+    return file;
+  }
+  const file = path.join(dir, `say_${i}.aiff`);
+  const args = ['-o', file];
+  if (voice) args.push('-v', voice);
+  args.push(text);
+  await runBinary(tools.say, args, { step: 'macos_say', timeoutMs: 60_000 });
+  return file;
+}
+
+// Concatenate per-line takes with a short pause; inputs are referenced by name only (cwd = dir).
+async function joinLines(files, dir) {
+  const segments = [];
+  let t = 0;
+  for (let i = 0; i < files.length; i++) {
+    const d = (await probeMedia(files[i])).audio?.duration || 0;
+    if (i) t += TTS_PAUSE;
+    segments.push([t, t + d]);
+    t += d;
+  }
+  const graph = files.map((_, i) => `[${i}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono,atrim=duration=${segments[i][1] - segments[i][0]}${i < files.length - 1 ? `,apad=pad_dur=${TTS_PAUSE}` : ''}[l${i}]`).join(';') +
+    ';' + files.map((_, i) => `[l${i}]`).join('') + `concat=n=${files.length}:v=0:a=1[out]`;
+  const file = 'lines.wav';
+  await runFfmpeg(['-nostdin', '-v', 'error', '-y', ...files.flatMap(f => ['-i', path.basename(f)]),
+    '-filter_complex', graph, '-map', '[out]', '-c:a', 'pcm_s16le', file], { step: 'tts_join', timeoutMs: 120_000, cwd: dir });
+  return { file: path.join(dir, file), segments };
 }
 
 export async function synthesizeLocal(input = {}) {
@@ -214,37 +272,44 @@ export async function synthesizeLocal(input = {}) {
   if (mode === 'tts') {
     need(typeof input.text === 'string' && input.text.trim().length > 0, 'tts 模式需要 text 文案');
     const tools = locateTools();
+    const lines = input.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    need(lines.length <= 200, 'tts 一次最多 200 行');
+    const engine = pickTtsEngine(input, tools);
     const ext = path.extname(out).toLowerCase() || '.wav';
     const tmp = tempOutputSibling(out, ext);
+    let segments = null;
+    let voice = input.voice;
     try {
       await withTempDir('tts', async dir => {
         let rawAudio;
-        if (tools.edgeTts && (!input.engine || input.engine === 'edge-tts' || input.engine === 'auto')) {
-          rawAudio = path.join(dir, 'edge.mp3');
-          await runBinary(tools.edgeTts, [
-            '--voice', input.voice || 'zh-CN-YunxiNeural',
-            '--text', input.text.trim(),
-            '--write-media', rawAudio
-          ], { step: 'edge_tts', timeoutMs: 60_000 });
-        } else if (tools.say) {
-          rawAudio = path.join(dir, 'say.aiff');
-          const args = ['-o', rawAudio];
-          if (input.voice) args.push('-v', input.voice);
-          args.push(input.text.trim());
-          await runBinary(tools.say, args, { step: 'macos_say', timeoutMs: 60_000 });
+        if (engine === 'kokoro') {
+          voice = input.voice || defaultKokoroVoice(input.text);
+          const r = await kokoroSpeak({ python: tools.kokoro, lines, voice, pause: TTS_PAUSE, dir });
+          rawAudio = r.file;
+          segments = r.segments;
         } else {
-          throw new NanoError('TOOL_MISSING', '本机未检测到可用离线 TTS（macOS say 或 edge-tts）', { tool: 'tts' });
+          // One call per line so every line gets exact timings; pauses are added between lines.
+          const files = [];
+          for (let i = 0; i < lines.length; i++) {
+            files.push(await speakLine(engine, tools, lines[i], input.voice, dir, i));
+          }
+          if (files.length === 1) rawAudio = files[0];
+          else ({ file: rawAudio, segments } = await joinLines(files, dir));
         }
         const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ac', '1', '-ar', '24000'];
         if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '128k');
         else if (ext === '.mp3') args.push('-c:a', 'libmp3lame', '-b:a', '128k');
         else args.push('-c:a', 'pcm_s16le');
         args.push(tmp);
-        await runFfmpeg(args, { step: 'tts_normalize', timeoutMs: 30_000 });
+        await runFfmpeg(args, { step: 'tts_normalize', timeoutMs: 60_000 });
       });
       commitTempOutput(tmp, out);
       const outInfo = await probeMedia(out);
-      return { mode: 'tts', out, duration: Number((outInfo.duration || 0).toFixed(3)) };
+      return {
+        mode: 'tts', out, engine, ...(voice ? { voice } : {}),
+        duration: Number((outInfo.duration || 0).toFixed(3)),
+        ...(segments && lines.length > 1 ? { segments: segments.map(([a, b]) => [Number(a.toFixed(3)), Number(b.toFixed(3))]) } : {})
+      };
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {}
       throw err;

@@ -110,13 +110,13 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_frame',
-    description: 'Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync measures audio offset.',
+    description: 'Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync: audio offset. beats: music BPM/bars.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
         detail: { enum: ['full', 'compact'] }, maxBytes,
-        mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync'] },
+        mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats'] },
         src: { type: 'string' },
         out: { type: 'string' },
         outPaths: { type: 'array', items: { type: 'string' } },
@@ -182,7 +182,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
+    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings beats undo redo. See ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {

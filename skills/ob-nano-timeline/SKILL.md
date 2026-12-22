@@ -138,7 +138,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 
 | Field | Meaning |
 | --- | --- |
-| `bgm` | `{ "src", "volume": 0.14, "ducking": true }` — loops to length; ducks under dialogue |
+| `bgm` | `{ "src", "volume": 0.14, "ducking": true, "from": 0, "fadeIn": 0, "fadeOut": 1 }` — loops to length; ducks under dialogue; `from` starts that many seconds into the music (e.g. the first bar of the chorus); fades in/out in seconds (max 10, default 1 s fade-out at the end) |
 | `voiceEnhance` | `true`: high-pass, denoise and gentle compression on dialogue clips |
 | `loudnorm` | Target LUFS, default −16; `false` to skip |
 | `crossfadeMs` | Micro-fade at every audio cut, default 20 (max 100) |
@@ -168,6 +168,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 - `{ "op": "slip", "clip", "delta" | "start" }` move the trim window, keeping length
 - `{ "op": "retime", "factor" }` multiply every unlocked clip's speed
 - `{ "op": "settings", "output" | "look" | "audio" | "subtitles": {...} }` merge project settings; `"sfx"` / `"texts": [...]` replace the list
+- `{ "op": "beats", "every": 4, "src"?, "from"?, "clips"?: [first, last], "tolerance"? }` cut to the music: moves each cut, and the end of the last clip, to the nearest beat grid point by trimming or extending the clip before it (within its source). Grid = every N beats counted from the first bar start (`4` ≈ one bar, `2` = half bar, `1` = every beat). Music defaults to `audio.bgm.src` with its `from`; `clips` limits the range; `tolerance` (seconds) leaves cuts that are further away alone. Locked clips and clips with `ramp` are skipped. Text layers and sfx move with their clip. The reply adds `beats: {bpm, every, confidence, snapped, skipped}`; below 0.5 confidence listen to a preview or try `every` for the other tempo (`altBpm` from `ob_frame` beats)
 - `{ "op": "undo" }`, `{ "op": "redo" }` (alone in a batch)
 
 `ops: []` just reads the timeline. `ob_compile(timelinePath)` reviews the cut and returns `suggestedOps` in this format.

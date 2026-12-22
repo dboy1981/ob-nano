@@ -5,6 +5,11 @@
     "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline and rendering."
   },
   {
+    "dir": "ob-nano-playbooks",
+    "name": "ob-nano-playbooks",
+    "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, raw-footage triage."
+  },
+  {
     "dir": "ob-nano-short-drama",
     "name": "ob-nano-short-drama",
     "description": "Industrial AI short-drama production workflow: 4-panel asset locking, tail-frame chaining, wave concurrency, L1 triage, and one-pass render."

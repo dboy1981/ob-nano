@@ -1,0 +1,306 @@
+// Music analysis for cutting to the beat: tempo, beat grid, bar starts (4/4) and energy sections.
+// Spectral-flux onsets -> tempo by autocorrelation with a tempo prior -> dynamic-programming beat
+// tracking (Ellis 2007) -> downbeat phase from low-frequency onsets. Zero dependencies; cached.
+import path from 'node:path';
+import { cachedJson, fileFingerprint } from './cache.js';
+import { fft } from './dsp.js';
+import { probeMedia, runFfmpeg } from './ffmpeg.js';
+import { need, resolveSafePath } from './security.js';
+
+const SR = 22050;
+const WIN = 1024;
+const HOP = 256;
+const FPS = SR / HOP;
+const MAX_SEC = 600;
+const round = (x, d = 3) => Number(x.toFixed(d));
+
+function onsetEnvelopes(samples) {
+  const frames = Math.max(0, Math.floor((samples.length - WIN) / HOP) + 1);
+  const bins = WIN / 2;
+  const lowBins = Math.ceil(160 / (SR / WIN)); // kick / bass band for bar starts
+  const hann = Float64Array.from({ length: WIN }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / WIN));
+  const flux = new Float64Array(frames);
+  const low = new Float64Array(frames);
+  const rms = new Float64Array(frames);
+  let prev = new Float64Array(bins);
+  const re = new Float64Array(WIN);
+  const im = new Float64Array(WIN);
+  for (let f = 0; f < frames; f++) {
+    let e = 0;
+    for (let i = 0; i < WIN; i++) {
+      const v = samples[f * HOP + i];
+      re[i] = v * hann[i];
+      im[i] = 0;
+      e += v * v;
+    }
+    rms[f] = Math.sqrt(e / WIN);
+    fft(re, im);
+    const mag = new Float64Array(bins);
+    let sum = 0;
+    let lowSum = 0;
+    for (let b = 1; b < bins; b++) {
+      mag[b] = Math.log1p(100 * Math.hypot(re[b], im[b]));
+      const d = mag[b] - prev[b];
+      if (d > 0) { sum += d; if (b <= lowBins) lowSum += d; }
+    }
+    flux[f] = sum;
+    low[f] = lowSum;
+    prev = mag;
+  }
+  return { flux: normalize(flux), low: normalize(low), rms };
+}
+
+// Remove the slowly varying part, keep the rises, scale to unit deviation.
+function normalize(x) {
+  const n = x.length;
+  const half = Math.round(FPS * 0.25);
+  const out = new Float64Array(n);
+  let acc = 0;
+  let lo = 0;
+  let hi = -1;
+  for (let i = 0; i < n; i++) {
+    while (hi < Math.min(n - 1, i + half)) acc += x[++hi];
+    while (lo < i - half) acc -= x[lo++];
+    out[i] = Math.max(0, x[i] - acc / (hi - lo + 1));
+  }
+  const mean = out.reduce((s, v) => s + v, 0) / (n || 1);
+  const sd = Math.sqrt(out.reduce((s, v) => s + (v - mean) ** 2, 0) / (n || 1)) || 1;
+  for (let i = 0; i < n; i++) out[i] /= sd;
+  return out;
+}
+
+function lagStrength(x, lag) {
+  const l = Math.round(lag);
+  let s = 0;
+  for (let i = l; i < x.length; i++) s += x[i] * x[i - l];
+  return s / Math.max(1, x.length - l);
+}
+
+// Beat period in frames: autocorrelation weighted by a log-normal prior around 120 BPM.
+export function estimatePeriod(onset, { minBpm = 60, maxBpm = 200 } = {}) {
+  const minLag = Math.floor((60 * FPS) / maxBpm);
+  const maxLag = Math.ceil((60 * FPS) / minBpm);
+  const n = onset.length;
+  const ac = new Float64Array(maxLag * 4 + 4);
+  for (let lag = 1; lag < ac.length && lag < n; lag++) {
+    let s = 0;
+    for (let i = lag; i < n; i++) s += onset[i] * onset[i - lag];
+    ac[lag] = s / (n - lag);
+  }
+  let best = minLag;
+  let bestScore = -Infinity;
+  const at = x => {
+    const i = Math.floor(x);
+    const f = x - i;
+    return i + 1 < ac.length ? ac[i] * (1 - f) + ac[i + 1] * f : 0;
+  };
+  // Comb over the first four multiples: the real beat also lines up across half bars and bars,
+  // which rules out syncopated patterns (dancehall 3-3-2, swing) that repeat at odd fractions.
+  const scoreAt = lag => {
+    const bpm = (60 * FPS) / lag;
+    const prior = Math.exp(-0.5 * (Math.log2(bpm / 115) / 0.8) ** 2);
+    return (at(lag) + 0.75 * at(2 * lag) + 0.5 * at(3 * lag) + 0.5 * at(4 * lag)) * prior;
+  };
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const sc = scoreAt(lag);
+    if (sc > bestScore) { bestScore = sc; best = lag; }
+  }
+  // Parabolic refinement of the peak.
+  const y0 = scoreAt(best - 1);
+  const y1 = scoreAt(best);
+  const y2 = scoreAt(best + 1);
+  const den = y0 - 2 * y1 + y2;
+  const frac = den !== 0 ? Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / den)) : 0;
+  return best + frac;
+}
+
+// Dynamic-programming beat tracker: beats on strong onsets, spaced close to the period.
+export function trackBeats(onset, period, tightness = 100) {
+  const n = onset.length;
+  const score = new Float64Array(n);
+  const back = new Int32Array(n).fill(-1);
+  const lo = Math.round(period / 2);
+  const hi = Math.round(period * 2);
+  for (let t = 0; t < n; t++) {
+    let best = 0;
+    let arg = -1;
+    for (let p = t - hi; p <= t - lo; p++) {
+      if (p < 0) continue;
+      const c = score[p] - tightness * Math.log((t - p) / period) ** 2;
+      if (arg < 0 || c > best) { best = c; arg = p; }
+    }
+    score[t] = onset[t] + (arg >= 0 ? best : 0);
+    back[t] = arg;
+  }
+  // End on the best-scoring frame within the last period.
+  let t = n - 1;
+  for (let i = Math.max(0, n - Math.ceil(period)); i < n; i++) if (score[i] > score[t]) t = i;
+  const beats = [];
+  while (t >= 0) { beats.push(t); t = back[t]; }
+  return beats.reverse();
+}
+
+// Snap tracked beats to the nearest strong onset, drop weak edge beats, then find each attack in the
+// waveform (the rise to the local energy peak) for millisecond-accurate times.
+function refineBeats(frames, flux, samples, period) {
+  const r = Math.max(1, Math.round(period * 0.2));
+  const snapped = frames.map(f => {
+    let g = f;
+    for (let k = Math.max(0, f - r); k <= Math.min(flux.length - 1, f + r); k++) if (flux[k] > flux[g]) g = k;
+    return g;
+  });
+  while (snapped.length > 2 && flux[snapped[0]] < 0.5) snapped.shift();
+  while (snapped.length > 2 && flux[snapped.at(-1)] < 0.5) snapped.pop();
+  const BLOCK = 64;
+  return snapped.map(f => {
+    const center = f * HOP + WIN / 2;
+    const a = Math.max(0, Math.floor((center - 0.06 * SR) / BLOCK));
+    const b = Math.min(Math.floor(samples.length / BLOCK) - 1, Math.ceil((center + 0.04 * SR) / BLOCK));
+    const e = [];
+    for (let k = a; k <= b; k++) {
+      let s = 0;
+      for (let i = k * BLOCK; i < (k + 1) * BLOCK; i++) s += samples[i] * samples[i];
+      e.push(s);
+    }
+    if (!e.length) return { f, t: center / SR };
+    // Largest rise, then walk back to where the attack starts.
+    let m = 1;
+    for (let k = 1; k < e.length; k++) if (e[k] - e[k - 1] > e[m] - e[m - 1]) m = k;
+    let peak = m;
+    while (peak + 1 < e.length && e[peak + 1] > e[peak]) peak++;
+    let start = m;
+    while (start > 0 && e[start - 1] > 0.05 * e[peak]) start--;
+    return { f, t: ((a + start) * BLOCK) / SR };
+  });
+}
+
+// Tempo from a least-squares line through the beat times (robust to a few misplaced beats).
+function fitBpm(times, fallback) {
+  if (times.length < 4) return fallback;
+  const n = times.length;
+  const xs = times.map((_, i) => i);
+  const mx = (n - 1) / 2;
+  const my = times.reduce((s, v) => s + v, 0) / n;
+  let num = 0;
+  let den = 0;
+  xs.forEach((x, i) => { num += (x - mx) * (times[i] - my); den += (x - mx) ** 2; });
+  const slope = num / den;
+  return slope > 0 ? 60 / slope : fallback;
+}
+
+function sections(downbeats, rms) {
+  if (downbeats.length < 3) return [];
+  const barEnergy = [];
+  for (let k = 0; k + 1 < downbeats.length; k++) {
+    let s = 0;
+    const a = downbeats[k];
+    const b = downbeats[k + 1];
+    for (let f = a; f < b; f++) s += rms[f] ** 2;
+    barEnergy.push(Math.sqrt(s / Math.max(1, b - a)));
+  }
+  const max = Math.max(...barEnergy) || 1;
+  const e = barEnergy.map(v => v / max);
+  // Boundaries where the 4 bars after differ clearly in loudness from the 4 bars before.
+  const W = 4;
+  const novelty = e.map((_, k) => {
+    if (k < 2 || k > e.length - 2) return 0;
+    const before = e.slice(Math.max(0, k - W), k);
+    const after = e.slice(k, k + W);
+    const m = a => a.reduce((s, v) => s + v, 0) / a.length;
+    return Math.abs(Math.log((m(after) + 1e-3) / (m(before) + 1e-3)));
+  });
+  const cuts = [0];
+  novelty.forEach((v, k) => {
+    if (v < Math.log(1.35)) return;
+    if (novelty[k - 1] > v || novelty[k + 1] > v) return;
+    if (k - cuts.at(-1) < 4) return;
+    cuts.push(k);
+  });
+  cuts.push(e.length);
+  return cuts.slice(0, -1).map((a, i) => {
+    const b = cuts[i + 1];
+    const seg = e.slice(a, b);
+    return { startBar: a, endBar: b, energy: round(seg.reduce((s, v) => s + v, 0) / seg.length, 2) };
+  });
+}
+
+export async function analyzeBeats(absPath) {
+  return cachedJson(path.dirname(absPath), 'analysis', { kind: 'beats', v: 3, file: fileFingerprint(absPath) }, async () => {
+    const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-i', absPath, '-vn', '-t', String(MAX_SEC),
+      '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { step: 'ob_frame_beats_audio', timeoutMs: 10 * 60_000 });
+    const buf = Buffer.from(stdout);
+    const samples = new Float32Array(Math.floor(buf.length / 4));
+    for (let i = 0; i < samples.length; i++) samples[i] = buf.readFloatLE(i * 4);
+    const duration = samples.length / SR;
+    need(duration >= 4, '音乐太短（至少 4 秒）才能分析节拍');
+    const { flux, low, rms } = onsetEnvelopes(samples);
+    // Tempo from the full spectrum plus the kick/bass band, which carries the beat in most music.
+    const tempoEnv = flux.map((v, i) => v + 1.5 * low[i]);
+    let period = estimatePeriod(tempoEnv);
+    // Kicks on every half period mean the music really is twice as fast.
+    if ((120 * FPS) / period <= 200 && lagStrength(low, period / 2) >= 0.6 * lagStrength(low, period)) period /= 2;
+    const tracked = trackBeats(flux, period);
+    const refined = refineBeats(tracked, flux, samples, period);
+    const frames = refined.map(x => x.f);
+    const times = refined.map(x => round(x.t));
+    // Bar starts: the beat phase (of 4) with the strongest low-frequency hits.
+    let phase = 0;
+    let phaseScore = -Infinity;
+    for (let p = 0; p < 4; p++) {
+      let s = 0;
+      let cnt = 0;
+      for (let i = p; i < frames.length; i += 4) { s += low[frames[i]] + 0.25 * flux[frames[i]]; cnt++; }
+      if (cnt && s / cnt > phaseScore) { phaseScore = s / cnt; phase = p; }
+    }
+    const downFrames = frames.filter((_, i) => i % 4 === phase);
+    const timeOf = new Map(frames.map((f, i) => [f, times[i]]));
+    const t = f => timeOf.get(f) ?? round((f * HOP + WIN / 2) / SR);
+    // Confidence: regular beat spacing after snapping to real onsets, and beats that hit an onset.
+    const ibi = times.slice(1).map((v, i) => v - times[i]);
+    const mIbi = ibi.reduce((x, y) => x + y, 0) / (ibi.length || 1);
+    const cv = Math.sqrt(ibi.reduce((x, y) => x + (y - mIbi) ** 2, 0) / (ibi.length || 1)) / (mIbi || 1);
+    const hits = frames.filter(f => flux[f] >= 1).length / (frames.length || 1);
+    const confidence = round(Math.max(0, Math.min(1, (1 - 4 * cv) * 0.75 + hits * 0.25)), 2);
+    const secs = sections(downFrames, rms).map(s => ({
+      start: t(downFrames[s.startBar]),
+      end: s.endBar < downFrames.length ? t(downFrames[s.endBar]) : round(duration),
+      bars: s.endBar - s.startBar,
+      energy: s.energy
+    }));
+    const bpm = round(fitBpm(times, (60 * FPS) / period), 1);
+    return {
+      duration: round(duration),
+      bpm,
+      // Half/double tempo is the usual ambiguity: offered so cuts can follow the other octave.
+      altBpm: round(bpm >= 120 ? bpm / 2 : bpm * 2, 1),
+      confidence,
+      beats: times,
+      downbeats: downFrames.map(t),
+      sections: secs
+    };
+  });
+}
+
+// ob_frame mode "beats": compact summary; the full grid stays in the cache for the beats edit op.
+export async function beatsReport(input) {
+  const src = resolveSafePath(input.src, { mustExist: true });
+  const info = await probeMedia(src);
+  need(info.audio, 'beats 模式需要带音轨的音乐或视频');
+  const a = await analyzeBeats(src);
+  return {
+    ok: true,
+    mode: 'beats',
+    src,
+    duration: a.duration,
+    bpm: a.bpm,
+    altBpm: a.altBpm,
+    confidence: a.confidence,
+    beatCount: a.beats.length,
+    barCount: a.downbeats.length,
+    firstBeat: a.beats[0] ?? null,
+    beats: a.beats.slice(0, 32),
+    ...(a.beats.length > 32 ? { beatsTruncated: a.beats.length - 32 } : {}),
+    downbeats: a.downbeats.slice(0, 160),
+    sections: a.sections.slice(0, 40)
+  };
+}

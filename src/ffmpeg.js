@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NanoError } from './security.js';
+import { findKokoroPython } from './kokoro.js';
 
 export function candidateBinaryDirs({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
   const dirs = [];
@@ -120,7 +121,7 @@ export function locateTools({ refresh = false } = {}) {
   const env = process.env;
   const envKey = [
     env.OB_NANO_FFMPEG, env.OB_NANO_FFPROBE, env.OPENBACKLOT_FFMPEG, env.OPENBACKLOT_FFPROBE,
-    env.OB_NANO_WHISPER, env.OB_NANO_CHROME, env.PATH
+    env.OB_NANO_WHISPER, env.OB_NANO_CHROME, env.OB_NANO_EDGE_TTS, env.OB_NANO_KOKORO_PYTHON, env.PATH
   ].map(x => x || '').join('|');
   if (cachedTools && !refresh && cachedEnvKey === envKey) return cachedTools;
 
@@ -141,15 +142,17 @@ export function locateTools({ refresh = false } = {}) {
     whisper: resolveExplicit('OB_NANO_WHISPER') || findInDirs(['whisper-cli', 'whisper-cpp', 'whisper'], dirs),
     chrome: findChrome(),
     say: process.platform === 'darwin' ? (findInDirs(['say'], dirs) || (fs.existsSync('/usr/bin/say') ? '/usr/bin/say' : null)) : null,
-    edgeTts: resolveExplicit('OB_NANO_EDGE_TTS') || findInDirs(['edge-tts'], dirs)
+    edgeTts: resolveExplicit('OB_NANO_EDGE_TTS') || findInDirs(['edge-tts'], dirs),
+    kokoro: findKokoroPython()
   };
   return cachedTools;
 }
 
-export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined } = {}) {
+export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined, env = undefined } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
+      ...(env ? { env } : {}),
       stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       timeout: timeoutMs
     });
@@ -340,6 +343,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
   const ready = Boolean(tools.ffmpeg && tools.ffprobe);
   const hwEncoder = ready ? await detectHardwareEncoder({ refresh: true }) : null;
   const tts = [];
+  if (tools.kokoro) tts.push('kokoro');
   if (tools.say) tts.push('macos-say');
   if (tools.edgeTts) tts.push('edge-tts');
   const userWikiDir = wikiDir || process.env.OB_USER_WIKI_DIR || process.env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki');
