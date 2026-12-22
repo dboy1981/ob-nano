@@ -73,6 +73,14 @@ Clients load MCP servers at startup, so ask the user to restart the client or op
 
 `npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
 
+## 7. Optional: speech transcription
+
+Only if the user wants dialogue transcribed (for subtitles or cutting between sentences). Ask before downloading, since models are 75 MB–1.6 GB:
+
+1. Install whisper.cpp: macOS `brew install whisper-cpp`; elsewhere build or download `whisper-cli` from https://github.com/ggml-org/whisper.cpp.
+2. Download one multilingual model into `~/.ob-nano/models/` (e.g. `ggml-base.bin` for speed, `ggml-large-v3-turbo.bin` for accuracy) from the whisper.cpp model list on Hugging Face or a mirror the user trusts.
+3. Call `ob_env` and confirm `optional.whisper: true` and `optional.whisperModel` names the file.
+
 ## Update and uninstall
 
 - **Update**: `git -C <OB_DIR> pull --ff-only` (or download again), rerun `host doctor`, restart the client. The MCP config doesn't change.

@@ -90,6 +90,28 @@ function findChrome(platform = process.platform, env = process.env, home = os.ho
   return findInDirs(['google-chrome', 'chromium', 'chromium-browser', 'chrome'], [...pathDirs, ...candidateBinaryDirs({ platform, env, home })], platform);
 }
 
+// whisper.cpp model: OB_NANO_WHISPER_MODEL, else the first ggml model in ~/.ob-nano/models/
+// (so hosts that cannot pass environment variables, like desktop plugins, still find it).
+const WHISPER_MODEL_PREFERENCE = ['large-v3-turbo', 'small', 'base', 'medium', 'large-v3', 'tiny'];
+export function findWhisperModel({ env = process.env, home = os.homedir() } = {}) {
+  if (env.OB_NANO_WHISPER_MODEL) {
+    return fs.existsSync(env.OB_NANO_WHISPER_MODEL) ? env.OB_NANO_WHISPER_MODEL : null;
+  }
+  const dir = path.join(home, '.ob-nano', 'models');
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter(n => /^ggml-.+\.bin$/.test(n)).sort();
+  } catch {
+    return null;
+  }
+  const rank = n => {
+    const i = WHISPER_MODEL_PREFERENCE.findIndex(p => n.startsWith(`ggml-${p}`));
+    return i < 0 ? WHISPER_MODEL_PREFERENCE.length : i;
+  };
+  names.sort((a, b) => rank(a) - rank(b));
+  return names.length ? path.join(dir, names[0]) : null;
+}
+
 let cachedTools = null;
 let cachedEnvKey = '';
 
@@ -318,6 +340,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
     ...(systemWikiDir ? { systemWikiDir } : {}),
     optional: {
       whisper: Boolean(tools.whisper),
+      whisperModel: findWhisperModel() ? path.basename(findWhisperModel()) : null,
       chrome: Boolean(tools.chrome),
       tts
     },

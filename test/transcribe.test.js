@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { runFfmpeg } from '../src/ffmpeg.js';
+import { callTool } from '../src/mcp-server.js';
+import { parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
+
+// whisper.cpp writes token text as raw bytes; build fixtures the same way (latin1 = byte-for-byte).
+const bytes = s => Buffer.from(s, 'utf8').toString('latin1');
+const tok = (text, from, to, p = 0.9) => ({ text, offsets: { from, to }, p });
+
+function whisperFixture() {
+  const ni = bytes('你');
+  return {
+    result: { language: 'zh' },
+    transcription: [
+      {
+        offsets: { from: 0, to: 2600 },
+        tokens: [
+          tok('[_BEG_]', 0, 0),
+          tok(ni.slice(0, 2), 100, 300),        // "你" split across two tokens
+          tok(ni.slice(2), 300, 400),
+          tok(bytes('好'), 400, 700),
+          tok(bytes('。'), 700, 750),
+          tok(bytes('今天'), 900, 1300, 0.4),
+          tok(bytes('拍'), 1300, 1500),
+          tok(bytes('日落'), 1500, 1900),
+          tok(bytes('，'), 1900, 1950),
+          tok('[_TT_100]', 2600, 2600)
+        ]
+      },
+      {
+        offsets: { from: 3000, to: 5000 },
+        tokens: [
+          tok(' Sunset', 3000, 3400),
+          tok(' timest', 3500, 3800),
+          tok('amps', 3800, 4100),
+          tok('.', 4100, 4200),
+          tok(' Done', 4900, 5000)
+        ]
+      }
+    ]
+  };
+}
+
+test('parseWhisperJson：重组被拆开的 UTF-8 字、标点归前词、英文子词合并、跳过特殊 token', () => {
+  const raw = Buffer.from(JSON.stringify(whisperFixture()), 'latin1');
+  const { language, words } = parseWhisperJson(raw);
+  assert.equal(language, 'zh');
+  assert.deepEqual(words.map(w => w.w), ['你', '好。', '今天', '拍', '日落，', 'Sunset', 'timestamps.', 'Done']);
+  assert.deepEqual(words[0], { s: 0.1, e: 0.4, w: '你', p: 0.9 });
+  assert.equal(words[2].p, 0.4);
+
+  const segs = wordsToSegments(words);
+  assert.deepEqual(segs.map(s => [s.start, s.end, s.text]), [
+    [0.1, 0.75, '你好。'],
+    [0.9, 1.95, '今天拍日落，'],          // long pause before "Sunset" splits the segment
+    [3, 4.2, 'Sunset timestamps.'],
+    [4.9, 5, 'Done']
+  ]);
+});
+
+function writeFakeWhisper(dir) {
+  // Stand-in for whisper-cli: records its arguments and writes the fixture to <-of>.json.
+  const fixture = path.join(dir, 'fixture.json');
+  fs.writeFileSync(fixture, Buffer.from(JSON.stringify(whisperFixture()), 'latin1'));
+  const bin = path.join(dir, 'fake-whisper');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(path.join(dir, 'calls.log'))}, JSON.stringify(args) + '\\n');
+const wav = args[args.indexOf('-f') + 1];
+if (!fs.statSync(wav).size) process.exit(3);
+fs.copyFileSync(${JSON.stringify(fixture)}, args[args.indexOf('-of') + 1] + '.json');
+`);
+  fs.chmodSync(bin, 0o755);
+  return bin;
+}
+
+function withEnv(t, vars) {
+  const prev = Object.fromEntries(Object.keys(vars).map(k => [k, process.env[k]]));
+  for (const [k, v] of Object.entries(vars)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  t.after(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+}
+
+test('ob_inspect 转写：时间戳分句、写入 .ob-cache 并复用、模型变更重算、音频文件可转写、未配置时提示', { skip: process.platform === 'win32' }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 转写 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const model = path.join(dir, 'ggml-fake.bin');
+  fs.writeFileSync(model, 'model-v1');
+  withEnv(t, {
+    OB_NANO_WHISPER: writeFakeWhisper(dir),
+    OB_NANO_WHISPER_MODEL: model,
+    OB_NANO_WHISPER_LANG: undefined,
+    OB_NANO_WHISPER_PROMPT: undefined
+  });
+
+  const clip = path.join(dir, '中文 镜头.mp4');
+  await runFfmpeg([
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=24:duration=5.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=300:duration=5.5',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', clip
+  ]);
+  const voice = path.join(dir, 'voice.m4a');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=2', '-c:a', 'aac', voice]);
+  const calls = () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+  const first = await callTool('ob_inspect', { inputs: [{ path: clip, expectedLine: '你好' }, { path: voice }], transcribe: 'true' });
+  const [video, audio] = first.items;
+  assert.equal(video.verdict, 'ok');
+  assert.equal(video.language, 'zh');
+  assert.equal(video.transcript, '你好。今天拍日落，Sunset timestamps.Done');
+  assert.deepEqual(video.segments[0], { start: 0.1, end: 0.75, text: '你好。' });
+  assert.equal(video.segments.length, 4);
+  assert.ok(video.lineMatch > 0);
+  assert.match(video.transcriptPath, /\.ob-cache[\\/]transcripts[\\/]中文_镜头\.mp4-[0-9a-f]+\.json$/);
+  const saved = JSON.parse(fs.readFileSync(video.transcriptPath, 'utf8'));
+  assert.deepEqual(saved.segments[2].words.map(w => w.w), ['Sunset', 'timestamps.']);
+  assert.equal(audio.kind, 'audio');
+  assert.equal(audio.verdict, 'ok');
+  assert.equal(audio.segments.length, 4);
+  assert.deepEqual(audio.issues, []);
+
+  const args = calls()[0];
+  assert.deepEqual(args.slice(args.indexOf('-l'), args.indexOf('-l') + 2), ['-l', 'auto']);
+  assert.ok(args.includes('-ojf'));
+  assert.ok(args.includes('--prompt'), 'Simplified-Chinese prompt is sent by default');
+  assert.equal(calls().length, 2);
+
+  // Second run is served from the cache without calling whisper.
+  const again = await callTool('ob_inspect', { path: clip });
+  assert.equal(again.items[0].transcript, video.transcript);
+  assert.equal(calls().length, 2);
+
+  // Changing the model invalidates the cache; transcribe:false skips ASR entirely.
+  fs.writeFileSync(model, 'model-v2-different-size');
+  await callTool('ob_inspect', { path: clip });
+  assert.equal(calls().length, 3);
+  const off = await callTool('ob_inspect', { path: clip, transcribe: 'false' });
+  assert.equal(off.items[0].transcript, undefined);
+  assert.equal(calls().length, 3);
+
+  // Without a model, explicit transcription reports why instead of failing silently.
+  process.env.OB_NANO_WHISPER_MODEL = path.join(dir, 'missing.bin');
+  const missing = await callTool('ob_inspect', { path: clip, transcribe: 'true' });
+  assert.equal(missing.items[0].verdict, 'ok');
+  assert.ok(missing.items[0].issues.some(i => i.code === 'ASR_UNAVAILABLE'));
+  const auto = await callTool('ob_inspect', { path: clip });
+  assert.ok(!auto.items[0].issues.some(i => i.code === 'ASR_UNAVAILABLE'));
+});
+
+test('findWhisperModel：环境变量优先，否则按偏好从 ~/.ob-nano/models 选模型', async t => {
+  const { findWhisperModel } = await import('../src/ffmpeg.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  assert.equal(findWhisperModel({ env: {}, home }), null);
+  const models = path.join(home, '.ob-nano', 'models');
+  fs.mkdirSync(models, { recursive: true });
+  for (const n of ['ggml-tiny.bin', 'ggml-base.bin', 'notes.txt']) fs.writeFileSync(path.join(models, n), 'x');
+  assert.equal(findWhisperModel({ env: {}, home }), path.join(models, 'ggml-base.bin'));
+  fs.writeFileSync(path.join(models, 'ggml-large-v3-turbo-q5_0.bin'), 'x');
+  assert.equal(findWhisperModel({ env: {}, home }), path.join(models, 'ggml-large-v3-turbo-q5_0.bin'));
+  assert.equal(findWhisperModel({ env: { OB_NANO_WHISPER_MODEL: path.join(models, 'ggml-tiny.bin') }, home }), path.join(models, 'ggml-tiny.bin'));
+  assert.equal(findWhisperModel({ env: { OB_NANO_WHISPER_MODEL: path.join(home, 'nope.bin') }, home }), null);
+});

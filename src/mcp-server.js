@@ -70,7 +70,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_inspect',
-    description: 'Batch L1 deterministic video/image QC (decode/black/flicker/freeze/LUFS/optional Whisper) -> ok/auto_trim/hard_fail + 1-image multi-clip contact sheet.',
+    description: 'Batch L1 deterministic video/image/audio QC (decode/black/flicker/freeze/LUFS) -> ok/auto_trim/hard_fail + 1-image contact sheet. Optional whisper.cpp transcript with sentence timestamps (words in transcriptPath, cached).',
     inputSchema: {
       type: 'object',
       properties: {

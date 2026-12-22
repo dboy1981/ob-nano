@@ -1,7 +1,8 @@
 // ob_inspect: Zero-LLM-Token batch L1 deterministic video/image QC + 1-image multi-clip contact sheet.
 import fs from 'node:fs';
 import path from 'node:path';
-import { locateTools, probeMedia, runBinary, runFfmpeg } from './ffmpeg.js';
+import { probeMedia, runFfmpeg } from './ffmpeg.js';
+import { transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function parseIntervals(stderr, startRe, endRe, totalDur) {
@@ -175,21 +176,28 @@ function lineSimilarity(expected, actual) {
   return Math.round((overlap / Math.max(a.length, b.length)) * 100) / 100;
 }
 
-async function tryTranscribe(file, mode) {
+const INLINE_SEGMENTS = 40;
+const ASR_UNAVAILABLE = Object.freeze({ code: 'ASR_UNAVAILABLE', msg: '未转写：需要 whisper-cli，并把 ggml 模型放进 ~/.ob-nano/models/（或设置 OB_NANO_WHISPER_MODEL）' });
+
+function asrFields(asr) {
+  if (!asr) return {};
+  return {
+    transcript: asr.text,
+    language: asr.language,
+    // Sentence-level timestamps (seconds in this file); word timings live in transcriptPath.
+    segments: asr.segments.slice(0, INLINE_SEGMENTS).map(s => ({ start: s.start, end: s.end, text: s.text })),
+    ...(asr.segments.length > INLINE_SEGMENTS ? { segmentsTruncated: asr.segments.length - INLINE_SEGMENTS } : {}),
+    ...(asr.transcriptPath ? { transcriptPath: asr.transcriptPath } : {})
+  };
+}
+
+async function tryTranscribe(file, mode, duration) {
   if (mode === false || mode === 'false') return null;
-  const { whisper } = locateTools();
-  const model = process.env.OB_NANO_WHISPER_MODEL || '';
-  if (!whisper || !model || !fs.existsSync(model)) return null;
-  return withTempDir('asr', async dir => {
-    const wav = path.join(dir, 'in.wav');
-    await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', file, '-ac', '1', '-ar', '16000', wav], { step: 'asr_wav', timeoutMs: 30_000 });
-    const { stdout } = await runBinary(whisper, ['-m', model, '-f', wav, '--no-timestamps'], { step: 'whisper', timeoutMs: 60_000 });
-    return stdout.toString('utf8').replace(/\s+/g, ' ').trim() || null;
-  });
+  return transcribeMedia(file, { duration });
 }
 
 async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, tileWidth = 320 } = {}) {
-  const eligible = entries.filter(e => e.verdict !== 'hard_fail');
+  const eligible = entries.filter(e => e.verdict !== 'hard_fail' && e.kind !== 'audio');
   if (!eligible.length) return null;
   const tmpOut = tempOutputSibling(outPath, '.jpg');
 
@@ -303,6 +311,26 @@ export async function inspectBatch(input = {}) {
       };
     }
 
+    if (info.kind === 'audio') {
+      // Voice-over / narration recordings: no picture QC, but still transcribe.
+      const asr = await tryTranscribe(item.absPath, input.transcribe ?? 'auto', info.duration);
+      const transcript = asr?.text || null;
+      const lineMatch = transcript && item.expectedLine ? lineSimilarity(item.expectedLine, transcript) : null;
+      const issues = [];
+      if (!asr && (input.transcribe === true || input.transcribe === 'true')) issues.push(ASR_UNAVAILABLE);
+      return {
+        id: item.id,
+        kind: 'audio',
+        absPath: item.absPath,
+        verdict: 'ok',
+        duration: Number(Number(info.duration).toFixed(3)),
+        hasAudio: true,
+        ...asrFields(asr),
+        ...(lineMatch != null ? { lineMatch } : {}),
+        issues
+      };
+    }
+
     const signals = await measureVideoSignals(item.absPath, info);
     const issues = [];
     let verdict = 'ok';
@@ -337,8 +365,12 @@ export async function inspectBatch(input = {}) {
       }
     }
 
-    const transcript = verdict !== 'hard_fail' && info.audio ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto') : null;
+    const asr = verdict !== 'hard_fail' && info.audio ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration) : null;
+    const transcript = asr?.text || null;
     const lineMatch = transcript && item.expectedLine ? lineSimilarity(item.expectedLine, transcript) : null;
+    if (!asr && verdict !== 'hard_fail' && info.audio && (input.transcribe === true || input.transcribe === 'true')) {
+      issues.push(ASR_UNAVAILABLE);
+    }
 
     return {
       id: item.id,
@@ -351,7 +383,7 @@ export async function inspectBatch(input = {}) {
       hasAudio: Boolean(info.audio),
       lufs: signals.lufs,
       maxLumaJump: signals.maxLumaJump,
-      ...(transcript ? { transcript } : {}),
+      ...asrFields(asr),
       ...(lineMatch != null ? { lineMatch } : {}),
       issues,
       ...(suggestedFix ? { suggestedFix } : {})

@@ -12,14 +12,14 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 1. **确定性、电影级、极致省 Token 的本地音视频内核**（Node.js 22.13+ & FFmpeg）。
 2. **跨平台共享的轻型本地 `grep + LLM wiki` 辅助记忆（`ob_wiki`）**：严格隔离**随包发布的只读系统 Wiki（`system-wiki/`）**与**用户自用/项目本地可写 Wiki（`~/.ob-nano/wiki` + `.ob-wiki/`）**；支持偏好、非敏感配置、制作记录与自沉淀 Skill，可见可改可忘、内置密钥拦截，并通过构建与 CI 闸门彻底杜绝用户数据或测试数据混入发版包。
 
-## 8 个原子 MCP 工具（Schema 总计仅 ~3.1 KB）
+## 8 个原子 MCP 工具（Schema 总计仅 ~5 KB）
 
 | 工具 | 职责 |
 |---|---|
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
 | `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint`），支持正则/标签/工作区同步检索与密钥拦截 |
 | `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo）、降本分层与 DAG 并发波次排期 |
-| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度/可选转写）→ `ok \| auto_trim \| hard_fail` + 单张多镜联系表 JPEG |
+| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度）→ `ok \| auto_trim \| hard_fail` + 单张多镜联系表 JPEG；可选本地 whisper.cpp 转写，带句级与词级时间戳（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
@@ -57,6 +57,12 @@ node bin/ob-nano.js host setup claude-code
 ```
 
 其他标准 stdio MCP 客户端直接运行 `node --no-warnings /absolute/path/to/ob-nano/bin/ob-nano.js mcp` 即可，`host config generic` 会输出对应的 `mcpServers` 配置。配置完成后重启客户端，让它加载 8 个工具。
+
+### 可选：语音转写
+
+`ob_inspect` 可以用本地 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 转写台词，返回句级时间戳，词级时间戳写入缓存 JSON。安装 `whisper-cli`（macOS：`brew install whisper-cpp`），再把多语言 ggml 模型（如 `ggml-base.bin`、`ggml-large-v3-turbo.bin`）放进 `~/.ob-nano/models/`（或设置 `OB_NANO_WHISPER_MODEL`）。`OB_NANO_WHISPER_LANG` 指定语言（默认 `auto`）。不配置也不影响其他功能，只是跳过转写。
+
+转写结果缓存在素材旁的 `.ob-cache/`（渲染分段缓存在 `timeline.json` 旁）。该目录可随时删除，不会提交，也不会打进安装包。
 
 ### 直接用 CLI 维护本地 Wiki 记忆
 

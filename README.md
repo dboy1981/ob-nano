@@ -12,14 +12,14 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 1. **Deterministic, cinema-grade, token-efficient media tooling** powered by Node.js 22+ and FFmpeg.
 2. **A lightweight local `grep + LLM wiki` memory (`ob_wiki`)** with strict separation between the **packaged read-only System Wiki (`system-wiki/`)** and your **personal writable User/Project Wiki (`~/.ob-nano/wiki` + `.ob-wiki/`)** — shared across every Agent platform, visible, editable, forgettable, secret-guarded, and CI-verified so user/test data never leaks into releases.
 
-## 8 Atomic MCP Tools (~3.1 KB total schema)
+## 8 Atomic MCP Tools (~5 KB total schema)
 
 | Tool | Purpose |
 |---|---|
 | `ob_env` | Probe FFmpeg/ffprobe, verified hardware encoder (`h264_videotoolbox` / `h264_nvenc` / `libx264`), `wikiDir`, optional Whisper / Chrome / TTS |
 | `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint`) for preferences, non-sensitive config, production logs, skills, and entities |
 | `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`), zero-API tiering, and DAG concurrent `waves` |
-| `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS/optional Whisper) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet |
+| `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet; optional local whisper.cpp transcript with sentence and word timestamps (cached in `.ob-cache/`) |
 | `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips |
 | `ob_fix` | Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, cross-take `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`) |
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, offline TTS, procedural score, and SFX |
@@ -57,6 +57,12 @@ node bin/ob-nano.js host setup claude-code
 ```
 
 Any other stdio MCP client can run `node --no-warnings /absolute/path/to/ob-nano/bin/ob-nano.js mcp`; `host config generic` prints the matching `mcpServers` entry. Restart your client afterwards so it loads the 8 tools.
+
+### Optional: speech transcription
+
+`ob_inspect` can transcribe dialogue locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and return sentence timestamps, with word timings in a cached JSON file. Install `whisper-cli` (macOS: `brew install whisper-cpp`) and put a multilingual ggml model such as `ggml-base.bin` or `ggml-large-v3-turbo.bin` in `~/.ob-nano/models/` (or set `OB_NANO_WHISPER_MODEL`). `OB_NANO_WHISPER_LANG` sets the language (default `auto`). Without them, everything else works and transcription is skipped.
+
+Results are cached in `.ob-cache/` next to the media (render segments next to `timeline.json`). The folder can be deleted at any time and is never committed or packaged.
 
 ### Direct CLI Access to Local Wiki Memory
 

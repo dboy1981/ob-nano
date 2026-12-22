@@ -11,7 +11,7 @@ OB-Nano has **no web console, no database, and no state machine**. Keep all crea
 1. `ob_env` — Probe FFmpeg/ffprobe, hardware encoder, wikiDir, optional whisper/chrome/TTS.
 2. `ob_wiki` — Lightweight `grep + LLM wiki` memory (`index | search | read | write | forget | lint`) for user preferences, non-sensitive configs, production logs, skills, and entities.
 3. `ob_compile` — Lint `shots.json` + `cast.json`, compile target model prompts, classify zero-API tiers (`static_25d` / `html_motion`), and compute DAG concurrent `waves`.
-4. `ob_inspect` — Batch L1 machine QC (1–12 clips in one call) returning `ok | auto_trim | hard_fail` + 1 multi-clip JPEG contact sheet.
+4. `ob_inspect` — Batch L1 machine QC (1–12 clips in one call) returning `ok | auto_trim | hard_fail` + 1 multi-clip JPEG contact sheet. With whisper.cpp configured it also returns `segments` (sentence start/end seconds) and a `transcriptPath` with word timings — use them to place cuts between sentences, not mid-word.
 5. `ob_frame` — Extract tail PNG, timed/cropped frames, 24kHz voice samples, slice 2x2/3x3 grids, or generate A/B pair / cut seam checks.
 6. `ob_fix` — Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`). Never overwrites `src`.
 7. `ob_synth` — Zero-video-API synthesis (`25d`, `html`, `animatic`, `tts`, `score`, `sfx`).

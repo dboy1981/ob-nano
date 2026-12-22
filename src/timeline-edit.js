@@ -293,7 +293,7 @@ async function applyOp(tl, op, ctx) {
 }
 
 function historyPaths(baseDir, timelineAbs) {
-  const dir = cacheDir(baseDir, 'history', `${path.basename(timelineAbs, '.json').replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(timelineAbs, 8)}`);
+  const dir = cacheDir(baseDir, 'history', `${path.basename(timelineAbs, '.json').replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(0, 40)}-${hashKey(timelineAbs, 8)}`);
   return { dir, log: path.join(dir, 'log.json') };
 }
 
