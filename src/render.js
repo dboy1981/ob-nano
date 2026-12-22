@@ -8,9 +8,10 @@ import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
 import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
-import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
+import { pathToFileURL } from 'node:url';
+import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { exportNle } from './nle-export.js';
-import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
 
@@ -25,7 +26,7 @@ async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, font
   for (let i = 0; i < cues.length; i++) {
     const c = cues[i];
     const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, maxChars) : c.text)
-      .split('\n')
+      .split(/\r?\n/)
       .map(htmlEscape)
       .join('<br>');
     const htmlPath = path.join(workDir, `sub_${i}.html`);
@@ -44,7 +45,7 @@ async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, font
       `--window-size=${width},${height}`,
       '--default-background-color=00000000',
       `--screenshot=${pngPath}`,
-      `file://${htmlPath}`
+      pathToFileURL(htmlPath).href
     ], { step: 'chrome_sub_png', timeoutMs: 30_000 });
     if (fs.existsSync(pngPath)) {
       overlays.push({ pngPath, start: c.start, end: c.end });
@@ -68,7 +69,7 @@ export function loadTimeline(input) {
   if (input.timelinePath) {
     const safe = resolveSafePath(input.timelinePath, { mustExist: true });
     try {
-      return JSON.parse(fs.readFileSync(safe, 'utf8'));
+      return readJsonFile(safe);
     } catch (err) {
       throw new NanoError('INVALID', `timelinePath 不是合法 JSON：${err.message}`, { path: input.timelinePath });
     }
@@ -476,10 +477,6 @@ async function mixAudioGraph(ctx, outFile) {
   await runFfmpeg(args, { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
 }
 
-function concatListLine(file) {
-  return `file '${file.replace(/'/g, "'\\''")}'`;
-}
-
 export async function renderTimeline(input = {}, { finish = false } = {}) {
   // ops: edit timeline.json in place (with undo history) instead of rendering.
   if (input.ops !== undefined) return editTimeline(input);
@@ -758,7 +755,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         saveManifest();
         return renderTimeline(input);
       }
-      fs.renameSync(tmp, segFiles[i]);
+      renameSafe(tmp, segFiles[i]);
     } finally {
       try { fs.rmSync(tmp, { force: true }); } catch {}
     }
@@ -783,7 +780,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     const tmpA = path.join(renderDir, `.tmp-${process.pid}-audio.m4a`);
     try {
       await mixAudio(ctx, tmpA);
-      fs.renameSync(tmpA, audioFile);
+      renameSafe(tmpA, audioFile);
     } finally {
       try { fs.rmSync(tmpA, { force: true }); } catch {}
     }
@@ -793,7 +790,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   const tmpOut = tempOutputSibling(outPath, '.mp4');
   try {
     const listFile = path.join(renderDir, `.concat-${process.pid}.txt`);
-    fs.writeFileSync(listFile, segFiles.map(concatListLine).join('\n') + '\n', 'utf8');
+    writeConcatList(listFile, segFiles);
     try {
       await runFfmpeg([
         '-nostdin', '-v', 'error', '-y',

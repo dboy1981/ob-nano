@@ -1,12 +1,12 @@
 // Build the ultra-thin Cindy plugin package (.cindy) directly from OB-Nano's canonical MCP tools.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { TOOLS } from '../src/mcp-server.js';
 import { validateCindyPlugin } from './cindy-manifest-check.mjs';
 import { publicSkills } from './skill-files.mjs';
 import { publicSystemWiki } from './system-wiki-files.mjs';
+import { writeZip } from './zip-writer.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins/cindy');
@@ -142,7 +142,7 @@ const packEntries = [
   'ghost.json', 'main.js', 'settings.html', 'README.md', 'README.zh-CN.md',
   'assets', 'locales', 'node'
 ];
-execFileSync('zip', ['-q', '-r', archiveName, ...packEntries], { cwd: PLUGIN_DIR });
+writeZip(archivePath, PLUGIN_DIR, packEntries);
 
 let fileCount = 0;
 const countFiles = dir => {

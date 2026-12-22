@@ -1,7 +1,8 @@
 // ob_synth: Zero-video-API local synthesis (2.5D motion, headless HTML motion, animatic, offline TTS, procedural score & SFX).
 import fs from 'node:fs';
 import path from 'node:path';
-import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback } from './ffmpeg.js';
+import { pathToFileURL } from 'node:url';
+import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
@@ -146,7 +147,7 @@ export async function synthesizeLocal(input = {}) {
           parts.push(part);
         }
         const listFile = path.join(dir, 'list.txt');
-        fs.writeFileSync(listFile, parts.map(p => `file '${p}'`).join('\n') + '\n', 'utf8');
+        writeConcatList(listFile, parts);
         await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', tmp], { step: 'animatic_concat', timeoutMs: 60_000 });
       });
       commitTempOutput(tmp, out);
@@ -183,7 +184,7 @@ export async function synthesizeLocal(input = {}) {
           `--window-size=${width},${height}`,
           ...(transparent ? ['--default-background-color=00000000'] : []),
           `--screenshot=${pngFile}`,
-          `file://${htmlFile}`
+          pathToFileURL(htmlFile).href
         ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
         need(fs.existsSync(pngFile), 'Chrome 未生成截图');
 

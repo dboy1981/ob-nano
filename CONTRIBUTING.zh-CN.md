@@ -11,7 +11,7 @@
 
 ## 本地构建与测试
 
-零第三方 npm 依赖，无需 `npm install`。前置环境：Node.js 22.13+、`zip`、`ffmpeg`、`ffprobe`。
+零第三方 npm 依赖，无需 `npm install`。前置环境：Node.js 22.13+、`ffmpeg`、`ffprobe`（打包用内置的 zip 写入器，不需要 `zip` 命令；校验脚本需要 Python 3）。
 
 ```sh
 python3 .github/scripts/check-distribution.py source

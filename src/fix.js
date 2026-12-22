@@ -1,9 +1,9 @@
 // ob_fix: Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice, speed, zoom, colorRef).
 import fs from 'node:fs';
 import path from 'node:path';
-import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback } from './ffmpeg.js';
+import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { computeSafeAutoTrim, measureVideoSignals } from './inspect.js';
-import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { assertDistinctOutput, commitTempOutput, need, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildAtempoChain(speed) {
   const filters = [];
@@ -95,7 +95,7 @@ export async function fixClip(input = {}) {
         }
 
         const listFile = path.join(dir, 'concat.txt');
-        fs.writeFileSync(listFile, parts.map(p => `file '${p}'`).join('\n') + '\n', 'utf8');
+        writeConcatList(listFile, parts);
         const visualMerged = path.join(dir, 'merged.mp4');
         await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', visualMerged], { step: 'splice_concat', timeoutMs: 60_000 });
 
@@ -112,7 +112,7 @@ export async function fixClip(input = {}) {
           ], { step: 'splice_audio_master', timeoutMs: 60_000 });
           appliedOps.push('splice_with_audio_master');
         } else {
-          fs.renameSync(visualMerged, tmp);
+          renameSafe(visualMerged, tmp);
           appliedOps.push('splice');
         }
       });

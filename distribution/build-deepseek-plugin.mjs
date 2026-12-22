@@ -1,10 +1,10 @@
 // Build the ultra-thin DeepSeek Harness plugin zip from OB-Nano's canonical cross-platform core.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { publicSkills } from './skill-files.mjs';
 import { publicSystemWiki } from './system-wiki-files.mjs';
+import { writeZip } from './zip-writer.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -65,7 +65,7 @@ try {
     dsh: { bundle: { patch: './cordis.patch.yml' } }
   };
   fs.writeFileSync(path.join(bundle, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
-  execFileSync('zip', ['-q', '-r', archive, name], { cwd: stage });
+  writeZip(path.join(stage, archive), stage, [name]);
   fs.renameSync(path.join(stage, archive), path.join(dist, archive));
   console.log(`DeepSeek Harness bundle: dist/${archive}`);
 } finally {

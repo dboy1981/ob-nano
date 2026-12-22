@@ -1,6 +1,6 @@
 // ob_compile: Pure-function storyboard linter, multi-model prompt compiler, cost-tier router, and DAG wave scheduler.
 import fs from 'node:fs';
-import { NanoError, need, resolveSafePath } from './security.js';
+import { NanoError, need, readJsonFile, resolveSafePath } from './security.js';
 
 const MODELS = new Set(['seedance', 'kling', 'veo', 'hailuo', 'vidu', 'generic']);
 const ASPECTS = new Set(['9:16', '16:9', '21:9', '1:1', '4:5', '3:4']);
@@ -35,7 +35,7 @@ function readJsonInput(objVal, pathVal, label) {
   if (pathVal) {
     const safe = resolveSafePath(pathVal, { mustExist: true });
     try {
-      return JSON.parse(fs.readFileSync(safe, 'utf8'));
+      return readJsonFile(safe);
     } catch (err) {
       throw new NanoError('INVALID', `${label} 不是合法 JSON：${err.message}`, { path: pathVal });
     }

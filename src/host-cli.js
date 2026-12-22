@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectEnv } from './ffmpeg.js';
 import { TOOLS } from './mcp-server.js';
-import { NanoError, atomicWriteFile, need } from './security.js';
+import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile } from './security.js';
 import { defaultSystemWikiDir, defaultUserWikiDir } from './wiki.js';
 
 const BIN_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/ob-nano.js');
@@ -92,7 +92,7 @@ export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH,
   }
 
   if (cfg.format === 'toml') {
-    const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const existing = fs.existsSync(file) ? readTextFile(file) : '';
     atomicWriteFile(file, mergeTomlMcpSection(existing, cfg.content));
     return { ok: true, client: c, format: 'toml', path: file, backupPath };
   }
@@ -100,7 +100,7 @@ export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH,
   let data = {};
   if (fs.existsSync(file)) {
     try {
-      data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      data = readJsonFile(file);
     } catch (err) {
       throw new NanoError('INVALID', `现有配置文件不是合法 JSON：${file}（${err.message}）`);
     }

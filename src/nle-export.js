@@ -1,6 +1,7 @@
 // Zero-dependency NLE timeline exporters: FCPXML 1.9, OpenTimelineIO (.otio), and Jianying draft JSON.
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { atomicWriteFile } from './security.js';
 
 function xmlEscape(s) {
@@ -24,7 +25,7 @@ export function exportNle({ format, baseOutputPath, clips, width, height, fps = 
   if (fmt === 'fcpxml') {
     const outPath = path.join(dir, `${stem}.fcpxml`);
     const resources = clips.map((c, idx) =>
-      `    <asset id="r${idx + 2}" name="${xmlEscape(c.id)}" src="file://${xmlEscape(c.absSrc)}" hasVideo="1" hasAudio="${c.hasAudio ? 1 : 0}" duration="${toRational(c.sourceDuration, fps)}"/>`
+      `    <asset id="r${idx + 2}" name="${xmlEscape(c.id)}" src="${xmlEscape(pathToFileURL(c.absSrc).href)}" hasVideo="1" hasAudio="${c.hasAudio ? 1 : 0}" duration="${toRational(c.sourceDuration, fps)}"/>`
     ).join('\n');
     const spine = clips.map((c, idx) =>
       `          <asset-clip ref="r${idx + 2}" offset="${toRational(c.timelineStart, fps)}" name="${xmlEscape(c.id)}" start="${toRational(c.trimStart, fps)}" duration="${toRational(c.clipDuration, fps)}"/>`
@@ -70,7 +71,7 @@ ${spine}
               name: c.id,
               media_reference: {
                 OTIO_SCHEMA: 'ExternalReference.1',
-                target_url: `file://${c.absSrc}`
+                target_url: pathToFileURL(c.absSrc).href
               },
               source_range: {
                 OTIO_SCHEMA: 'TimeRange.1',

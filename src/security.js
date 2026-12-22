@@ -28,9 +28,9 @@ export function configuredRoots(env = process.env) {
   return list.length ? list : null;
 }
 
-function isWithin(candidate, root) {
+export function isWithin(candidate, root) {
   const rel = path.relative(root, candidate);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function realOrResolved(target) {
@@ -78,14 +78,63 @@ export function resolveSafePath(inputPath, {
   return resolved;
 }
 
+// Same file? Existing files compare by device + inode (also catches case-only differences on the
+// case-insensitive disks Windows and macOS use by default); otherwise compare normalised paths.
+export function samePath(a, b, platform = process.platform) {
+  try {
+    const sa = fs.statSync(a, { bigint: true });
+    const sb = fs.statSync(b, { bigint: true });
+    if (sa.ino !== 0n && sb.ino !== 0n) return sa.dev === sb.dev && sa.ino === sb.ino;
+  } catch {}
+  const norm = p => {
+    const r = realOrResolved(p);
+    return platform === 'win32' || platform === 'darwin' ? r.normalize('NFC').toLowerCase() : r;
+  };
+  return norm(a) === norm(b);
+}
+
 export function assertDistinctOutput(outPath, inputPaths = []) {
-  const target = realOrResolved(outPath);
   for (const src of inputPaths) {
     if (!src) continue;
-    if (realOrResolved(src) === target) {
+    if (samePath(src, outPath)) {
       throw new NanoError('INVALID', '禁止覆写输入原片，请为输出指定新文件路径', { out: outPath, src });
     }
   }
+}
+
+// rename that also works across drives (EXDEV: temp folder on another volume) and survives the
+// short-lived locks antivirus / indexers put on fresh files on Windows (EPERM / EBUSY / EACCES).
+export function renameSafe(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (err.code === 'EXDEV') {
+        fs.copyFileSync(from, to);
+        fs.rmSync(from, { force: true });
+        return;
+      }
+      if (process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(err.code) && attempt < 10) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+// Text and JSON written by Windows editors often start with a UTF-8 byte-order mark.
+export function stripBom(text) {
+  return typeof text === 'string' && text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+export function readTextFile(file) {
+  return stripBom(fs.readFileSync(file, 'utf8'));
+}
+
+export function readJsonFile(file) {
+  return JSON.parse(readTextFile(file));
 }
 
 export function atomicWriteFile(targetPath, data) {
@@ -97,7 +146,7 @@ export function atomicWriteFile(targetPath, data) {
   );
   try {
     fs.writeFileSync(tmp, data);
-    fs.renameSync(tmp, resolved);
+    renameSafe(tmp, resolved);
   } catch (err) {
     try { fs.rmSync(tmp, { force: true }); } catch {}
     throw err;
@@ -128,7 +177,7 @@ export function tempOutputSibling(targetPath, ext = null) {
 export function commitTempOutput(tempPath, targetPath) {
   const resolved = path.resolve(targetPath);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.renameSync(tempPath, resolved);
+  renameSafe(tempPath, resolved);
   return resolved;
 }
 

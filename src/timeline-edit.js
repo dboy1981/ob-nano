@@ -7,7 +7,7 @@ import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJso
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
-import { NanoError, atomicWriteFile, need, resolveSafePath } from './security.js';
+import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
@@ -73,7 +73,7 @@ export async function loadTimelineLayout(input = {}) {
   const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
   let tl;
   try {
-    tl = timelineAbs ? JSON.parse(fs.readFileSync(timelineAbs, 'utf8')) : input.timeline;
+    tl = timelineAbs ? readJsonFile(timelineAbs) : input.timeline;
   } catch (err) {
     throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
   }
@@ -381,7 +381,7 @@ export async function editTimeline(input = {}) {
   // Inline timelines are returned, not saved, so they leave no cache behind.
   const sourceInfo = await makeSourceInfo(baseDir, timelineAbs ? baseDir : null);
 
-  const text = timelineAbs ? fs.readFileSync(timelineAbs, 'utf8') : serialize(input.timeline);
+  const text = timelineAbs ? readTextFile(timelineAbs) : serialize(input.timeline);
   let tl;
   try {
     tl = JSON.parse(text);
@@ -411,7 +411,7 @@ export async function editTimeline(input = {}) {
     const targetRev = log[target];
     const snap = path.join(h.dir, `${targetRev}.json`);
     need(fs.existsSync(snap), `历史版本 ${targetRev} 已被清理（.ob-cache 可随时删除）`);
-    const restored = fs.readFileSync(snap, 'utf8');
+    const restored = readTextFile(snap);
     atomicWriteFile(timelineAbs, restored);
     return summarize(JSON.parse(restored), sourceInfo, { limit, rev: targetRev, log, extra: { previousRev: rev, changed: true } });
   }

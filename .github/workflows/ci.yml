@@ -39,7 +39,6 @@ jobs:
           fi
           ffmpeg -version
           ffprobe -version
-          command -v zip
       - run: npm run build:cindy -- --no-bump
       - run: npm run build:deepseek
       - run: npm test -- --test-concurrency=2

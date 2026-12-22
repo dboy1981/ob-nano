@@ -2,7 +2,7 @@
 // plus footage analysis (shot changes, similar frames, audio sync between takes).
 import fs from 'node:fs';
 import path from 'node:path';
-import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback } from './ffmpeg.js';
+import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { detectScenes, findSimilar, syncTakes } from './footage.js';
 import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -270,7 +270,7 @@ export async function extractFrame(input = {}) {
           '-t', '1.5', ...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', partB
         ], { step: 'seam_b', timeoutMs: 45_000 });
         const listFile = path.join(dir, 'list.txt');
-        fs.writeFileSync(listFile, `file '${partA}'\nfile '${partB}'\n`, 'utf8');
+        writeConcatList(listFile, [partA, partB]);
         await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', tmp], { step: 'seam_concat', timeoutMs: 30_000 });
       });
       commitTempOutput(tmp, out);

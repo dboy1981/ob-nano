@@ -11,7 +11,7 @@ Thank you for contributing to OB-Nano. Every feature in OB-Nano must remain **cr
 
 ## Local setup, build, and test
 
-No `npm install` is needed (zero runtime dependencies). Prerequisites: Node.js 22.13+, `zip`, `ffmpeg`, `ffprobe`.
+No `npm install` is needed (zero runtime dependencies). Prerequisites: Node.js 22.13+, `ffmpeg`, `ffprobe` (packages are written by a built-in zip writer, so no `zip` command is needed; the check script needs Python 3).
 
 ```sh
 python3 .github/scripts/check-distribution.py source

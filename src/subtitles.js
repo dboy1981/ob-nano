@@ -61,7 +61,7 @@ export async function detectSpeechRanges(file, duration, { noiseDb = -36, minSil
     ], { step: 'vad_silence', timeoutMs: 30_000 });
     const silences = [];
     let pending = null;
-    for (const line of stderr.split('\n')) {
+    for (const line of stderr.split(/\r?\n/)) {
       const ms = /silence_start:\s*([\d.]+)/.exec(line);
       if (ms) { pending = Number(ms[1]); continue; }
       const me = /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/.exec(line);

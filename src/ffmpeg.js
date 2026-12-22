@@ -56,7 +56,7 @@ function findInDirs(names, dirs, platform = process.platform) {
   return null;
 }
 
-function findChrome(platform = process.platform, env = process.env, home = os.homedir()) {
+export function findChrome(platform = process.platform, env = process.env, home = os.homedir()) {
   const explicit = env.OB_NANO_CHROME || env.CHROME_PATH;
   if (explicit) {
     try { if (fs.statSync(explicit).isFile()) return explicit; } catch {}
@@ -80,14 +80,15 @@ function findChrome(platform = process.platform, env = process.env, home = os.ho
       path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
       path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
       path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
     ];
     for (const c of candidates) {
       try { if (fs.statSync(c).isFile()) return c; } catch {}
     }
   }
   const pathDirs = (env.PATH || '').split(path.delimiter).filter(Boolean);
-  return findInDirs(['google-chrome', 'chromium', 'chromium-browser', 'chrome'], [...pathDirs, ...candidateBinaryDirs({ platform, env, home })], platform);
+  return findInDirs(['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome', 'microsoft-edge', 'microsoft-edge-stable', 'msedge'], [...pathDirs, ...candidateBinaryDirs({ platform, env, home })], platform);
 }
 
 // whisper.cpp model: OB_NANO_WHISPER_MODEL, else the first ggml model in ~/.ob-nano/models/
@@ -168,7 +169,7 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     child.on('close', code => {
       const stderr = Buffer.concat(err).toString('utf8');
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
-      const tail = stderr.trim().split('\n').slice(-4).join(' ').slice(0, 600);
+      const tail = stderr.trim().split(/\r?\n/).slice(-4).join(' ').slice(0, 600);
       const diskFull = /No space left on device|ENOSPC/i.test(stderr);
       reject(new NanoError(
         diskFull ? 'DISK_FULL' : 'TOOL_FAILED',
@@ -177,6 +178,21 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       ));
     });
   });
+}
+
+// concat demuxer list: names relative to the list's folder when possible (no drive letters, quotes or
+// backslashes to escape on Windows), otherwise quoted absolute paths with forward slashes.
+export function writeConcatList(listFile, files) {
+  const dir = path.dirname(path.resolve(listFile));
+  const line = file => {
+    const abs = path.resolve(file);
+    const rel = path.relative(dir, abs);
+    const inside = rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    const p = (inside ? rel : abs).split(path.sep).join('/');
+    return `file '${p.replace(/'/g, "'\\''")}'`;
+  };
+  fs.writeFileSync(listFile, files.map(line).join('\n') + '\n', 'utf8');
+  return listFile;
 }
 
 export function runFfmpeg(args, opts = {}) {
@@ -203,7 +219,7 @@ export async function hasFfmpegFilter(filterName, { refresh = false } = {}) {
     cachedFilters = new Set();
     try {
       const { stdout } = await runFfmpeg(['-hide_banner', '-filters'], { step: 'filters', timeoutMs: 10_000 });
-      for (const line of stdout.toString('utf8').split('\n')) {
+      for (const line of stdout.toString('utf8').split(/\r?\n/)) {
         const m = /^\s*[T.S.C.]+\s+([a-z0-9_]+)\s+/i.exec(line);
         if (m) cachedFilters.add(m[1]);
       }

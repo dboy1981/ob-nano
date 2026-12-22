@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectEnv } from '../src/ffmpeg.js';
 import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
-import { need, resolveSafePath } from '../src/security.js';
+import { need, readJsonFile, resolveSafePath } from '../src/security.js';
 import { callTool, handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from '../src/wiki.js';
@@ -78,7 +78,7 @@ async function main() {
     const [, tool, file, flag] = argv;
     const finish = flag === '--finish';
     need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json> [--finish]');
-    const args = JSON.parse(fs.readFileSync(resolveSafePath(file, { mustExist: true }), 'utf8'));
+    const args = readJsonFile(resolveSafePath(file, { mustExist: true }));
     need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');
     if (finish) args.finish = true;
     const data = await callTool(tool, args);

@@ -8,7 +8,7 @@ import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutp
 function parseIntervals(stderr, startRe, endRe, totalDur) {
   const out = [];
   let pendingStart = null;
-  for (const line of String(stderr || '').split('\n')) {
+  for (const line of String(stderr || '').split(/\r?\n/)) {
     const ms = startRe.exec(line);
     // blackdetect prints start and end on the same line.
     if (ms) pendingStart = Number(ms[1]);
@@ -79,7 +79,7 @@ export async function measureVideoSignals(file, info) {
       '-an', '-f', 'null', '-'
     ], { step: 'flicker_probe', timeoutMs: 45_000 });
     const yVals = [];
-    for (const line of stdout.toString('utf8').split('\n')) {
+    for (const line of stdout.toString('utf8').split(/\r?\n/)) {
       const m = /lavfi\.signalstats\.YAVG=([-\d.]+)/.exec(line);
       if (m) yVals.push(Number(m[1]));
     }

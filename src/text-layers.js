@@ -3,8 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashKey } from './cache.js';
+import { pathToFileURL } from 'node:url';
 import { locateTools, runBinary } from './ffmpeg.js';
-import { need } from './security.js';
+import { need, renameSafe } from './security.js';
 
 export const TEXT_STYLES = ['title', 'subtitle', 'lower_third', 'tag', 'huazi', 'plain'];
 export const TEXT_POSITIONS = ['center', 'top', 'bottom', 'top_left', 'top_right', 'bottom_left', 'bottom_right'];
@@ -83,7 +84,7 @@ export function textHtml(t, W, H) {
     bottom_right: `right:${m}px;bottom:${Math.round(H * 0.24)}px;transform:rotate(${rot}deg);transform-origin:right bottom;text-align:right;`
   }[p];
 
-  const lines = (t.text || '').split('\n').map(esc);
+  const lines = (t.text || '').split(/\r?\n/).map(esc);
   const body = t.html != null ? t.html : (t.style === 'lower_third'
     ? `<div class="l1">${lines[0] || ''}</div>${lines.slice(1).map(l => `<div class="l2">${l}</div>`).join('')}`
     : lines.join('<br>'));
@@ -116,10 +117,10 @@ export async function textPng(t, W, H, dir) {
     fs.writeFileSync(htmlPath, html, 'utf8');
     await runBinary(chrome, [
       '--headless=new', '--disable-gpu', '--hide-scrollbars', `--window-size=${W},${H}`,
-      '--default-background-color=00000000', `--screenshot=${tmpPng}`, `file://${htmlPath}`
+      '--default-background-color=00000000', `--screenshot=${tmpPng}`, pathToFileURL(htmlPath).href
     ], { step: 'chrome_text_png', timeoutMs: 30_000 });
     if (!fs.existsSync(tmpPng)) return null;
-    fs.renameSync(tmpPng, png);
+    renameSafe(tmpPng, png);
     return png;
   } finally {
     fs.rmSync(htmlPath, { force: true });

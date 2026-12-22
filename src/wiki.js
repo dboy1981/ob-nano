@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NanoError, atomicWriteFile, detectSecrets, need, resolveSafePath } from './security.js';
+import { NanoError, atomicWriteFile, detectSecrets, need, readTextFile, resolveSafePath } from './security.js';
 
 export const WIKI_CATEGORIES = Object.freeze(['preferences', 'config', 'productions', 'skills', 'entities']);
 export const SYSTEM_WIKI_CATEGORIES = Object.freeze(['config', 'skills']);
@@ -43,7 +43,7 @@ function realOrResolved(target) {
 
 function isSameOrInside(candidate, root) {
   const rel = path.relative(realOrResolved(root), realOrResolved(candidate));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function assertNotSystemDir(targetDir, systemDir = defaultSystemWikiDir()) {
@@ -181,7 +181,7 @@ export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGOR
       const slug = entry.name.slice(0, -3);
       const fullPath = path.join(dir, entry.name);
       try {
-        const raw = fs.readFileSync(fullPath, 'utf8');
+        const raw = readTextFile(fullPath);
         const { meta, body } = parseFrontmatter(raw);
         const stat = fs.statSync(fullPath);
         pages.push({
@@ -466,7 +466,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     let finalTags = Array.isArray(input.tags) ? input.tags : [];
 
     if (mode === 'append' && fs.existsSync(filePath)) {
-      const existing = parseFrontmatter(fs.readFileSync(filePath, 'utf8'));
+      const existing = parseFrontmatter(readTextFile(filePath));
       finalTitle = input.title ? title : String(existing.meta.title || title);
       finalSummary = input.summary ? summary : String(existing.meta.summary || summary);
       finalTags = [...new Set([...(Array.isArray(existing.meta.tags) ? existing.meta.tags : []), ...finalTags])];
@@ -585,7 +585,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       const safeProj = resolveSafePath(input.projectDir, { mustExist: true });
       for (const file of collectWorkspaceFiles(safeProj)) {
         try {
-          const text = fs.readFileSync(file, 'utf8');
+          const text = readTextFile(file);
           const matches = grepLines(text, matcher, 3);
           if (matches.length) {
             results.push({

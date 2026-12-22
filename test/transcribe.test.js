@@ -93,7 +93,7 @@ function withEnv(t, vars) {
   });
 }
 
-test('ob_inspect 转写：时间戳分句、写入 .ob-cache 并复用、模型变更重算、音频文件可转写、未配置时提示', { skip: process.platform === 'win32' }, async t => {
+test('ob_inspect 转写：时间戳分句、写入 .ob-cache 并复用、模型变更重算、音频文件可转写、未配置时提示', { skip: process.platform === 'win32' && '假 whisper-cli 是 shebang 脚本，Windows 不能直接执行' }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 转写 '));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const model = path.join(dir, 'ggml-fake.bin');
