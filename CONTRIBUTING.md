@@ -7,7 +7,7 @@ Thank you for contributing to OB-Nano. Every feature in OB-Nano must remain **cr
 ## Collaboration workflow
 
 - **External contributors (Fork + PR)**: Fork `dboy1981/ob-nano`, branch from `main`, run the local verification commands, and open a Pull Request against `main`.
-- **Team members**: Branch off the latest `main`, pass all local checks, then push the branch and open a Pull Request. Merging requires passing CI on all three operating systems and at least one teammate's approval. Never push directly to `main`.
+- **Team members**: Branch off the latest `main`, pass all local checks, then push the branch and open a Pull Request. Merging requires passing CI on all three operating systems and at least one teammate's approval. Do not push directly to `main`. Repository admins may skip the PR when necessary, but must still pass all local checks first.
 
 ## New to GitHub?
 
