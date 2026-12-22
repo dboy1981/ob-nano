@@ -30,7 +30,7 @@ function cacheTranscript(file, sentences) {
     words: words.map(([s, e, w]) => ({ s, e, w, p: 0.9 }))
   }));
   fs.writeFileSync(path.join(dir, `${path.basename(file).replace(/[^\p{L}\p{N}._-]+/gu, '_')}-test.json`), JSON.stringify({
-    v: 2, file: fileFingerprint(file), language: 'zh', text: segments.map(s => s.text).join(''), segments
+    v: 3, file: fileFingerprint(file), language: 'zh', text: segments.map(s => s.text).join(''), segments
   }));
 }
 

@@ -53,7 +53,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts inside words/sentences, flash frames, repeated takes, long pauses via cached ob_inspect transcripts) + suggestedOps for ob_render.',
+    description: 'Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts in words/sentences, pauses, fillers, stutters, retakes, flash frames, repeats; uses cached ob_inspect transcripts) + script + suggestedOps for ob_render.',
     inputSchema: {
       type: 'object',
       properties: {

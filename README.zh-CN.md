@@ -18,12 +18,12 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 |---|---|
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
 | `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint`），支持正则/标签/工作区同步检索与密钥拦截 |
-| `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、闪帧、重复 take），并给出可直接交给 `ob_render` 的 `suggestedOps` |
+| `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度）→ `ok \| auto_trim \| hard_fail` + 单张多镜联系表 JPEG；可选本地 whisper.cpp 转写，带句级与词级时间戳（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
-| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，锁定片段，撤销/重做）；J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
+| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪；J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
 
 ## 快速开始
 

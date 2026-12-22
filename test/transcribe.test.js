@@ -50,7 +50,7 @@ test('parseWhisperJson：重组被拆开的 UTF-8 字、标点归前词、英文
   const { language, words } = parseWhisperJson(raw);
   assert.equal(language, 'zh');
   assert.deepEqual(words.map(w => w.w), ['你', '好。', '今天', '拍', '日落，', 'Sunset', 'timestamps.', 'Done']);
-  assert.deepEqual(words[0], { s: 0.1, e: 0.4, w: '你', p: 0.9 });
+  assert.deepEqual(words[0], { s: 0.1, e: 0.4, w: '你', p: 0.9, g: 0 });
   assert.equal(words[2].p, 0.4);
 
   const segs = wordsToSegments(words);

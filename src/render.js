@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { editTimeline } from './timeline-edit.js';
+import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
 import { exportNle } from './nle-export.js';
@@ -305,6 +306,8 @@ async function mixAudio(ctx, outFile) {
   const parts = [];
   const clipLabels = [];
   const crossfadeSec = Math.max(0, Math.min(0.1, (Number(tl.audio?.crossfadeMs ?? 20)) / 1000));
+  // Dialogue clean-up: rumble high-pass, FFT denoise, gentle compression (only on clips we hear speech from).
+  const voice = ctx.voiceChain ? `,${ctx.voiceChain}` : '';
 
   clips.forEach((c, i) => {
     const label = `a${i}`;
@@ -313,11 +316,11 @@ async function mixAudio(ctx, outFile) {
       : '';
     if (c.audioMode === 'dub' && c.absDub) {
       const dIn = addInput(c.absDub, ['-vn']);
-      parts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${fades}[${label}]`);
+      parts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
     } else if (c.audioMode === 'original' && c.hasAudio) {
       const aIn = addInput(c.absSrc, ['-vn']);
       const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
-      parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000,aformat=channel_layouts=stereo${fades}[${label}]`);
+      parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
     } else {
       parts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
     }
@@ -512,6 +515,42 @@ export async function renderTimeline(input = {}) {
     targetSec: envNumber('OB_RENDER_SEGMENT_SEC', 10, 0.5, 600)
   });
 
+
+  // Subtitle cues (VAD alignment cached per source file).
+  const subSpec = tl.subtitles || {};
+  const subMode = subSpec.mode || 'soft_srt';
+  const maxChars = wide ? 24 : 16;
+  const allCues = [];
+  // Subtitle text: written dialogue, else the cached ob_inspect transcript of what is heard.
+  const subSource = subSpec.source || 'auto';
+  let transcriptClips = 0;
+  if (subMode !== 'none') {
+    for (const c of resolvedClips) {
+      if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
+        const heard = c.audioMode === 'dub' && c.absDub
+          ? { file: c.absDub, from: 0, to: c.clipDuration, speed: 1 }
+          : (c.audioMode === 'original' && c.hasAudio ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, speed: c.speed } : null);
+        const tr = heard ? readCachedTranscript(heard.file) : null;
+        if (tr) {
+          const words = tr.segments.flatMap(s => s.words || []);
+          const cues = transcriptCues(words, { ...heard, offset: c.timelineStart, maxChars });
+          if (cues.length) transcriptClips++;
+          allCues.push(...cues);
+          continue;
+        }
+      }
+      if (!c.dialogue) continue;
+      const speechFile = c.absDub || (c.hasAudio ? c.absSrc : null);
+      const ranges = subSpec.vadAlign !== false && speechFile
+        ? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(speechFile), duration: c.sourceDuration },
+          () => detectSpeechRanges(speechFile, c.sourceDuration))
+        : [];
+      const speechRanges = ranges
+        .map(([s, e]) => [Math.max(0, (s - c.trimStart) / c.speed), Math.min(c.clipDuration, (e - c.trimStart) / c.speed)])
+        .filter(([s, e]) => e > s + 0.08);
+      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, { maxChars }));
+    }
+  }
   if (dryRun) {
     return {
       dryRun: true,
@@ -525,29 +564,12 @@ export async function renderTimeline(input = {}) {
       hasBgm: Boolean(bgmSpec),
       sfxCount: sfxList.length,
       dialogueClips: resolvedClips.filter(c => c.dialogue).length,
+      transcriptClips,
+      cueCount: allCues.length,
       warnings
     };
   }
 
-  // Subtitle cues (VAD alignment cached per source file).
-  const subSpec = tl.subtitles || {};
-  const subMode = subSpec.mode || 'soft_srt';
-  const maxChars = wide ? 24 : 16;
-  const allCues = [];
-  if (subMode !== 'none') {
-    for (const c of resolvedClips) {
-      if (!c.dialogue) continue;
-      const speechFile = c.absDub || (c.hasAudio ? c.absSrc : null);
-      const ranges = subSpec.vadAlign !== false && speechFile
-        ? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(speechFile), duration: c.sourceDuration },
-          () => detectSpeechRanges(speechFile, c.sourceDuration))
-        : [];
-      const speechRanges = ranges
-        .map(([s, e]) => [Math.max(0, (s - c.trimStart) / c.speed), Math.min(c.clipDuration, (e - c.trimStart) / c.speed)])
-        .filter(([s, e]) => e > s + 0.08);
-      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, { maxChars }));
-    }
-  }
   const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
   const subtitle = {
     mode: subMode,
@@ -568,7 +590,15 @@ export async function renderTimeline(input = {}) {
   saveManifest();
 
   const hasAssFilter = subtitle.burn ? await hasFfmpegFilter('ass') : false;
+  let voiceChain = null;
+  if (tl.audio?.voiceEnhance) {
+    voiceChain = 'highpass=f=80';
+    if (await hasFfmpegFilter('afftdn')) voiceChain += ',afftdn=nr=12:nf=-35';
+    else warnings.push('当前 FFmpeg 不含 afftdn，人声增强只做了低切和压缩');
+    voiceChain += ',acompressor=threshold=0.1:ratio=3:attack=10:release=150:makeup=1.5';
+  }
   const ctx = {
+    voiceChain,
     clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
     look: tl.look || {}, subtitle, cues: allCues, hasAssFilter
   };

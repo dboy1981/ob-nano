@@ -14,7 +14,7 @@ const PAUSE_SEC = 1.2;       // silence between words worth tightening
 const PAUSE_KEEP = 0.25;     // silence kept on each side of a tightened pause
 const FLASH_SEC = 0.35;
 const SHORT_SEC = 0.8;
-const PENALTY = { error: 12, warn: 4, info: 1 };
+const PENALTY = { error: 12, warn: 4, info: 0 };
 
 const round = n => Number(Number(n).toFixed(3));
 const norm = s => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
@@ -53,6 +53,11 @@ function containing(list, t, edge, startKey, endKey) {
 }
 
 const MAX_SNAP = 1.5;
+// Always fillers; weak ones only when said on their own between pauses.
+const FILLERS = new Set(['嗯', '恩', '呃', '额', '唔', '呣', '嗯嗯', '恩恩', '呃呃', 'um', 'uh', 'umm', 'uhm', 'erm', 'hmm', 'mm']);
+const WEAK_FILLERS = new Set(['啊', '那个', '这个', '就是', '然后', 'like', 'so']);
+// Single characters that are stutters when doubled (others, like 谢谢 or 看看, are real words).
+const STUTTER_CHARS = new Set([...'我你他她它这那就是在有要会能把对也都还但所因如']);
 const NATURAL_PAUSE = 0.35;        // never move a cut further than this to reach silence
 
 // Audio truth for cut points: whisper word times drift around pauses, ffmpeg silence detection doesn't.
@@ -62,6 +67,18 @@ async function speechRangesOf(it, cacheBase) {
 }
 
 const BREATH = 0.12;         // room kept before speech when a cut skips a fragment
+
+function nearestSpeechStart(speech, t) {
+  let best = t;
+  let dist = 0.5;
+  for (const [a] of speech) {
+    if (Math.abs(a - t) < dist) {
+      best = a;
+      dist = Math.abs(a - t);
+    }
+  }
+  return best;
+}
 
 // Where to move a cut point that sits inside a stretch of sound. In-points first try to include
 // the sound they clip, otherwise skip the fragment and the silence after it; out-points mirror that.
@@ -88,8 +105,11 @@ export async function reviewCut(input = {}) {
   const spoken = [];
   const toOut = (it, srcT) => round(it.start + (srcT - it.a) / it.speed);
   const add = (severity, code, it, at, msg, fix) => {
-    issues.push({ severity, code, clip: it.index + 1, at: round(at), src: path.basename(it.clip.src), msg, ...(fix ? { fix } : {}) });
+    const issue = { severity, code, clip: it.index + 1, at: round(at), src: path.basename(it.clip.src), msg, ...(fix ? { fix } : {}) };
+    issues.push(issue);
+    return issue;
   };
+  const script = [];
 
   for (const it of items) {
     const n = it.index + 1;
@@ -110,22 +130,22 @@ export async function reviewCut(input = {}) {
 
     let keepFrom = it.a;
     let keepTo = it.b;
+    // Pieces of one take edited back to back (pause/stutter/retake removed) are cut mid-flow on purpose.
+    const continues = (P, C) => P && C && P.absSrc === C.absSrc && !C.clip.transitionIn && C.a > P.b - EDGE && C.a - P.b <= 3;
+    const contPrev = continues(items[it.index - 1], it);
+    const contNext = continues(it, items[it.index + 1]);
     for (const side of ['in', 'out']) {
-      if ((side === 'in' && jCut) || (side === 'out' && lCut)) continue;
+      if ((side === 'in' && (jCut || contPrev)) || (side === 'out' && (lCut || contNext))) continue;
       const t = side === 'in' ? it.a : it.b;
       const hit = snapToSilence(speech, t, { side, sourceDuration: it.sourceDuration });
       const word = hit && (tr ? wordNear(t) : true);
       const at = side === 'in' ? it.start : it.end;
       if (word) {
         let fix = null;
-        if (hit.to != null) {
-          const to = hit.to;
-          if (side === 'in' ? to < keepTo - 0.1 : to > keepFrom + 0.1) {
-            fix = side === 'in' ? { op: 'set', clip: n, start: round(to) } : { op: 'set', clip: n, end: round(to) };
-            fixes.push({ pos: at, order: side === 'in' ? 0 : 2, op: fix });
-            if (side === 'in') keepFrom = to;
-            else keepTo = to;
-          }
+        if (hit.to != null && (side === 'in' ? hit.to < keepTo - 0.1 : hit.to > keepFrom + 0.1)) {
+          fix = side === 'in' ? { op: 'set', clip: n, start: round(hit.to) } : { op: 'set', clip: n, end: round(hit.to) };
+          if (side === 'in') keepFrom = hit.to;
+          else keepTo = hit.to;
         }
         const label = side === 'in' ? '入点' : '出点';
         add('error', 'CUT_IN_WORD', it, at, typeof word === 'string' ? `${label}切在「${word}」附近的发音中间` : `${label}切在说话声中间`, fix);
@@ -141,20 +161,103 @@ export async function reviewCut(input = {}) {
       }
     }
 
-    // Long pauses inside the clip (dead air in talking-head footage), measured on the audio.
-    // Only inside what the in/out fixes keep, so the batch never trims into a cut region.
+    // Everything to take out inside the clip, in source seconds; merged into one safe plan below.
+    const remove = [];
+    const flag = (severity, code, from, to, msg) => {
+      const issue = add(severity, code, it, toOut(it, from), msg, { op: 'cut', start: toOut(it, from), end: toOut(it, to) });
+      remove.push({ from, to, issue });
+    };
+
+    // Long pauses (dead air), measured on the audio.
     const ranges = speech.filter(([a, b]) => b > keepFrom && a < keepTo);
     for (let k = 1; k < ranges.length; k++) {
       const gapFrom = ranges[k - 1][1];
       const gapTo = ranges[k][0];
-      if ((gapTo - gapFrom) / it.speed < PAUSE_SEC || gapFrom + PAUSE_KEEP <= keepFrom || gapTo - PAUSE_KEEP >= keepTo) continue;
-      const cutFrom = toOut(it, gapFrom + PAUSE_KEEP);
-      const cutTo = toOut(it, gapTo - PAUSE_KEEP);
+      if ((gapTo - gapFrom) / it.speed < PAUSE_SEC) continue;
+      flag('warn', 'LONG_PAUSE', gapFrom + PAUSE_KEEP, gapTo - PAUSE_KEEP, `停顿 ${round(gapTo - gapFrom)}s`);
+    }
+
+    // Fillers and stutters, from the transcript.
+    const heard = inside.filter(w => w.s >= keepFrom - EDGE && w.e <= keepTo + EDGE);
+    for (let k = 0; k < heard.length; k++) {
+      const w = heard[k];
+      const t = norm(w.w);
+      const gapBefore = k ? w.s - heard[k - 1].e : Infinity;
+      const gapAfter = heard[k + 1] ? heard[k + 1].s - w.e : Infinity;
+      const isolated = gapBefore >= 0.2 && gapAfter >= 0.2;
+      if (FILLERS.has(t) || (WEAK_FILLERS.has(t) && isolated)) {
+        flag('warn', 'FILLER', w.s - 0.03, w.e + 0.03, `语气词「${w.w}」`);
+        continue;
+      }
+      const next = heard[k + 1];
+      const nt = next ? norm(next.w) : '';
+      // "我 我" or "我，我觉得": the same short word again right away.
+      const repeated = nt === t || (STUTTER_CHARS.has(t) && nt.startsWith(t) && (/\p{P}$/u.test(w.w) || gapAfter >= 0.1));
+      if (next && t && repeated && gapAfter < 0.6 && ([...t].length > 1 || STUTTER_CHARS.has(t) || /^[a-z']+$/.test(t))) {
+        flag('warn', 'STUTTER', w.s - 0.02, next.s - 0.02, `「${w.w}」说了两遍`);
+      }
+    }
+
+    // A sentence restarted right away: keep the last attempt.
+    // Fillers are ignored when comparing, and the following text may span several whisper segments.
+    const sentences = (tr ? tr.segments : [])
+      .map(seg => (seg.words || []).filter(w => w.e > keepFrom + EDGE && w.s < keepTo - EDGE && !FILLERS.has(norm(w.w))))
+      .filter(ws => ws.length)
+      .map(ws => ({ s: ws[0].s, text: norm(ws.map(w => w.w).join('')), raw: ws.map(w => w.w).join('') }));
+    for (let k = 0; k + 1 < sentences.length; k++) {
+      const A = sentences[k];
+      if ([...A.text].length < 4) continue;
+      const B = sentences[k + 1];
+      const following = sentences.slice(k + 1).map(x => x.text).join('');
+      const head = following.slice(0, A.text.length + 2);
+      if (similarity(A.text, head) >= 0.6 || similarity(A.text, B.text) >= 0.75) {
+        const from = nearestSpeechStart(speech, A.s) - PAD;
+        // The retake starts where sound resumes after a pause; whisper's own time for it may drift.
+        const starts = speech.map(([a]) => a).filter(a => a > A.s + 0.3 && a <= B.s + 0.8);
+        const resume = starts.length ? starts.reduce((x, y) => (Math.abs(y - B.s) < Math.abs(x - B.s) ? y : x)) : B.s;
+        const to = resume - BREATH;
+        if (to - from > 0.3) flag('warn', 'RETAKE', from, to, `「${A.raw}」随后重说了一遍，保留后一遍`);
+      }
+    }
+
+    // Merge overlapping removals. What would be left between two removals, or between a removal
+    // and the clip edge, is dropped too when it is silent or too short to read (no silent flashes).
+    const hasSpeech = (from, to) => speech.some(([a, b]) => Math.min(b, to) - Math.max(a, from) > 0.05);
+    const negligible = (from, to) => to - from < FLASH_SEC || !hasSpeech(from, to);
+    remove.sort((x, y) => x.from - y.from);
+    const merged = [];
+    for (const r of remove) {
+      const from = Math.max(r.from, keepFrom);
+      const to = Math.min(r.to, keepTo);
+      if (to - from < 0.08) continue;
+      const last = merged.at(-1);
+      if (last && (from <= last.to + 0.15 || negligible(last.to, from))) last.to = Math.max(last.to, to);
+      else merged.push({ from, to });
+    }
+    const cuts = [];
+    for (const r of merged) {
+      if (r.from <= keepFrom + 0.1 || negligible(keepFrom, r.from)) keepFrom = Math.max(keepFrom, r.to);
+      else if (r.to >= keepTo - 0.1 || negligible(r.to, keepTo)) keepTo = Math.min(keepTo, r.from);
+      else cuts.push(r);
+    }
+    if (keepTo - keepFrom < 0.3 && (merged.length || keepFrom !== it.a || keepTo !== it.b)) {
+      add('warn', 'NOTHING_LEFT', it, it.start, '按建议修剪后这一段几乎不剩内容，考虑整段删除', { op: 'remove', clip: n });
+      continue;
+    }
+    if (Math.abs(keepTo - it.b) > 1e-3) fixes.push({ pos: it.end, order: 2, op: { op: 'set', clip: n, end: round(keepTo) } });
+    for (const r of cuts) {
+      const cutFrom = toOut(it, r.from);
+      const cutTo = toOut(it, r.to);
       // Stay clear of dissolve overlaps at either end of the clip.
       if (cutFrom <= it.start + it.dissolve || cutTo >= it.end - (items[it.index + 1]?.dissolve || 0)) continue;
-      const fix = { op: 'cut', start: cutFrom, end: cutTo };
-      add('warn', 'LONG_PAUSE', it, cutFrom, `停顿 ${round(gapTo - gapFrom)}s`, fix);
-      fixes.push({ pos: cutFrom, order: 1, op: fix });
+      fixes.push({ pos: cutFrom, order: 1, op: { op: 'cut', start: cutFrom, end: cutTo } });
+    }
+    if (Math.abs(keepFrom - it.a) > 1e-3) fixes.push({ pos: it.start, order: 0, op: { op: 'set', clip: n, start: round(keepFrom) } });
+
+    // What is said in this clip, in output time (for text-based editing).
+    for (const seg of tr ? tr.segments : []) {
+      const ws = (seg.words || []).filter(w => w.e > it.a + EDGE && w.s < it.b - EDGE);
+      if (ws.length) script.push({ at: toOut(it, Math.max(it.a, ws[0].s)), end: toOut(it, Math.min(it.b, ws.at(-1).e)), clip: n, text: ws.map(w => w.w).join(/^(zh|ja|ko)$/.test(tr.language || 'zh') ? '' : ' ') });
     }
 
     // Sentences actually heard in this clip, for repeated-take detection.
@@ -208,6 +311,8 @@ export async function reviewCut(input = {}) {
     issues: issues.slice(0, 80),
     ...(issues.length > 80 ? { issuesTruncated: issues.length - 80 } : {}),
     suggestedOps: fixes.map(f => f.op),
+    script: script.sort((x, y) => x.at - y.at).slice(0, 80),
+    ...(script.length > 80 ? { scriptTruncated: script.length - 80 } : {}),
     ...(missing.size ? {
       transcriptsMissing: [...missing],
       hint: '这些素材还没有转写：停顿和切进发音仍按音频检查，但断句、重复台词检查已跳过。先用 ob_inspect 转写再复查'

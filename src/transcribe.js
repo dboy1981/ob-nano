@@ -7,7 +7,7 @@ import { findWhisperModel, locateTools, runBinary, runFfmpeg } from './ffmpeg.js
 import { withTempDir } from './security.js';
 import { detectSpeechRanges } from './subtitles.js';
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 // Nudges the multilingual models towards Simplified Chinese without hurting other languages.
 const DEFAULT_PROMPT = '以下是普通话的句子，使用简体中文。';
 const SENTENCE_END = /[。！？!?….]$/u;
@@ -33,10 +33,11 @@ export function parseWhisperJson(buffer) {
   const language = raw?.result?.language || null;
   const words = [];
   let cur = null;
+  let group = 0;
   const flush = () => {
     if (!cur) return;
     const text = (decodeComplete(Buffer.from(cur.bytes, 'latin1')) ?? Buffer.from(cur.bytes, 'latin1').toString('utf8')).trim();
-    if (text) words.push({ s: sec(cur.from), e: sec(Math.max(cur.from, cur.to)), w: text, p: Math.round(cur.p * 100) / 100 });
+    if (text) words.push({ s: sec(cur.from), e: sec(Math.max(cur.from, cur.to)), w: text, p: Math.round(cur.p * 100) / 100, g: group });
     cur = null;
   };
 
@@ -69,6 +70,7 @@ export function parseWhisperJson(buffer) {
       }
     }
     flush(); // never join words across whisper segments
+    group++;
   }
   flush();
   return { language, words };
@@ -78,13 +80,60 @@ export function parseWhisperJson(buffer) {
 // part using ffmpeg silence detection so pauses between words show up as real gaps.
 export function snapWordsToSpeech(words, speech) {
   if (!Array.isArray(speech) || !speech.length) return words;
-  return words.map(w => {
+  return words.map((w, i) => {
     const hits = speech.filter(([a, b]) => b > w.s && a < w.e);
-    if (!hits.length) return w;
+    const nextStart = words[i + 1]?.s ?? Infinity;
+    // Timed inside silence, or squeezed to a few ms with a gap before the next word: if speech
+    // resumes before that next word, this word was really said there (whisper drifted early).
+    const squeezed = w.e - w.s < 0.08 && nextStart - w.e >= 0.4;
+    if (!hits.length || squeezed) {
+      const resume = speech.find(([a]) => a >= w.e - 0.02 && a < nextStart);
+      if (!resume) return w;
+      const s = resume[0];
+      const e = Math.min(resume[1], nextStart, s + Math.max(0.2, w.e - w.s));
+      return { ...w, s: Math.round(s * 1000) / 1000, e: Math.round(e * 1000) / 1000 };
+    }
     const s = Math.max(w.s, hits[0][0]);
     const e = Math.min(w.e, hits.at(-1)[1]);
     return e - s >= 0.04 ? { ...w, s: Math.round(s * 1000) / 1000, e: Math.round(e * 1000) / 1000 } : w;
   });
+}
+
+// whisper sometimes lets a whole segment drift into a pause (words timed inside silence while the
+// real speech comes later). When much of a segment's word time is silent, stretch its words onto
+// the speech inside the segment, keeping their relative order and proportions.
+export function remapDriftedSegments(words, speech) {
+  if (!Array.isArray(speech) || !speech.length) return words;
+  const out = [];
+  // A sentence (ending punctuation or a whisper segment boundary) is the unit that drifts together.
+  const breakAfter = k => k + 1 >= words.length || words[k + 1].g !== words[k].g || SENTENCE_END.test(words[k].w);
+  for (let i = 0; i < words.length;) {
+    let j = i;
+    while (!breakAfter(j)) j++;
+    j++;
+    const group = words.slice(i, j);
+    i = j;
+    const S = group[0].s;
+    const E = Math.max(...group.map(w => w.e));
+    const ranges = speech.map(([a, b]) => [Math.max(a, S), Math.min(b, E)]).filter(([a, b]) => b - a > 0.02);
+    const speechLen = ranges.reduce((n, [a, b]) => n + b - a, 0);
+    const voiced = w => ranges.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, w.e) - Math.max(a, w.s)), 0);
+    const silentWordTime = group.reduce((n, w) => n + (w.e - w.s) - voiced(w), 0);
+    if (E - S < 0.5 || speechLen < 0.2 || silentWordTime < 0.25 * (E - S)) {
+      out.push(...group);
+      continue;
+    }
+    const map = t => {
+      let pos = ((t - S) / (E - S)) * speechLen;
+      for (const [a, b] of ranges) {
+        if (pos <= b - a) return a + pos;
+        pos -= b - a;
+      }
+      return ranges.at(-1)[1];
+    };
+    for (const w of group) out.push({ ...w, s: Math.round(map(w.s) * 1000) / 1000, e: Math.round(map(w.e) * 1000) / 1000 });
+  }
+  return out;
 }
 
 // Group words into sentence-sized segments (split on sentence punctuation, long pauses or length).
@@ -112,6 +161,40 @@ export function wordsToSegments(words, { pauseSec = 0.6, maxSec = MAX_SEGMENT_SE
     text: joinWords(seg.words),
     words: seg.words
   }));
+}
+
+const CLAUSE_END = /[，,、；;：:]$/u;
+const TRAILING_SOFT_PUNCT = /[，,、；;：:。.]+$/u;
+
+// Subtitle cues for the part of a source heard in a clip: words in source range [from, to] are
+// placed at offset + (t - from) / speed and grouped by sentence, clause, pause and line length.
+export function transcriptCues(words, { from = 0, to = Infinity, speed = 1, offset = 0, maxChars = 16, minDur = 0.6, pauseSec = 0.5 } = {}) {
+  const inside = words.filter(w => w.e > from + 0.02 && w.s < to - 0.02);
+  const place = t => offset + (Math.min(to, Math.max(from, t)) - from) / speed;
+  const cues = [];
+  let cur = [];
+  const len = list => [...joinWords(list)].length;
+  const flush = () => {
+    if (!cur.length) return;
+    const text = joinWords(cur).replace(TRAILING_SOFT_PUNCT, '').replace(/(?<=\p{Script=Han})[,](?=\p{Script=Han})/gu, '，').trim();
+    if (text) cues.push({ start: place(cur[0].s), end: place(cur.at(-1).e), text });
+    cur = [];
+  };
+  for (const w of inside) {
+    const prev = cur.at(-1);
+    if (prev && (w.s - prev.e >= pauseSec || len([...cur, w]) > maxChars)) flush();
+    cur.push(w);
+    if (SENTENCE_END.test(w.w) || (CLAUSE_END.test(w.w) && len(cur) >= 4)) flush();
+  }
+  flush();
+  // Give short cues time to be read, without overlapping the next one.
+  for (let i = 0; i < cues.length; i++) {
+    const limit = cues[i + 1]?.start ?? place(to);
+    if (cues[i].end - cues[i].start < minDur) cues[i].end = Math.min(limit, cues[i].start + minDur);
+    cues[i].start = Number(cues[i].start.toFixed(3));
+    cues[i].end = Number(Math.max(cues[i].start + 0.1, cues[i].end).toFixed(3));
+  }
+  return cues;
 }
 
 function joinWords(words) {
@@ -193,7 +276,8 @@ export async function transcribeMedia(absPath, { duration = 0 } = {}) {
     await runBinary(cfg.whisper, args, { step: 'whisper', timeoutMs });
     const result = parseWhisperJson(fs.readFileSync(`${outBase}.json`));
     const speech = await detectSpeechRanges(wav, Number(duration) || result.words.at(-1)?.e || 0);
-    return { ...result, words: snapWordsToSpeech(result.words, speech) };
+    const words = snapWordsToSpeech(remapDriftedSegments(result.words, speech), speech).map(({ g: _g, ...w }) => w);
+    return { ...result, words };
   });
 
   const segments = wordsToSegments(parsed.words);

@@ -9,7 +9,7 @@
       "description": "Lightweight local grep + LLM wiki memory: read-only packaged system-wiki + writable user (~/.ob-nano/wiki) & project (.ob-wiki) layers. Plain Markdown, blocks secrets."
     },
     "ob_compile": {
-      "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts inside words/sentences, flash frames, repeated takes, long pauses via cached ob_inspect transcripts) + suggestedOps for ob_render."
+      "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, DAG wave scheduler. timelinePath/timeline instead: cut review (score; cuts in words/sentences, pauses, fillers, stutters, retakes, flash frames, repeats; uses cached ob_inspect transcripts) + script + suggestedOps for ob_render."
     },
     "ob_inspect": {
       "description": "Batch L1 deterministic video/image/audio QC (decode/black/flicker/freeze/LUFS) -> ok/auto_trim/hard_fail + 1-image contact sheet. Optional whisper.cpp transcript with sentence timestamps (words in transcriptPath, cached)."
