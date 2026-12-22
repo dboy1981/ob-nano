@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { fileFingerprint } from '../src/cache.js';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { checkLine, lineSimilarity } from '../src/inspect.js';
 import { measureLoudness } from '../src/loudness.js';
@@ -139,7 +140,7 @@ test('标准 MCP：from_shots 从分镜建时间线、填台词，不静默漏�
   const all = build({ replace: true }, false, [{ op: 'settings', output: { resolution: '540p' } }]);
   assert.equal(all.clipCount, 3);
   assert.deepEqual(read(), {
-    clips: [{ id: 's1', src: 'takes/s1.mp4', dialogue: '签了它。' }, { id: 's2', src: 'takes/s2.mp4' }, { id: 's3', src: 'takes/s3_2.mp4', dialogue: '不。' }],
+    clips: [{ id: 's1', src: 'takes/s1.mp4', dialogue: '签了它。' }, { id: 's2', src: 'takes/s2.mp4', dialogue: '' }, { id: 's3', src: 'takes/s3_2.mp4', dialogue: '不。' }],
     output: { path: 'ep01_final.mp4', aspect: '16:9', resolution: '540p' },
     audio: { levelMatch: true }
   });
@@ -182,4 +183,51 @@ test('标准 MCP：人声响度默认只提醒，levelMatch 拉齐，环境声�
   assert.ok(Math.abs(await level('whisper', 3) - quiet) < 1);
   // No speech known at all: neither measured nor mentioned.
   assert.deepEqual(render('mute', {}, [{ src: 'loud.mp4' }, { src: 'soft.mp4' }]).qcWarnings, []);
+});
+
+// What ob_inspect leaves beside a take: [[start, end, word], ...], one sentence each.
+function cacheTranscript(file, words) {
+  const dir = path.join(path.dirname(file), '.ob-cache', 'transcripts');
+  fs.mkdirSync(dir, { recursive: true });
+  const segments = words.map(([s, e, w]) => ({ start: s, end: e, text: w, words: [{ s, e, w, p: 0.9 }] }));
+  fs.writeFileSync(path.join(dir, `${path.basename(file)}-test.json`), JSON.stringify({
+    v: 3, file: fileFingerprint(file), language: 'zh', text: segments.map(s => s.text).join(''), segments
+  }));
+}
+
+test('标准 MCP：无台词镜头的环境声不进字幕、不建议剪停顿、不参与人声响度', async t => {
+  const { ep, write, rpc } = project(t);
+  write('shots.json', [{ id: 's1', action: 'a', line: '签了它。' }, { id: 's2', action: 'b' }]);
+  const take = name => path.join(ep, 'takes', name);
+  // s2: a bell at both ends and three quiet seconds between.
+  const bell = "'if(between(t,1,4),0,0.4)':eval=frame";
+  await makeClip(take('s1.mp4'), { volume: 4, duration: 3 });
+  await makeClip(take('s2.mp4'), { volume: bell, duration: 5 });
+  cacheTranscript(take('s1.mp4'), [[0.2, 2, '签了它。']]);
+  const dry = (clips, more = {}) => rpc('ob_render', { dryRun: true, timeline: { output: { path: path.join(ep, 'x.mp4') }, clips, ...more } });
+  const review = clips => rpc('ob_compile', { timeline: { output: { path: path.join(ep, 'x.mp4') }, clips } });
+  const s2 = { src: take('s2.mp4') };
+
+  // The script has no line for s2, so even words whisper believes it heard are not speech.
+  cacheTranscript(take('s2.mp4'), [[0, 1, '你好'], [4, 5, '再见']]);
+  const timelinePath = path.join(ep, 'timeline.json');
+  rpc('ob_render', { timelinePath, ops: [{ op: 'from_shots', shotsPath: 'shots.json' }] });
+  const cut = rpc('ob_compile', { timelinePath });
+  assert.deepEqual([cut.issues, cut.suggestedOps, cut.script.map(l => l.clip)], [[], [], [1]]);
+  const first = rpc('ob_render', { timelinePath, dryRun: true });
+  assert.deepEqual([first.dialogueClips, first.transcriptClips, first.cueCount], [1, 0, 1]);
+  assert.equal(dry([{ ...s2, dialogue: '' }], { subtitles: { source: 'transcript' } }).cueCount, 0);
+  // Footage without a script keeps the old behaviour.
+  assert.equal(dry([s2]).cueCount, 2);
+  assert.deepEqual(review([s2]).issues.map(i => i.code), ['LONG_PAUSE']);
+  // A dub added to such a shot is a voice again.
+  assert.equal(dry([{ ...s2, dialogue: '', audio: { mode: 'dub', dubSrc: take('s1.mp4') } }]).cueCount, 1);
+
+  // Sound tags are not speech, with or without a script.
+  cacheTranscript(take('s2.mp4'), [[0, 1, '(Bell)'], [4, 5, '♪']]);
+  assert.equal(dry([s2]).cueCount, 0);
+  assert.deepEqual(review([s2]).issues, []);
+  const levels = write('levels.json', { output: { path: 'levels.mp4', resolution: '540p' }, subtitles: { mode: 'none' }, audio: { loudnorm: false },
+    clips: [{ src: 'takes/s1.mp4', dialogue: '签了它。' }, { src: 'takes/s2.mp4' }] });
+  assert.deepEqual(rpc('ob_render', { timelinePath: levels, finish: true }).qcWarnings, []);
 });

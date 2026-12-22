@@ -1,7 +1,7 @@
 // ob_render: Declarative timeline.json -> resumable segmented hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
 import fs from 'node:fs';
 import path from 'node:path';
-import { editTimeline } from './timeline-edit.js';
+import { editTimeline, isScriptedSilent } from './timeline-edit.js';
 import { FIT_MODES, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
@@ -584,6 +584,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       lCutSec: Math.max(0, Number(audioSpec.lCutSec) || 0),
       levelMatch: audioSpec.levelMatch,
       dialogue: c.dialogue ? String(c.dialogue).trim() : '',
+      scriptedSilent: isScriptedSilent(c),
       xfade: dissolveDur > 0 ? xfadeName(trans) : null,
       fit,
       motion: normalizeMotion(c.motion),
@@ -637,7 +638,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
         const heard = c.audioMode === 'dub' && c.absDub
           ? { file: c.absDub, from: 0, to: c.clipDuration, speed: 1 }
-          : (c.audioMode === 'original' && c.hasAudio ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, map: c.map.out } : null);
+          : (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, map: c.map.out } : null);
         const tr = heard ? readCachedTranscript(heard.file) : null;
         if (tr) {
           const words = tr.segments.flatMap(s => s.words || []);

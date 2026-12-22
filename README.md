@@ -141,7 +141,7 @@ Any other stdio MCP client can run `node --no-warnings /absolute/path/to/ob-nano
 
 ### Optional: speech transcription
 
-`ob_inspect` can transcribe dialogue locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and return sentence timestamps, with word timings in a cached JSON file. Install `whisper-cli` (macOS: `brew install whisper-cpp`) and put a multilingual ggml model such as `ggml-base.bin` or `ggml-large-v3-turbo.bin` in `~/.ob-nano/models/` (or set `OB_NANO_WHISPER_MODEL`). `OB_NANO_WHISPER_LANG` sets the language (default `auto`). Without them, everything else works and transcription is skipped.
+`ob_inspect` can transcribe dialogue locally with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and return sentence timestamps, with word timings in a cached JSON file. Sound notes such as `(Bell)` or `♪` are not treated as speech, and `dialogue: ""` on a timeline clip means nobody speaks in it. Install `whisper-cli` (macOS: `brew install whisper-cpp`) and put a multilingual ggml model such as `ggml-base.bin` or `ggml-large-v3-turbo.bin` in `~/.ob-nano/models/` (or set `OB_NANO_WHISPER_MODEL`). `OB_NANO_WHISPER_LANG` sets the language (default `auto`). Without them, everything else works and transcription is skipped.
 
 Results are cached in `.ob-cache/` next to the media (render segments next to `timeline.json`). The folder can be deleted at any time and is never committed or packaged.
 

@@ -218,6 +218,42 @@ export function whisperSettings(env = process.env) {
   return { ready, whisper, model, language, prompt };
 }
 
+// Whisper writes sounds as "(Bell)", "[Music]", "*sighs*" or "♪". Text made only of these is not speech.
+export function isSoundTag(text) {
+  const rest = String(text ?? '').normalize('NFKC').replace(/\([^()]*\)|\[[^[\]]*\]|【[^【】]*】|\*[^*]+\*/gu, '');
+  return !/[\p{L}\p{N}([【]/u.test(rest);
+}
+
+const OPEN_TAG = /^\s*[([【*（［]/u;
+const MAX_TAG_PARTS = 4;
+
+// Drop segments that only name a sound. A pause can split one tag over neighbouring segments
+// ("(soft" + "music)"), so an opening bracket is also tried together with what follows.
+export function dropSoundTags(segments) {
+  const out = [];
+  for (let i = 0; i < segments.length; i++) {
+    let text = '';
+    let end = -1;
+    const parts = OPEN_TAG.test(segments[i].text) ? MAX_TAG_PARTS : 1;
+    for (let j = i; j < Math.min(segments.length, i + parts) && end < 0; j++) {
+      text += ` ${segments[j].text}`;
+      if (isSoundTag(text)) end = j;
+    }
+    if (end < 0) out.push(segments[i]);
+    else i = end;
+  }
+  return out;
+}
+
+const joinSegments = (segments, language) =>
+  segments.map(s => s.text).join(language === 'zh' || language === 'ja' ? '' : ' ').trim();
+
+// The cache keeps what whisper wrote; every reader gets speech only, also from older caches.
+function speechOnly(data) {
+  const segments = dropSoundTags(data.segments);
+  return segments.length === data.segments.length ? data : { ...data, segments, text: joinSegments(segments, data.language) };
+}
+
 function cachePrefix(absPath) {
   return `${path.basename(absPath).replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(0, 40)}-`;
 }
@@ -245,7 +281,7 @@ export function readCachedTranscript(absPath) {
     const mtime = fs.statSync(file).mtimeMs;
     if (!best || mtime > best.mtime) best = { data: { ...data, transcriptPath: file }, mtime };
   }
-  return best?.data || null;
+  return best ? speechOnly(best.data) : null;
 }
 
 // Returns { text, language, segments, transcriptPath, cached } or null when ASR is not configured.
@@ -262,7 +298,7 @@ export async function transcribeMedia(absPath, { duration = 0 } = {}) {
   } catch {}
   const hit = cacheFile ? readJsonCache(cacheFile) : null;
   if (hit?.v === CACHE_VERSION && Array.isArray(hit.segments)) {
-    return { ...hit, transcriptPath: cacheFile, cached: true };
+    return { ...speechOnly(hit), transcriptPath: cacheFile, cached: true };
   }
 
   const parsed = await withTempDir('asr', async dir => {
@@ -286,11 +322,11 @@ export async function transcribeMedia(absPath, { duration = 0 } = {}) {
     v: CACHE_VERSION,
     file: key.file,
     language: parsed.language,
-    text: segments.map(s => s.text).join(parsed.language === 'zh' || parsed.language === 'ja' ? '' : ' ').trim(),
+    text: joinSegments(segments, parsed.language),
     segments
   };
   if (cacheFile) {
     try { writeJsonCache(cacheFile, result); } catch { cacheFile = null; }
   }
-  return { ...result, transcriptPath: cacheFile, cached: false };
+  return { ...speechOnly(result), transcriptPath: cacheFile, cached: false };
 }

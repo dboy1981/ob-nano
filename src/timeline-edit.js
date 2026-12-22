@@ -212,7 +212,12 @@ async function snapToBeats(tl, op, ctx) {
   if (a.confidence < 0.5) warnings.push(`beats：节拍置信度 ${a.confidence}，切分节奏较自由，请试听；也可改 every 或参考 altBpm ${a.altBpm}`);
 }
 
-// First cut from the storyboard: one clip per shot in script order, with the scripted line as subtitle.
+// dialogue: "" means the script has no line here, so nothing in the clip's own sound counts as speech.
+// Leaving dialogue out means unknown: the transcript decides.
+export const isScriptedSilent = clip => typeof clip.dialogue === 'string' && !clip.dialogue.trim();
+
+// First cut from the storyboard: one clip per shot in script order, with the scripted line as subtitle
+// (an empty one for shots without a line).
 async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fresh }) {
   for (const k of Object.keys(op)) need(FROM_SHOTS_FIELDS.has(k), `from_shots 不支持字段：${k}`);
   if (tl.clips.length) {
@@ -233,7 +238,7 @@ async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fr
     // Forward slashes keep the saved timeline usable on every OS; another Windows drive stays absolute.
     const rel = path.relative(baseDir, file);
     const line = String(shot.line || '').trim();
-    const clip = { id: shot.id, src: path.isAbsolute(rel) ? file : rel.split(path.sep).join('/'), ...(line ? { dialogue: line } : {}) };
+    const clip = { id: shot.id, src: path.isAbsolute(rel) ? file : rel.split(path.sep).join('/'), dialogue: line };
     await normalizeClip(clip, sourceInfo);
     tl.clips.push(clip);
   }
