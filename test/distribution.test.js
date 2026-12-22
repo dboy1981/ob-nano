@@ -93,11 +93,14 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   assert.ok(sysIdx.result.structuredContent.pages.every(p => p.scope === 'system' && p.readOnly === true));
   const shotsPath = path.join(tmpWiki, 'shots.json');
   fs.writeFileSync(shotsPath, JSON.stringify([{ action: 'walk' }]));
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ob_compile', arguments: { shotsPath, detail: 'handoff', brief: 'Review motion' } } }) + '\n');
+  const budgetPath = path.join(tmpWiki, 'budget.json');
+  fs.writeFileSync(budgetPath, JSON.stringify({ run: 'plugin-test', maxCalls: 1 }));
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ob_compile', arguments: { shotsPath, budgetPath, brief: 'Review motion' } } }) + '\n');
   const { result } = await waitReply(4);
   assert.equal(result.structuredContent.shotCount, 1);
   assert.ok(fs.existsSync(result.structuredContent.reportPath));
   assert.ok(!result.structuredContent.compiled);
+  assert.equal(result.structuredContent.budget.action, 'use_handoff');
   const { handoffPath } = result.structuredContent;
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'ghost.json'), 'utf8'));
   assert.deepEqual(manifest.tools.map(t => t.parameters), TOOLS.map(t => t.inputSchema));
@@ -111,6 +114,10 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   assert.equal(restored.stale, false);
   assert.equal(restored.brief, 'Review motion');
   assert.equal(restored.summary.shotCount, 1);
+  const query = JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call',
+    params: { name: 'ob_compile', arguments: { budgetPath } } }) + '\n';
+  const stats = JSON.parse(execFileSync(server.command, server.args, { input: query, encoding: 'utf8' }));
+  assert.equal(stats.result.structuredContent.byTool.ob_compile.calls, 1);
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {

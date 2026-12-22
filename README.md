@@ -61,6 +61,15 @@ The original operation still runs and returns a separate `handoffPath`. Use the 
 - With `stale:true`, check `changes` and refresh the inputs, report or output. The old revision and action hints are withheld. CLI exit code is 2. On `handoffError`, verify any committed operation before retrying.
 - Handoffs live under `.ob-cache/reports/` and use local paths. JSON inputs are checked by content, media by size and modification time. Restore replies are limited to 8 KiB. The host controls session switching and compaction. OB-Nano never reads or clears the chat.
 
+### Automatic handoff recommendations
+
+Save `budget.json` in the project, for example `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`. Give each fresh context a different run. All eight tools accept `budgetPath`. Try ob_compile with `{"shotsPath":"shots.json","budgetPath":"budget.json","brief":"Keep the final line. Review shots next."}`. Without metering, behavior is unchanged.
+
+- An explicit budget path defaults file-backed production calls to summary. At any threshold, eligible summary calls create a handoff in the same operation. On `budget.action:"use_handoff"`, open handoffPath in a fresh context. On `handoff_at_boundary`, use the next appropriate production call. Never repeat a committed edit. Explicit full keeps details. To meter through `OB_BUDGET_PATH`, select summary explicitly for automatic handoff.
+- Read counters via `ob_compile({"budgetPath":"budget.json"})` or `node bin/ob-nano.js budget budget.json`. Defaults are 12 calls or 32 KiB of combined compact UTF-8 argument and reply JSON, counting one copy. Thresholds are advisory. Concurrent calls may cross a threshold before the next check.
+- Optional `maxContextTokens` checks current host-supplied `contextTokens`. `maxInputTokens` checks the sum of the run's `usage` array. Supply one final usage object per request, for example `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}` (illustrative, total input includes reads and writes). Use only actual run data. Missing totals are null. Neither bytes nor account-wide totals measure project billing.
+- Counters under `.ob-cache/usage/` beside the budget file are grouped by directory and run. Each sample contains only tool name, failure flag and byte counts. Use a new run after 4096 samples. On budgetError, verify committed changes before retrying.
+
 ## Get started
 
 Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.

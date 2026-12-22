@@ -9,13 +9,13 @@
       "description": "Local Markdown memory. System read-only, user/project writable. No secrets."
     },
     "ob_compile": {
-      "description": "Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). summary saves report. handoff adds brief + checkpoint. Read handoffPath alone to resume read-only. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit."
+      "description": "Compile shots or review timeline. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit."
     },
     "ob_inspect": {
       "description": "Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets."
     },
     "ob_frame": {
-      "description": "Extract tail/timed frames, 24kHz audio, grids, seam, scene cuts. similar finds src@times[0] in compareSrc file/dir. sync measures audio offset."
+      "description": "Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync measures audio offset."
     },
     "ob_fix": {
       "description": "Repair a copy: autoTrim, cuts, cross-take splice with audioMaster, speed, zoom, color match. Never overwrites src."
@@ -24,7 +24,7 @@
       "description": "Local animation, HTML, TTS, score and SFX."
     },
     "ob_render": {
-      "description": "Segment render + verify. preview=540p. Retry only pending:true. finish=true runs to completion if host permits long calls. Optional pipeline: inspect,safe_fix,reinspect,render,verify. ops edits instead ([] reads clips+rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline."
+      "description": "Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits ([] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline."
     }
   }
 }

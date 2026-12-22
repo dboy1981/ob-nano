@@ -106,7 +106,7 @@ fs.writeFileSync(path.join(PLUGIN_DIR, 'ghost.json'), JSON.stringify(ghost, null
 const zhDescriptions = {
   ob_env: '探测本机 FFmpeg/ffprobe、硬件编码器、wikiDir 及可选 whisper/Chrome/TTS。',
   ob_wiki: '轻型本地 grep + LLM wiki 辅助记忆（偏好、非敏感配置、制作记录、Skill、实体），纯 Markdown，拦截凭据。',
-  ob_compile: '分镜编译、排期与剪辑审核。detail=summary 保存报告，handoff 另存阶段交接。只传 handoffPath 只读恢复。用 reportPath、section 和 id 或 offset/limit 分页读任一报告。',
+  ob_compile: '分镜编译、排期与剪辑审核。detail=summary 保存报告，handoff 另存阶段交接。只传 handoffPath 恢复，或只传 budgetPath 查询用量。用 reportPath、section 和 id 或 offset/limit 分页读任一报告。',
   ob_inspect: '批量 L1 机器质检（解码/黑场/闪烁/冻帧/响度/可选转写）输出 ok/auto_trim/hard_fail 及单张多镜联系表。summary 只列统计和异常位置，handoff 另存交接。',
   ob_frame: '确定性提取尾帧、指定时刻/裁切帧、24kHz 音色样本、宫格切分、A/B 对照或切点微切片；分析镜头切换、按画面找相似镜头、多机位/多条录音按声音对齐。',
   ob_fix: '零费用本机 FFmpeg 微创救镜（护语音 autoTrim、裁切、跨版拼镜、变速、推进、色彩拉齐），绝不覆写原片。',

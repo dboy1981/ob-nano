@@ -231,3 +231,114 @@ test('质检与已提交剪辑可跨会话恢复，读取不重放操作，原�
   assert.deepEqual(resume(edited).changes, ['media']);
   assert.deepEqual(resume(qc).changes, ['media']);
 });
+
+test('预算跨进程累计实测字节，达线当次生成交接，查询和恢复不污染计数', t => {
+  const { dir, write, rpc, options } = project(t);
+  const shotsPath = write("分镜 #50% '样片'.json", [{ id: 's11', action: '只保存在分镜报告中的文字' }]);
+  const budgetPath = write('预算.json', { run: 'episode-1', maxCalls: 2 });
+  const query = () => rpc('ob_compile', { budgetPath });
+  const initial = query();
+  assert.equal(initial.calls, 0);
+  assert.equal(initial.usage, null);
+  assert.ok(!fs.existsSync(path.join(dir, '.ob-cache')));
+  const args = { budgetPath, shotsPath, brief: '剪辑目标不应进入用量记录' };
+  const first = rpc('ob_compile', args);
+  assert.ok(first.reportPath && !first.handoffPath && !first.compiled && !first.budget);
+  const second = rpc('ob_compile', args, true);
+  assert.equal(second.budget.action, 'use_handoff');
+  assert.deepEqual(second.budget.reasons, ['calls']);
+  assert.equal(rpc('ob_compile', { handoffPath: second.handoffPath }).brief, args.brief);
+  const stats = query();
+  const bytes = obj => Buffer.byteLength(JSON.stringify(obj));
+  assert.equal(stats.calls, 2);
+  assert.equal(stats.requestBytes, 2 * bytes(args));
+  assert.equal(stats.replyBytes, bytes(first) + bytes(second));
+  assert.equal(stats.toolBytes, stats.requestBytes + stats.replyBytes);
+  assert.deepEqual(stats, JSON.parse(execFileSync(process.execPath, [bin, 'budget', budgetPath], options)));
+  const root = path.join(dir, '.ob-cache', 'usage');
+  const bucket = path.join(root, fs.readdirSync(root)[0]);
+  for (const file of fs.readdirSync(bucket)) {
+    const record = JSON.parse(fs.readFileSync(path.join(bucket, file)));
+    assert.deepEqual(Object.keys(record).sort(), ['failed', 'replyBytes', 'requestBytes', 'tool']);
+  }
+  write('预算.json', { run: 'episode-2', maxToolBytes: 1 });
+  assert.equal(query().calls, 0);
+  const third = rpc('ob_compile', { ...args, detail: 'full' });
+  assert.ok(third.compiled && !third.handoffPath);
+  assert.deepEqual(third.budget.reasons, ['toolBytes']);
+  assert.equal(third.budget.action, 'handoff_at_boundary');
+  const failed = rpc('ob_frame', { budgetPath, mode: 'tail' }, false, true);
+  assert.equal(query().byTool.ob_frame.replyBytes, bytes(failed));
+  assert.equal(query().failed, 1);
+});
+
+test('用量按逐次宿主记录汇总，缓存不重复计算，不把累计输入当作当前上下文', t => {
+  const { write, rpc } = project(t);
+  const usage = [
+    { id: 'a', input_tokens: 150, output_tokens: 3, input_tokens_details: { cached_tokens: 90, cache_write_tokens: 10 } },
+    { id: 'b', input_tokens: 10, output_tokens: 4, cache_read_input_tokens: 70, cache_creation_input_tokens: 20 },
+    { id: 'c', prompt_tokens: 200, completion_tokens: 5, prompt_cache_hit_tokens: 140, prompt_cache_miss_tokens: 60 }
+  ];
+  const config = { run: '测量', maxContextTokens: 300, maxInputTokens: 450, usage };
+  const budgetPath = write('budget.json', config);
+  const shotsPath = write('shots.json', [{ action: '走路' }]);
+  const query = () => rpc('ob_compile', { budgetPath });
+  assert.deepEqual(query().usage, { requests: 3, inputTokens: 450, outputTokens: 12, cacheReadTokens: 300, cacheWriteTokens: null });
+  assert.deepEqual(query().missing, ['contextTokens']);
+  assert.deepEqual(query().reasons, ['inputTokens']);
+  const reply = rpc('ob_compile', { budgetPath, shotsPath });
+  assert.deepEqual(reply.budget.reasons, ['inputTokens']);
+  assert.ok(reply.handoffPath);
+  write('budget.json', { ...config, contextTokens: 300 });
+  assert.deepEqual(query().reasons, ['inputTokens', 'contextTokens']);
+  assert.equal(query().usage.requests, 3);
+  assert.equal(query().calls, 1);
+  write('budget.json', { run: 'next', usage: [{ inputTokens: 0, outputTokens: 0 }] });
+  assert.deepEqual(query().usage, { requests: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null });
+  for (const bad of [[usage[0], usage[0]], [{ inputTokens: -1, outputTokens: 0 }],
+    [{ ...usage[2], prompt_cache_hit_tokens: 199 }], [{ ...usage[0], input_tokens: 80 }], [{ input_tokens: 10, cache_read_input_tokens: 20 }]]) {
+    write('budget.json', { run: 'next', usage: bad });
+    assert.equal(rpc('ob_compile', { budgetPath }, true, true).error.code, 'INVALID');
+  }
+});
+
+test('预算路径校验在修改前，达到阈值的剪辑只提交一次，不记录外部路径或凭据', async t => {
+  const { dir, write, rpc } = project(t);
+  const src = path.join(dir, '素材.mp4');
+  await makeVideo(src, 'testsrc2=size=160x120:rate=24:duration=1.5');
+  const timelinePath = write('时间线.json', { output, clips: [{ src }] });
+  const original = fs.readFileSync(timelinePath);
+  const budgetPath = write('budget.json', { run: 'episode', maxCalls: 0 });
+  const edit = { timelinePath, budgetPath, ops: [{ op: 'split', at: 0.6 }] };
+  assert.equal(rpc('ob_render', edit, true, true).error.code, 'INVALID');
+  assert.deepEqual(fs.readFileSync(timelinePath), original);
+  write('budget.json', { run: 'episode', maxCalls: 1 });
+  const changed = rpc('ob_render', edit);
+  assert.equal(changed.clipCount, 2);
+  assert.equal(changed.budget.action, 'use_handoff');
+  const after = fs.readFileSync(timelinePath);
+  const restored = rpc('ob_compile', { handoffPath: changed.handoffPath });
+  assert.equal(restored.rev, changed.rev);
+  assert.deepEqual(fs.readFileSync(timelinePath), after);
+  assert.equal(rpc('ob_compile', { budgetPath }).byTool.ob_render.calls, 1);
+  const outside = path.join(os.homedir(), 'outside-ob-budget.json');
+  assert.equal(rpc('ob_compile', { budgetPath: outside }, false, true).error.code, 'FORBIDDEN');
+  const wiki = path.join(dir, 'system-wiki');
+  fs.mkdirSync(wiki);
+  const invalid = write(path.join('system-wiki', 'budget.json'), { run: 'x' });
+  assert.equal(rpc('ob_compile', { budgetPath: invalid, shotsPath: timelinePath }, true, true).error.code, 'INVALID');
+  assert.deepEqual(fs.readdirSync(wiki), ['budget.json']);
+});
+
+test('环境变量计量保留默认完整回执，拒绝符号链接目录，不在 Wiki 里落盘', t => {
+  const { dir, write, rpc, options } = project(t);
+  const budgetPath = write('budget.json', { run: 'env' });
+  options.env.OB_BUDGET_PATH = budgetPath;
+  const shotsPath = write('shots.json', [{ action: 'walk' }]);
+  assert.ok(rpc('ob_compile', { shotsPath }).compiled);
+  assert.equal(rpc('ob_compile', { budgetPath }).calls, 1);
+  fs.renameSync(path.join(dir, '.ob-cache'), path.join(dir, 'saved'));
+  fs.symlinkSync(path.join(dir, 'saved'), path.join(dir, '.ob-cache'), 'junction');
+  assert.equal(rpc('ob_compile', { shotsPath }, false, true).error.code, 'INVALID');
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'saved')), ['usage']);
+});

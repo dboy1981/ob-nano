@@ -47,6 +47,7 @@ function usage() {
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
   ob-nano call <tool> <args.json> [--finish]      Run one tool (finish: foreground render without segment yields)
+  ob-nano budget <budget.json>                   Read run counters and host-supplied usage
   ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
   ob-nano host config <client>                   Print MCP client config
@@ -72,6 +73,12 @@ async function main() {
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
     usage();
+    return;
+  }
+
+  if (cmd === 'budget') {
+    need(argv.length === 2, '用法：budget <budget.json>');
+    console.log(JSON.stringify(await callTool('ob_compile', { budgetPath: argv[1] })));
     return;
   }
 

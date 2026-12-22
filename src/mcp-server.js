@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openBudget } from './budget.js';
 import { compileStoryboard } from './compile.js';
 import { inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
@@ -20,13 +21,14 @@ const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
+const budgetPath = { type: 'string' };
 const detail = { enum: ['full', 'summary', 'handoff'] };
 
 export const TOOLS = Object.freeze([
   {
     name: 'ob_env',
     description: 'Probe FFmpeg, hardware, wiki, Whisper, Chrome and TTS.',
-    inputSchema: { type: 'object', properties: {} }
+    inputSchema: { type: 'object', properties: { budgetPath } }
   },
   {
     name: 'ob_wiki',
@@ -34,6 +36,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         action: { enum: ['index', 'search', 'read', 'write', 'forget', 'lint'] },
         category: { enum: [...WIKI_CATEGORIES] },
         slug: { type: 'string' },
@@ -57,10 +60,11 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). summary saves report. handoff adds brief + checkpoint. Read handoffPath alone to resume read-only. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit.',
+    description: 'Compile shots or review timeline. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.',
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         detail,
         brief: { type: 'string', maxLength: 480 },
         reportPath: { type: 'string' },
@@ -89,6 +93,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         detail,
         brief: { type: 'string', maxLength: 480 },
         inputs: { type: 'array' },
@@ -103,10 +108,11 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_frame',
-    description: 'Extract tail/timed frames, 24kHz audio, grids, seam, scene cuts. similar finds src@times[0] in compareSrc file/dir. sync measures audio offset.',
+    description: 'Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync measures audio offset.',
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync'] },
         src: { type: 'string' },
         out: { type: 'string' },
@@ -128,6 +134,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         src: { type: 'string' },
         out: { type: 'string' },
         autoTrim: { type: 'boolean' },
@@ -148,6 +155,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         mode: { enum: ['25d', 'html', 'animatic', 'tts', 'score', 'sfx'] },
         out: { type: 'string' },
         image: { type: 'string' },
@@ -171,10 +179,11 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Segment render + verify. preview=540p. Retry only pending:true. finish=true runs to completion if host permits long calls. Optional pipeline: inspect,safe_fix,reinspect,render,verify. ops edits instead ([] reads clips+rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
+    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits ([] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {
+        budgetPath,
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
         detail,
@@ -211,12 +220,56 @@ function loadSkillCatalog() {
   }
 }
 
+function toolError(err) {
+  return {
+    error: {
+      code: err instanceof NanoError ? err.code : 'INTERNAL_ERROR',
+      message: String(err?.message || err),
+      ...(err?.details ? { details: err.details } : {})
+    }
+  };
+}
+
 export async function callTool(name, args = {}) {
-  const fn = HANDLERS[name];
   if (!Object.hasOwn(HANDLERS, name)) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
   args ??= {};
+  const file = args.budgetPath === undefined ? process.env.OB_BUDGET_PATH : args.budgetPath;
+  if (file === undefined) return execute(name, args);
+  const query = name === 'ob_compile' && args.budgetPath !== undefined && Object.keys(args).length === 1;
+  const budget = openBudget(file, Object.keys(HANDLERS), query);
+  if (query) return budget;
+  const requestBytes = Buffer.byteLength(JSON.stringify(args));
+  const { budgetPath: _file, ...input } = args;
+  const production = ['ob_compile', 'ob_inspect', 'ob_render'].includes(name) &&
+    input.reportPath === undefined && input.handoffPath === undefined;
+  const backed = production && (name === 'ob_inspect' || input.timelinePath || input.shotsPath);
+  // Preserve legacy full replies for environment-only metering.
+  if (backed && input.detail === undefined && args.budgetPath !== undefined) input.detail = 'summary';
+  let reply;
+  try {
+    let candidate;
+    if (backed && input.detail === 'summary') {
+      try { candidate = prepareHandoff(name, input); }
+      catch { /* Inline or incomplete sources can still use the ordinary summary. */ }
+    }
+    reply = await execute(name, input);
+    const reasons = budget.check(requestBytes, reply);
+    if (reasons.length) {
+      if (candidate) reply = saveHandoff(candidate, reply);
+      reply = { ...reply, budget: { reasons, action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary' } };
+    }
+  } catch (err) {
+    budget.record(name, requestBytes, toolError(err), true);
+    throw err;
+  }
+  const budgetError = budget.record(name, requestBytes, reply, reply.ok === false);
+  return budgetError ? { ...reply, budgetError } : reply;
+}
+
+async function execute(name, args) {
+  const fn = HANDLERS[name];
   if (args.handoffPath !== undefined) {
     need(name === 'ob_compile' && Object.keys(args).length === 1, '仅用 ob_compile({handoffPath}) 只读交接');
     return readHandoff(args.handoffPath);
@@ -263,7 +316,7 @@ export async function handleRpcMessage(msg) {
           resources: { listChanged: false }
         },
         serverInfo: { name: 'ob-nano', version: PKG.version },
-        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. At stage boundaries use detail=handoff with a short brief. In a fresh session call ob_compile({handoffPath}) first. Never replay edits. See ob-nano://skills/ob-nano.'
+        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. At stage boundaries use detail=handoff with a short brief. In a fresh session call ob_compile({handoffPath}) first. Optional budgetPath tracks calls. On budget.action=use_handoff pass handoffPath to a fresh session. Never replay edits. See ob-nano://skills/ob-nano.'
       }
     };
   }
@@ -325,13 +378,7 @@ export async function handleRpcMessage(msg) {
         }
       };
     } catch (err) {
-      const errorObj = {
-        error: {
-          code: err instanceof NanoError ? err.code : 'INTERNAL_ERROR',
-          message: String(err?.message || err),
-          ...(err?.details ? { details: err.details } : {})
-        }
-      };
+      const errorObj = toolError(err);
       return {
         jsonrpc: '2.0',
         id: msg.id,
