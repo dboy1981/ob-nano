@@ -5,12 +5,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { probeMedia } from './ffmpeg.js';
+import { overlapDuration } from './effects.js';
 import { NanoError, atomicWriteFile, need, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note']);
-const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
+const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
 const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -50,15 +51,14 @@ async function normalizeClip(clip, sourceInfo) {
   return { clip, a, b, speed, sourceDuration: info.duration };
 }
 
-// Same placement rules as the renderer: dissolves overlap the previous clip.
+// Same placement rules as the renderer: overlap transitions (dissolve, wipes, slides…) overlap the previous clip.
 async function layout(tl, sourceInfo) {
   const items = [];
   let cursor = 0;
   for (let i = 0; i < tl.clips.length; i++) {
     const n = await normalizeClip(tl.clips[i], sourceInfo);
     const dur = Number(((n.b - n.a) / n.speed).toFixed(3)); // same rounding as the renderer
-    const tr = n.clip.transitionIn;
-    const dissolve = i > 0 && tr?.type === 'dissolve' ? Math.min(dur * 0.4, Math.max(0.1, Number(tr.duration) || 0.25)) : 0;
+    const dissolve = overlapDuration(n.clip.transitionIn, dur, i);
     cursor = Math.max(0, cursor - dissolve);
     items.push({ ...n, index: i, start: cursor, end: cursor + dur, dur, dissolve });
     cursor += dur;

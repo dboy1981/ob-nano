@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { editTimeline } from './timeline-edit.js';
+import { FIT_MODES, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
@@ -49,12 +50,6 @@ async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, font
   return overlays;
 }
 
-const LOOK_FILTERS = {
-  natural_film: 'eq=contrast=1.04:saturation=1.06,curves=r=\'0/0 0.5/0.51 1/1\':b=\'0/0 0.5/0.49 1/1\'',
-  noir: 'eq=contrast=1.16:saturation=0.55:brightness=-0.03,colorbalance=bs=0.06:bm=0.03',
-  warm_drama: 'eq=contrast=1.06:saturation=1.08,colorbalance=rs=0.04:rm=0.05:bm=-0.04',
-  none: null
-};
 
 function buildAtempo(speed) {
   const parts = [];
@@ -87,7 +82,7 @@ function loadTimeline(input) {
 // same arguments resumes. Audio is mixed in one fast audio-only pass, then muxed losslessly.
 // ---------------------------------------------------------------------------
 
-const RENDER_CACHE_VERSION = 1;
+const RENDER_CACHE_VERSION = 3;
 const EPS = 1e-6;
 
 function envNumber(name, fallback, min, max) {
@@ -144,18 +139,29 @@ export function planRenderWindows(clips, totalDuration, fps, { targetSec = 10 } 
   });
 }
 
-function piecesForWindow(win, clips) {
+// Pieces are counted in output frames: clip i owns frames [round(start*fps), round(end*fps)), and
+// output frame j samples the source at the exact time j/fps maps to. Clips whose start falls between
+// frames (after a 0.8 s transition, say) are then identical whether rendered in one window or many.
+function piecesForWindow(win, clips, fps) {
+  const q = t => Math.round(t * fps);
   const pieces = [];
   for (let i = 0; i < clips.length; i++) {
     const c = clips[i];
-    const ts = c.timelineStart;
-    const te = c.timelineStart + c.clipDuration;
-    const a = Math.max(ts, win.start);
-    const b = Math.min(te, win.end);
-    if (b - a <= EPS) continue;
-    pieces.push({ clip: i, localFrom: a - ts, localTo: b - ts, winStart: a - win.start });
+    const f0 = i === 0 ? 0 : q(c.timelineStart);
+    const f1 = q(c.timelineStart + c.clipDuration);
+    const a = Math.max(f0, win.startFrame);
+    const b = Math.min(f1, win.endFrame);
+    if (b <= a) continue;
+    pieces.push({ clip: i, frames: b - a, starts: a === f0, localFrom: a / fps - c.timelineStart, winStart: (a - win.startFrame) / fps, end: b });
   }
   return pieces;
+}
+
+function pieceSource(p, c, fps) {
+  return {
+    from: Math.max(0, c.trimStart + p.localFrom * c.speed),
+    to: Math.min(c.trimEnd, c.trimStart + (p.localFrom + p.frames / fps) * c.speed)
+  };
 }
 
 function windowCues(cues, win) {
@@ -169,15 +175,20 @@ function windowCues(cues, win) {
   return out;
 }
 
+// Every piece is converted to BT.709 so all windows carry identical colour metadata:
+// otherwise a window that starts on a BT.601-tagged source grades and concatenates differently.
+const BT709 = 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,setsar=1';
+const BT709_TAGS = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+
 function segmentCodecArgs(encoder, preview) {
-  return preview
+  return [...(preview
     ? videoCodecArgs(encoder, { crf: 26, preset: 'veryfast', bitrate: '2500k' })
-    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' });
+    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' })), ...BT709_TAGS];
 }
 
 async function encodeWindow(win, ctx, encoder, outFile) {
   const { clips, width, height, fps, look, subtitle, cues, hasAssFilter } = ctx;
-  const pieces = piecesForWindow(win, clips);
+  const pieces = piecesForWindow(win, clips, fps);
   const winLen = win.end - win.start;
   const localCues = subtitle.burn ? windowCues(cues, win) : [];
 
@@ -189,27 +200,40 @@ async function encodeWindow(win, ctx, encoder, outFile) {
     };
     const parts = [];
     const labels = [];
+    // LUTs are copied next to the graph so their paths never need filtergraph escaping.
+    const luts = new Map();
+    const lutFile = abs => {
+      if (!abs) return null;
+      if (!luts.has(abs)) {
+        const name = `lut${luts.size}${path.extname(abs).toLowerCase()}`;
+        fs.copyFileSync(abs, path.join(workDir, name));
+        luts.set(abs, name);
+      }
+      return luts.get(abs);
+    };
 
     for (let k = 0; k < pieces.length; k++) {
       const p = pieces[k];
       const c = clips[p.clip];
-      const srcFrom = c.trimStart + p.localFrom * c.speed;
-      const srcTo = Math.min(c.trimEnd, c.trimStart + p.localTo * c.speed);
+      const { from: srcFrom, to: srcTo } = pieceSource(p, c, fps);
+      const margin = c.speed / fps;
       const vIn = addInput(c.absSrc);
+      // Keep a frame of margin either side; timestamps are relative to the exact sample time, so
+      // fps picks the source frame nearest to each output frame.
+      parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts=(PTS-${srcFrom.toFixed(6)}/TB)/${c.speed.toFixed(4)}[pre${k}]`);
+      parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`));
       const vf = [
-        `trim=start=${srcFrom.toFixed(4)}:end=${srcTo.toFixed(4)}`,
-        `setpts=(PTS-STARTPTS)/${c.speed.toFixed(4)}`,
-        `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
-        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`,
-        'setsar=1',
-        `fps=${fps}`,
-        'format=yuv420p'
+        `fps=${fps}:start_time=0`,
+        ...motionFilters(c.motion, { W: width, H: height, localFrom: p.localFrom, clipDuration: c.clipDuration }),
+        ...gradeFilters(c.look, lutFile(c.look?.absLut)),
+        BT709
       ];
-      if (c.transitionIn?.type === 'fadeblack' && p.localFrom < EPS) {
+      if (c.transitionIn?.type === 'fadeblack' && p.starts) {
         const fd = Math.min(c.clipDuration * 0.4, Math.max(0.1, Number(c.transitionIn.duration) || 0.25));
         vf.push(`fade=t=in:st=0:d=${fd.toFixed(3)}`);
       }
-      parts.push(`[${vIn}:v]${vf.join(',')}[p${k}]`);
+      vf.push('tpad=stop_mode=clone:stop_duration=1', `trim=end_frame=${p.frames}`);
+      parts.push(`[fit${k}]${vf.join(',')}[p${k}]`);
       labels.push(`p${k}`);
     }
 
@@ -218,7 +242,7 @@ async function encodeWindow(win, ctx, encoder, outFile) {
     const isXfade = k => {
       const p = pieces[k];
       const c = clips[p.clip];
-      return c.dissolveDur > 0 && p.localFrom < EPS && pieces[k - 1]?.clip === p.clip - 1;
+      return c.dissolveDur > 0 && p.starts && pieces[k - 1]?.clip === p.clip - 1 && pieces[k - 1].end > p.end - p.frames;
     };
     if (pieces.length > 1) {
       if (!pieces.some((_, k) => k > 0 && isXfade(k))) {
@@ -228,8 +252,8 @@ async function encodeWindow(win, ctx, encoder, outFile) {
         for (let k = 1; k < pieces.length; k++) {
           const next = `vx${k}`;
           if (isXfade(k)) {
-            const d = clips[pieces[k].clip].dissolveDur;
-            parts.push(`[${cur}][${labels[k]}]xfade=transition=fade:duration=${d.toFixed(3)}:offset=${pieces[k].winStart.toFixed(4)}[${next}]`);
+            const d = (pieces[k - 1].end - (pieces[k].end - pieces[k].frames)) / fps;
+            parts.push(`[${cur}][${labels[k]}]xfade=transition=${clips[pieces[k].clip].xfade || 'fade'}:duration=${d.toFixed(6)}:offset=${pieces[k].winStart.toFixed(6)}[${next}]`);
           } else {
             parts.push(`[${cur}][${labels[k]}]concat=n=2:v=1:a=0[${next}]`);
           }
@@ -254,8 +278,7 @@ async function encodeWindow(win, ctx, encoder, outFile) {
     }
 
     const post = [];
-    const gradeFilter = LOOK_FILTERS[look.grade || 'none'];
-    if (gradeFilter) post.push(gradeFilter);
+    post.push(...gradeFilters(look, lutFile(look.absLut)));
     if (Number(look.grain) > 0) post.push(`noise=alls=${Math.max(1, Math.min(20, Math.round(Number(look.grain))))}:allf=t+u`);
     if (look.vignette) post.push('vignette=angle=PI/5');
 
@@ -451,7 +474,13 @@ export async function renderTimeline(input = {}) {
     if (absDub) allInputPaths.push(absDub);
 
     const trans = c.transitionIn || null;
-    const dissolveDur = i > 0 && trans?.type === 'dissolve' ? Math.min(clipDuration * 0.4, Math.max(0.1, Number(trans.duration) || 0.25)) : 0;
+    assertTransition(trans, `clips[${i}]`);
+    const dissolveDur = overlapDuration(trans, clipDuration, i);
+    const fit = c.fit || outSpec.fit || 'contain';
+    need(FIT_MODES.includes(fit), `clips[${i}].fit 须为 ${FIT_MODES.join(' / ')}`);
+    assertLook(c.look, `clips[${i}]`);
+    const clipLook = c.look ? { grade: c.look.grade, adjust: c.look.adjust, absLut: c.look.lut ? resolveRel(c.look.lut, true) : null } : null;
+    if (clipLook?.absLut) allInputPaths.push(clipLook.absLut);
     if (dissolveDur > 0) cursor = Math.max(0, cursor - dissolveDur);
 
     const overlays = [];
@@ -485,6 +514,10 @@ export async function renderTimeline(input = {}) {
       jCutSec: Math.max(0, Number(audioSpec.jCutSec) || 0),
       lCutSec: Math.max(0, Number(audioSpec.lCutSec) || 0),
       dialogue: c.dialogue ? String(c.dialogue).trim() : '',
+      xfade: dissolveDur > 0 ? xfadeName(trans) : null,
+      fit,
+      motion: normalizeMotion(c.motion),
+      look: clipLook,
       overlays
     });
     cursor += clipDuration;
@@ -589,6 +622,8 @@ export async function renderTimeline(input = {}) {
   const saveManifest = () => writeJsonCache(manifestPath, { v: RENDER_CACHE_VERSION, hwAccel, encoder });
   saveManifest();
 
+  assertLook(tl.look, 'timeline');
+  const timelineLook = { ...(tl.look || {}), absLut: tl.look?.lut ? resolveRel(tl.look.lut, true) : null };
   const hasAssFilter = subtitle.burn ? await hasFfmpegFilter('ass') : false;
   let voiceChain = null;
   if (tl.audio?.voiceEnhance) {
@@ -600,17 +635,20 @@ export async function renderTimeline(input = {}) {
   const ctx = {
     voiceChain,
     clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
-    look: tl.look || {}, subtitle, cues: allCues, hasAssFilter
+    look: timelineLook, subtitle, cues: allCues, hasAssFilter
   };
   const fp = file => fileFingerprint(file);
   const segmentKey = win => hashKey({
-    v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames, look: ctx.look,
-    pieces: piecesForWindow(win, resolvedClips).map(p => {
+    v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames,
+    look: { ...ctx.look, absLut: undefined, lut: ctx.look.absLut ? fp(ctx.look.absLut) : null },
+    pieces: piecesForWindow(win, resolvedClips, fps).map(p => {
       const c = resolvedClips[p.clip];
+      const src = pieceSource(p, c, fps);
       return {
-        src: fp(c.absSrc), from: Number((c.trimStart + p.localFrom * c.speed).toFixed(4)), to: Number((c.trimStart + p.localTo * c.speed).toFixed(4)),
-        speed: c.speed, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.localFrom < EPS ? c.transitionIn : null,
-        dissolve: c.dissolveDur, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y }))
+        src: fp(c.absSrc), from: Number(src.from.toFixed(6)), frames: p.frames, to: Number(src.to.toFixed(4)),
+        speed: c.speed, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
+        dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, motion: c.motion ? { ...c.motion, from: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
+        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y }))
       };
     }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],

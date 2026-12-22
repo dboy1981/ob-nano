@@ -23,7 +23,7 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 | `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips |
 | `ob_fix` | Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, cross-take `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`) |
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, offline TTS, procedural score, and SFX |
-| `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue (J/L-cut, transitions, film look, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
+| `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
 
 ## Get started
 
@@ -35,7 +35,7 @@ Choose a client on the computer where you keep your footage. Every option needs 
 | DeepSeek Harness | Extract the [plugin ZIP](https://github.com/dboy1981/ob-nano/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-ob-nano` folder containing `package.json` and enable it. |
 | Other MCP clients (Claude Code, Codex, Cursor, Antigravity, OpenCode, …) | Install the setup skill via `npx skills add dboy1981/ob-nano --skill ob-nano-setup` and ask your agent to install and connect OB-Nano, or [connect manually over stdio](#connect-manually-over-stdio). |
 
-The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well, run `npx skills add dboy1981/ob-nano`.
+The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well (including `ob-nano-timeline`, the full `timeline.json` reference), run `npx skills add dboy1981/ob-nano`.
 
 ### Connect manually over stdio
 

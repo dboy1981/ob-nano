@@ -23,7 +23,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
-| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪；J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
+| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
 
 ## 快速开始
 
@@ -35,7 +35,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | DeepSeek Harness | 把[插件 ZIP](https://github.com/dboy1981/ob-nano/releases/latest) 解压到一个长期保留的文件夹，在**插件 → 添加插件 → 安装第三方插件**中选择包含 `package.json` 的 `dsh-plugin-ob-nano` 文件夹并启用。 |
 | 其他 MCP 客户端（Claude Code、Codex、Cursor、Antigravity、OpenCode 等） | 运行 `npx skills add dboy1981/ob-nano --skill ob-nano-setup` 装上安装向导 Skill，然后让 Agent 帮你安装并连接 OB-Nano；也可以[手动通过 stdio 连接](#手动通过-stdio-连接)。 |
 
-`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill，运行 `npx skills add dboy1981/ob-nano`。
+`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`），运行 `npx skills add dboy1981/ob-nano`。
 
 ### 手动通过 stdio 连接
 

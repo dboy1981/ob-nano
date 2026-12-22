@@ -71,7 +71,7 @@ Clients load MCP servers at startup, so ask the user to restart the client or op
 
 ## 6. Optional: workflow skills
 
-`npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
+`npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-timeline`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
 
 ## 7. Optional: speech transcription
 
