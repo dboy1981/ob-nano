@@ -795,7 +795,8 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     }
   }
 
-  // Mux: concat video segments without re-encoding, add the mixed audio.
+  // Mux: concat video segments without re-encoding, add the mixed audio. The list is opened by name from
+  // its own folder: FFmpeg resolves entries against the list's path and drops everything after a '#' in it.
   const tmpOut = tempOutputSibling(outPath, '.mp4');
   try {
     const listFile = path.join(renderDir, `.concat-${process.pid}.txt`);
@@ -803,14 +804,14 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     try {
       await runFfmpeg([
         '-nostdin', '-v', 'error', '-y',
-        '-f', 'concat', '-safe', '0', '-i', listFile,
+        '-f', 'concat', '-safe', '0', '-i', path.basename(listFile),
         '-i', audioFile,
         '-map', '0:v:0', '-map', '1:a:0',
         '-c', 'copy',
         '-t', totalDuration.toFixed(3),
         '-movflags', '+faststart',
         tmpOut
-      ], { step: 'ob_render_mux', timeoutMs: 10 * 60_000 });
+      ], { step: 'ob_render_mux', timeoutMs: 10 * 60_000, cwd: renderDir });
     } finally {
       fs.rmSync(listFile, { force: true });
     }
