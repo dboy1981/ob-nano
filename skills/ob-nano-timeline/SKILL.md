@@ -51,7 +51,7 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
 | `dialogue` | Subtitle text for this clip; without it, subtitles come from the cached `ob_inspect` transcript |
 | `audio` | `{ "mode": "original" \| "dub" \| "mute", "dubSrc", "jCutSec", "lCutSec" }` — J-cut starts the audio early, L-cut lets it run over the next clip |
-| `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred) |
+| `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred). Images stay up from `start` to `end`; a video overlay ends when it runs out |
 
 ## Transitions
 

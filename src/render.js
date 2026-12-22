@@ -86,7 +86,7 @@ export function loadTimeline(input) {
 // same arguments resumes. Audio is mixed in one fast audio-only pass, then muxed losslessly.
 // ---------------------------------------------------------------------------
 
-const RENDER_CACHE_VERSION = 3;
+const RENDER_CACHE_VERSION = 4;
 const EPS = 1e-6;
 
 function envNumber(name, fallback, min, max) {
@@ -263,7 +263,8 @@ async function encodeWindow(win, ctx, encoder, outFile) {
             const d = (pieces[k - 1].end - (pieces[k].end - pieces[k].frames)) / fps;
             parts.push(`[${cur}][${labels[k]}]xfade=transition=${clips[pieces[k].clip].xfade || 'fade'}:duration=${d.toFixed(6)}:offset=${pieces[k].winStart.toFixed(6)}[${next}]`);
           } else {
-            parts.push(`[${cur}][${labels[k]}]concat=n=2:v=1:a=0[${next}]`);
+            // concat switches to a microsecond timebase; xfade needs both inputs on the frame timebase.
+            parts.push(`[${cur}][${labels[k]}]concat=n=2:v=1:a=0,settb=1/${fps}[${next}]`);
           }
           cur = next;
         }
@@ -280,7 +281,9 @@ async function encodeWindow(win, ctx, encoder, outFile) {
         if (e <= 0 || s >= winLen) continue;
         const ovIn = addInput(ov.absSrc);
         const next = `vov${ovN++}`;
-        parts.push(`[${cur}][${ovIn}:v]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=pass[${next}]`);
+        // A still image is a single frame: hold it until `end`. A video overlay disappears when it runs out.
+        const eof = ov.still ? 'repeat' : 'pass';
+        parts.push(`[${cur}][${ovIn}:v]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=${eof}[${next}]`);
         cur = next;
       }
     }
@@ -551,6 +554,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       allInputPaths.push(absOv);
       overlays.push({
         absSrc: absOv,
+        still: (await probeMedia(absOv)).kind === 'image',
         start: Number(ov.start ?? 0),
         end: Number(ov.end ?? clipDuration),
         x: ov.x ?? '(W-w)/2',
