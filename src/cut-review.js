@@ -301,7 +301,7 @@ export async function reviewCut(input = {}) {
   // Apply from the end of the timeline backwards so earlier positions and clip numbers stay valid.
   fixes.sort((x, y) => y.pos - x.pos || y.order - x.order);
   issues.sort((x, y) => x.at - y.at || x.clip - y.clip);
-  const limit = input.detail === 'summary' ? Infinity : 80;
+  const limit = ['summary', 'compact'].includes(input.detail) ? Infinity : 80;
   const counts = { error: 0, warn: 0, info: 0 };
   for (const i of issues) counts[i.severity]++;
   const score = Math.max(0, 100 - Object.entries(counts).reduce((s, [k, v]) => s + PENALTY[k] * v, 0));

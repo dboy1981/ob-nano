@@ -7,6 +7,12 @@ description: Use OpenBacklot Nano (OB-Nano) stateless MCP tools to produce AI sh
 
 OB-Nano has **no web console, no database, and no state machine**. Keep all creative state as ordinary files in the workspace and use OB-Nano's 8 atomic MCP tools for deterministic media compute + lightweight local wiki memory.
 
+## Compact JSON details
+- Prefer summary for counts. Use `detail:"compact"` for needed rows on ob_compile, ob_inspect, ob_frame or ob_render and for edits with timelinePath. maxBytes defaults to 4096 (1024–65536). On truncated, use reportPath and section, never replay edits. On reportError check committed work.
+- A list can remain an array. For a table, merge defaults, each cols/rows pair and extras[rowIndex]. If dict[column] exists, look up that cell by its zero-based value. Row indexes are zero-based. Empty diagnostic lists may be absent.
+- QC may omit healthy clips. Read original items by offset. On a compact report page advance offset by the actual row count. On omitted raise maxBytes to neededBytes or use full for that single row. Frame sections include frames, scenes, cuts, matches and panels.
+- Edits return delta relative to previousRev. clip and from are one-based. set/unset update fields, from/remove/insert replaces a span, settings describes global changes. Never apply delta as commands. Use rev as the next expect.
+
 ## Production budgets
 - When metering a long project, use a project-local budget JSON such as `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`. Pass the same budgetPath to each tool. Prefer file-backed summary plus a short brief. Check totals via `ob_compile({budgetPath})` or `ob-nano budget <file>` at boundaries, not after every call.
 - On budget.action=use_handoff, carry handoffPath and the user's current goal into a fresh context when available. On handoff_at_boundary, request a handoff on the next planned production call. Never repeat committed work. Change run for a fresh context. Safety and user decisions take priority over thresholds.

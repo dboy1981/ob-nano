@@ -123,6 +123,9 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const core = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano' });
   assert.match(core.result.contents[0].text, /handoffPath/);
   assert.match(core.result.contents[0].text, /budgetPath/);
+  assert.match(core.result.contents[0].text, /compact/);
+  assert.deepEqual(list.result.tools.filter(t => t.inputSchema.properties.detail?.enum.includes('compact')).map(t => t.name),
+    ['ob_compile', 'ob_inspect', 'ob_frame', 'ob_render']);
   assert.ok(list.result.tools.every(tool => tool.inputSchema.properties.budgetPath.type === 'string'));
 
   const envCall = await rpc.request('tools/call', { name: 'ob_env', arguments: {} });

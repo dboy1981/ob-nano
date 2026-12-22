@@ -47,6 +47,15 @@ This fixed sequence checks entire sources. Only simple, unlocked clips without a
 
 Resume only on `pending:true`. Resuming repeats preflight and reuses rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.
 
+### Compact details
+
+Use `detail:"compact"` with `ob_compile`, `ob_inspect`, `ob_frame` or `ob_render`. For example, call ob_compile with `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`. Prefer summary for counts alone. Omitting detail preserves previous behavior.
+
+- Short lists remain object arrays. When a table saves bytes, pair `cols` with each row in `rows`, merge shared `defaults` and `extras[rowIndex]`, and look up coded cells in `dict[columnName]` if present. Row and dictionary indexes start at zero. Absent empty error, warning, issue and suggestion lists mean no entries.
+- QC retains counts and exceptions. When normal items are omitted, use the remaining items' original offsets with the saved report. Edits require timelinePath and return rev and actual delta. One-based clip changes have set/unset fields. One-based from/remove/insert replaces a range. Global changes appear under settings. Never execute the returned delta.
+- One result defaults to 4096 UTF-8 bytes. Set maxBytes from 1024 to 65536. On overflow check truncated, reportPath or reportError. Read report sections via ob_compile, including delta, clips, compiled, items, scenes, cuts, matches, frames and panels. Compact pages may shrink. Advance offset by rows actually received. On omitted, raise the limit to neededBytes or fetch that item with full. Do not replay the original operation.
+- The [optional tokenizer benchmark](test/bench-compact.py) uses tiktoken in a separate Python environment. Runtime and offline regression tests need no tokenizer.
+
 ### Continue in a fresh session
 
 On the final `ob_compile`, `ob_inspect` or `ob_render` call of a stage, use `detail:"handoff"` with file-backed inputs. Optionally add a `brief` of up to 480 characters describing the goal, constraints and open questions. Leave out credentials and chat history.
@@ -65,7 +74,7 @@ The original operation still runs and returns a separate `handoffPath`. Use the 
 
 Save `budget.json` in the project, for example `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`. Give each fresh context a different run. All eight tools accept `budgetPath`. Try ob_compile with `{"shotsPath":"shots.json","budgetPath":"budget.json","brief":"Keep the final line. Review shots next."}`. Without metering, behavior is unchanged.
 
-- An explicit budget path defaults file-backed production calls to summary. At any threshold, eligible summary calls create a handoff in the same operation. On `budget.action:"use_handoff"`, open handoffPath in a fresh context. On `handoff_at_boundary`, use the next appropriate production call. Never repeat a committed edit. Explicit full keeps details. To meter through `OB_BUDGET_PATH`, select summary explicitly for automatic handoff.
+- An explicit budget path defaults file-backed production calls to summary. At any threshold, eligible summary or compact calls create a handoff in the same operation. On `budget.action:"use_handoff"`, open handoffPath in a fresh context. On `handoff_at_boundary`, use the next appropriate production call. Never repeat a committed edit. Explicit full keeps details. To meter through `OB_BUDGET_PATH`, select summary or compact explicitly for automatic handoff.
 - Read counters via `ob_compile({"budgetPath":"budget.json"})` or `node bin/ob-nano.js budget budget.json`. Defaults are 12 calls or 32 KiB of combined compact UTF-8 argument and reply JSON, counting one copy. Thresholds are advisory. Concurrent calls may cross a threshold before the next check.
 - Optional `maxContextTokens` checks current host-supplied `contextTokens`. `maxInputTokens` checks the sum of the run's `usage` array. Supply one final usage object per request, for example `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}` (illustrative, total input includes reads and writes). Use only actual run data. Missing totals are null. Neither bytes nor account-wide totals measure project billing.
 - Counters under `.ob-cache/usage/` beside the budget file are grouped by directory and run. Each sample contains only tool name, failure flag and byte counts. Use a new run after 4096 samples. On budgetError, verify committed changes before retrying.

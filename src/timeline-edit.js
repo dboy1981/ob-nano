@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { timelineDelta } from './compact.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
@@ -371,7 +372,8 @@ async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra =
 }
 
 export async function editTimeline(input = {}) {
-  const limit = input.detail === 'summary' ? Infinity : 60;
+  const compact = input.detail === 'compact';
+  const limit = input.detail === 'summary' || compact ? Infinity : 60;
   const ops = input.ops;
   need(Array.isArray(ops), 'ops 必须是数组；传 [] 只读取当前时间线');
   need(ops.length <= MAX_OPS, `一次最多 ${MAX_OPS} 条操作`);
@@ -412,8 +414,11 @@ export async function editTimeline(input = {}) {
     const snap = path.join(h.dir, `${targetRev}.json`);
     need(fs.existsSync(snap), `历史版本 ${targetRev} 已被清理（.ob-cache 可随时删除）`);
     const restored = readTextFile(snap);
+    const targetTimeline = JSON.parse(restored);
+    const extra = { previousRev: rev, changed: true };
+    if (compact) extra.delta = timelineDelta(tl, targetTimeline);
     atomicWriteFile(timelineAbs, restored);
-    return summarize(JSON.parse(restored), sourceInfo, { limit, rev: targetRev, log, extra: { previousRev: rev, changed: true } });
+    return summarize(targetTimeline, sourceInfo, { limit, rev: targetRev, log, extra });
   }
   need(!ops.some(o => o?.op === 'undo' || o?.op === 'redo'), 'undo/redo 须单独提交');
 
@@ -446,6 +451,8 @@ export async function editTimeline(input = {}) {
     return { ...(await summarize(next, sourceInfo, { limit, rev: nextRev, warnings })), changed: true, previousRev: rev, timeline: next };
   }
 
+  const extra = { previousRev: rev, changed: true };
+  if (compact) extra.delta = timelineDelta(tl, next);
   // Record the version being replaced, drop any redo branch, then append the new one.
   snapshot(h, rev, text);
   let pos = log.lastIndexOf(rev);
@@ -457,5 +464,5 @@ export async function editTimeline(input = {}) {
   snapshot(h, nextRev, nextText);
   atomicWriteFile(timelineAbs, nextText);
   writeJsonCache(h.log, { revs: log });
-  return summarize(next, sourceInfo, { limit, rev: nextRev, warnings, log, extra: { previousRev: rev, changed: true } });
+  return summarize(next, sourceInfo, { limit, rev: nextRev, warnings, log, extra });
 }

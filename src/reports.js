@@ -5,7 +5,7 @@ import { hashKey, writeJsonCache } from './cache.js';
 import { detectSecrets, need, readJsonFile, resolveSafePath, samePath } from './security.js';
 
 const SECTIONS = new Set(['compiled', 'waves', 'errors', 'warnings', 'items', 'issues', 'script',
-  'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks']);
+  'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks', 'delta', 'scenes', 'cuts', 'matches', 'frames', 'panels']);
 const MAX_BYTES = 32 * 1024 * 1024;
 
 function reportDir(base, create) {
@@ -23,7 +23,7 @@ function reportDir(base, create) {
 export function readSnapshot(reportPath, handoff = false) {
   const file = resolveSafePath(reportPath, { mustExist: true });
   const name = path.basename(file);
-  const pattern = handoff ? /^handoff-[a-f0-9]{32}\.json$/ : /^ob_(compile|inspect|render)-[a-f0-9]{32}\.json$/;
+  const pattern = handoff ? /^handoff-[a-f0-9]{32}\.json$/ : /^ob_(compile|inspect|render|frame)-[a-f0-9]{32}\.json$/;
   need(pattern.test(name), '无效的报告文件名');
   const base = path.dirname(path.dirname(path.dirname(file)));
   need(samePath(path.dirname(file), reportDir(base, false)), '只允许读取 .ob-cache/reports 下的报告');
@@ -57,7 +57,15 @@ export function readReport({ reportPath, section, id, offset = 0, limit = 1 }) {
   return { section, total: rows.length, offset, items, more: offset + items.length < rows.length };
 }
 
-function summarize(data) {
+function summarize(data, tool) {
+  if (tool === 'ob_frame') {
+    const { mode, ok, sheetPath, out, cutCount, duration, searched } = data;
+    const summary = { mode, ok, sheetPath, out, cutCount, duration, searched };
+    for (const key of ['scenes', 'cuts', 'matches', 'frames', 'panels']) {
+      if (Array.isArray(data[key])) summary[key] = data[key].length;
+    }
+    return summary;
+  }
   if (data.compiled) {
     const { ok, shotCount, tierSummary, targetModel, aspect, errors, warnings, waves } = data;
     return { ok, shotCount, tierSummary, targetModel, aspect, errors: errors.length, warnings: warnings.length, waveCount: waves.length };
@@ -71,16 +79,17 @@ function summarize(data) {
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
     return { contactSheet, summary, flagged };
   }
-  const { clips, timeline, checks, warnings, qcWarnings, ...rest } = data;
-  return { ...rest, ...(checks && { checked: checks.length,
+  const { clips, timeline, checks, warnings, qcWarnings, delta, ...rest } = data;
+  return { ...rest, ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
     flaggedChecks: checks.filter(check => check.issues.length > 0).length }),
     ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };
 }
 
 export function reportResult(tool, args, data) {
   if (args.detail !== 'summary' || data.pending) return data;
-  const summary = summarize(data);
-  const src = tool === 'ob_inspect' ? (args.inputs?.[0]?.path || args.path)
+  const summary = summarize(data, tool);
+  const src = tool === 'ob_frame' ? args.src
+    : tool === 'ob_inspect' ? (args.inputs?.[0]?.path || args.path)
     : tool === 'ob_compile' ? (args.timelinePath || args.shotsPath)
     : (args.timelinePath || data.outputPath);
   const text = JSON.stringify(data);

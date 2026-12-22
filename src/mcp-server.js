@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openBudget } from './budget.js';
+import { checkCompact, compactPage, compactResult, DEFAULT_BYTES, fitReply } from './compact.js';
 import { compileStoryboard } from './compile.js';
 import { inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
@@ -22,17 +23,18 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
 const budgetPath = { type: 'string' };
-const detail = { enum: ['full', 'summary', 'handoff'] };
+const detail = { enum: ['full', 'summary', 'handoff', 'compact'] };
+const maxBytes = { type: 'integer' };
 
 export const TOOLS = Object.freeze([
   {
     name: 'ob_env',
-    description: 'Probe FFmpeg, hardware, wiki, Whisper, Chrome and TTS.',
+    description: 'Check FFmpeg, hardware, wiki and optional tools.',
     inputSchema: { type: 'object', properties: { budgetPath } }
   },
   {
     name: 'ob_wiki',
-    description: 'Local Markdown memory. System read-only, user/project writable. No secrets.',
+    description: 'Markdown memory. System read-only. No secrets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -60,12 +62,12 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Compile shots or review timeline. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.',
+    description: 'Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
-        detail,
+        detail, maxBytes,
         brief: { type: 'string', maxLength: 480 },
         reportPath: { type: 'string' },
         handoffPath: { type: 'string' },
@@ -89,12 +91,12 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_inspect',
-    description: 'Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets.',
+    description: 'Batch QC, contact sheet, cached Whisper transcript. summary flags offsets.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
-        detail,
+        detail, maxBytes,
         brief: { type: 'string', maxLength: 480 },
         inputs: { type: 'array' },
         path: { type: 'string' },
@@ -113,6 +115,7 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         budgetPath,
+        detail: { enum: ['full', 'compact'] }, maxBytes,
         mode: { enum: ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync'] },
         src: { type: 'string' },
         out: { type: 'string' },
@@ -130,7 +133,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_fix',
-    description: 'Repair a copy: autoTrim, cuts, cross-take splice with audioMaster, speed, zoom, color match. Never overwrites src.',
+    description: 'Repair a copy: autoTrim, cuts, splice, speed, zoom, color match.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -179,14 +182,14 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits ([] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
+    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
-        detail,
+        detail, maxBytes,
         brief: { type: 'string', maxLength: 480 },
         pipeline: { type: 'array', items: { type: 'string' } },
         finish: { type: 'boolean' },
@@ -235,6 +238,7 @@ export async function callTool(name, args = {}) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
   args ??= {};
+  if (['ob_compile', 'ob_inspect', 'ob_render', 'ob_frame'].includes(name)) checkCompact(args);
   const file = args.budgetPath === undefined ? process.env.OB_BUDGET_PATH : args.budgetPath;
   if (file === undefined) return execute(name, args);
   const query = name === 'ob_compile' && args.budgetPath !== undefined && Object.keys(args).length === 1;
@@ -250,25 +254,37 @@ export async function callTool(name, args = {}) {
   let reply;
   try {
     let candidate;
-    if (backed && input.detail === 'summary') {
+    if (backed && ['summary', 'compact'].includes(input.detail)) {
       try { candidate = prepareHandoff(name, input); }
       catch { /* Inline or incomplete sources can still use the ordinary summary. */ }
     }
-    reply = await execute(name, input);
+    let getSummary;
+    reply = await execute(name, input, fn => { getSummary = fn; });
     const reasons = budget.check(requestBytes, reply);
     if (reasons.length) {
-      if (candidate) reply = saveHandoff(candidate, reply);
-      reply = { ...reply, budget: { reasons, action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary' } };
+      if (candidate) reply = saveHandoff(candidate, getSummary ? getSummary() : reply);
+      const budgetHint = { reasons, action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary' };
+      reply = { ...reply, budget: budgetHint };
+      if (input.detail === 'compact') {
+        if (!candidate && getSummary && Buffer.byteLength(JSON.stringify(reply)) > (input.maxBytes ?? DEFAULT_BYTES)) {
+          reply = { ...getSummary(), truncated: true, budget: budgetHint };
+        }
+        reply = fitReply(reply, input.maxBytes);
+      }
     }
   } catch (err) {
     budget.record(name, requestBytes, toolError(err), true);
     throw err;
   }
   const budgetError = budget.record(name, requestBytes, reply, reply.ok === false);
-  return budgetError ? { ...reply, budgetError } : reply;
+  if (budgetError) {
+    const warning = { ...reply, budgetError };
+    return input.detail === 'compact' ? fitReply(warning, input.maxBytes) : warning;
+  }
+  return reply;
 }
 
-async function execute(name, args) {
+async function execute(name, args, capture) {
   const fn = HANDLERS[name];
   if (args.handoffPath !== undefined) {
     need(name === 'ob_compile' && Object.keys(args).length === 1, '仅用 ob_compile({handoffPath}) 只读交接');
@@ -276,16 +292,19 @@ async function execute(name, args) {
   }
   if (name === 'ob_compile' && args.reportPath !== undefined) {
     need(args.detail !== 'handoff', '报告分页不能单独创建交接');
-    return readReport(args);
+    const page = readReport(args);
+    return args.detail === 'compact' ? compactPage(args, page) : page;
   }
+  if (name === 'ob_frame' && args.detail === 'compact') return compactResult(name, args, await fn(args), capture);
   if (!['ob_compile', 'ob_inspect', 'ob_render'].includes(name)) return fn(args);
-  need(args.detail === undefined || detail.enum.includes(args.detail), 'detail 须为 full、summary 或 handoff');
+  need(args.detail === undefined || detail.enum.includes(args.detail), 'detail 须为 full、summary、handoff 或 compact');
   const snapshot = args.detail === 'handoff' ? prepareHandoff(name, args) : null;
   if (snapshot) args = { ...args, detail: 'summary' };
-  if (args.detail === 'summary' && name === 'ob_render' && args.ops !== undefined) {
+  if (['summary', 'compact'].includes(args.detail) && name === 'ob_render' && args.ops !== undefined) {
     need(args.timelinePath, '摘要编辑须提供 timelinePath，内联编辑请使用 full');
   }
   const result = await fn(args);
+  if (args.detail === 'compact') return compactResult(name, args, result, capture);
   const reply = reportResult(name, args, result);
   return snapshot ? saveHandoff(snapshot, reply) : reply;
 }
@@ -316,7 +335,7 @@ export async function handleRpcMessage(msg) {
           resources: { listChanged: false }
         },
         serverInfo: { name: 'ob-nano', version: PKG.version },
-        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. At stage boundaries use detail=handoff with a short brief. In a fresh session call ob_compile({handoffPath}) first. Optional budgetPath tracks calls. On budget.action=use_handoff pass handoffPath to a fresh session. Never replay edits. See ob-nano://skills/ob-nano.'
+        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. For needed rows use compact (cols/rows, defaults, zero-based dict and extras) or page the report. At stage boundaries use detail=handoff with a short brief. In a fresh session call ob_compile({handoffPath}) first. Optional budgetPath tracks calls. On budget.action=use_handoff pass handoffPath to a fresh session. Never replay edits. See ob-nano://skills/ob-nano.'
       }
     };
   }

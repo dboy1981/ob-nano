@@ -22,7 +22,7 @@
   "tools": [
     {
       "name": "ob_env",
-      "description": "Probe FFmpeg, hardware, wiki, Whisper, Chrome and TTS.",
+      "description": "Check FFmpeg, hardware, wiki and optional tools.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -34,7 +34,7 @@
     },
     {
       "name": "ob_wiki",
-      "description": "Local Markdown memory. System read-only, user/project writable. No secrets.",
+      "description": "Markdown memory. System read-only. No secrets.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -125,7 +125,7 @@
     },
     {
       "name": "ob_compile",
-      "description": "Compile shots or review timeline. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.",
+      "description": "Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -136,8 +136,12 @@
             "enum": [
               "full",
               "summary",
-              "handoff"
+              "handoff",
+              "compact"
             ]
+          },
+          "maxBytes": {
+            "type": "integer"
           },
           "brief": {
             "type": "string",
@@ -213,7 +217,7 @@
     },
     {
       "name": "ob_inspect",
-      "description": "Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets.",
+      "description": "Batch QC, contact sheet, cached Whisper transcript. summary flags offsets.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -224,8 +228,12 @@
             "enum": [
               "full",
               "summary",
-              "handoff"
+              "handoff",
+              "compact"
             ]
+          },
+          "maxBytes": {
+            "type": "integer"
           },
           "brief": {
             "type": "string",
@@ -267,6 +275,15 @@
         "properties": {
           "budgetPath": {
             "type": "string"
+          },
+          "detail": {
+            "enum": [
+              "full",
+              "compact"
+            ]
+          },
+          "maxBytes": {
+            "type": "integer"
           },
           "mode": {
             "enum": [
@@ -335,7 +352,7 @@
     },
     {
       "name": "ob_fix",
-      "description": "Repair a copy: autoTrim, cuts, cross-take splice with audioMaster, speed, zoom, color match. Never overwrites src.",
+      "description": "Repair a copy: autoTrim, cuts, splice, speed, zoom, color match.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -489,7 +506,7 @@
     },
     {
       "name": "ob_render",
-      "description": "Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits ([] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.",
+      "description": "Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings undo redo. See ob-nano-timeline.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -506,8 +523,12 @@
             "enum": [
               "full",
               "summary",
-              "handoff"
+              "handoff",
+              "compact"
             ]
+          },
+          "maxBytes": {
+            "type": "integer"
           },
           "brief": {
             "type": "string",

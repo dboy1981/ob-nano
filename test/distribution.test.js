@@ -118,6 +118,15 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
     params: { name: 'ob_compile', arguments: { budgetPath } } }) + '\n';
   const stats = JSON.parse(execFileSync(server.command, server.args, { input: query, encoding: 'utf8' }));
   assert.equal(stats.result.structuredContent.byTool.ob_compile.calls, 1);
+
+  const compact = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call',
+    params: { name: 'ob_compile', arguments: { detail: 'compact',
+      shots: Array.from({ length: 12 }, (_, i) => ({ id: 's' + i, action: 'walk' })) } } }) + '\n';
+  child.stdin.write(compact);
+  const cindy = (await waitReply(7)).result.structuredContent;
+  const deepseek = JSON.parse(execFileSync(server.command, server.args, { input: compact, encoding: 'utf8' }));
+  assert.equal(cindy.compiled.rows.length, 12);
+  assert.deepEqual(cindy, deepseek.result.structuredContent);
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {

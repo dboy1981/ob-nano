@@ -47,6 +47,15 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 
 只在 `pending:true` 时续调。续调会重新质检，已完成的渲染分段会复用。长任务可用 `--finish` 或允许长调用的 MCP 宿主中的 `finish:true`，跳过分段主动让出，仍受宿主及 FFmpeg 超时限制。报告可能含台词和路径，请勿分享缓存目录。省下的模型费用需根据宿主实际用量核算。
 
+### 需要明细时使用 compact
+
+`ob_compile`、`ob_inspect`、`ob_frame`、`ob_render` 可选 `detail:"compact"`。例如给 ob_compile 传 `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`。只需要计数时继续用 summary。省略 detail 时保留原有行为。
+
+- 列表较短时仍是对象数组。若列式编码更小，则以 `cols` 对齐 `rows`，每行合并共享的 `defaults` 和 `extras[行号]`。若某列有 `dict[列名]`，行中的数字是字典下标。字典和行号从 0 开始。省略的空错误、告警和建议列表按空数组处理。
+- 质检保留计数和异常素材。省略正常项时，剩余 items 的 offset 对应原始位置，完整报告可按需读取。时间线修改使用 timelinePath，返回 rev 和实际 delta。clip、from 从 1 开始，set 和 unset 表示更新与删除字段，from/remove/insert 表示替换区间。时间线全局变化见 settings。不要执行返回的 delta。
+- 单份结果默认最多 4096 个 UTF-8 字节，可用 maxBytes 调整到 1024–65536。超限时检查 truncated、reportPath 或 reportError。用 ob_compile 的 reportPath 和 section 分页读取，支持 delta、clips、compiled、items、scenes、cuts、matches、frames、panels 等。compact 分页可能缩小页长，按实际返回行数推进 offset。遇到 omitted 时按 neededBytes 提高上限或用 full 读取该项，不要重放原操作。
+- [可选分词基准](test/bench-compact.py) 在单独的 Python 环境中使用 tiktoken。运行时与离线回归测试都不需要它。
+
 ### 在新会话接手制作
 
 在阶段末次调用 `ob_compile`、`ob_inspect` 或 `ob_render` 时，把 `detail` 改为 `"handoff"`。分镜、角色、场景或时间线要用文件路径。可用 `brief` 记录目标、约束和未决问题，最多 480 字符，避免凭据或整段会话。示例参数如下。
@@ -65,7 +74,7 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 
 在项目目录保存 `budget.json`，例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。8 个工具都接受 `budgetPath`。例如给 ob_compile 传 `{"shotsPath":"shots.json","budgetPath":"budget.json","brief":"保留结尾对白，下一步审镜头"}`。未启用时沿用原行为。
 
-- 显式传预算路径时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的摘要调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 才会自动交接。
+- 显式传预算路径时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
 - 用 `ob_compile({"budgetPath":"budget.json"})` 或 `node bin/ob-nano.js budget budget.json` 只读查询。默认阈值为 12 次调用或 32 KiB 参数与回执合计，按紧凑 JSON 的 UTF-8 字节数计，回执只计一份。门槛是交接提醒，不中断制作。并发调用可能在下一次检查才触发提醒。
 - 可选 `maxContextTokens` 对照宿主提供的当前 `contextTokens`，`maxInputTokens` 对照本轮 `usage` 数组的累计输入。数组每项是一条最终请求用量，如 `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}`（示例数据，总输入包含读写）。只填本轮的真实记录，每个请求一次。无数据返回 null，不能用字节数或账号日总量推算项目账单。
 - 统计保存在预算文件旁的 `.ob-cache/usage/`。按目录和 run 分组，单轮最多记录 4096 次，达到容量就换 run。统计文件只含工具名、失败标记和字节数。出现 budgetError 时核对已完成的工作，避免重复提交。

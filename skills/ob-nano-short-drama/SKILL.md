@@ -22,6 +22,7 @@ my-drama/
 ```
 
 ## 5 Steps
+Use detail=compact for specific compiled rows, QC exceptions and file-backed edits. Read truncated reports by section. Treat delta as a receipt, never another edit command.
 With a production budget, pass budgetPath per call. On use_handoff, transfer the returned path at a safe boundary and start a new run in the fresh session. Do not replay a finished operation.
 For a fresh session, use `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary use `detail:"handoff"` and a short brief on the file-backed tool call. Never replay an edit from a handoff.
 Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.

@@ -342,3 +342,141 @@ test('环境变量计量保留默认完整回执，拒绝符号链接目录，�
   assert.equal(rpc('ob_compile', { shotsPath }, false, true).error.code, 'INVALID');
   assert.deepEqual(fs.readdirSync(path.join(dir, 'saved')), ['usage']);
 });
+
+// Decode independently of the producer so no compact table can silently drop a cell.
+function unpack(table) {
+  if (Array.isArray(table)) return table;
+  return table.rows.map((row, index) => {
+    assert.equal(row.length, table.cols.length);
+    const item = { ...table.defaults, ...table.extras?.[index] };
+    table.cols.forEach((key, column) => {
+      const value = row[column];
+      item[key] = table.dict?.[key] ? table.dict[key][value] : value;
+    });
+    return item;
+  });
+}
+
+test('compact 列式分镜可还原，重复引用去重，CLI 与标准双帧回执完全一致', t => {
+  const { rpc, write, options } = project(t);
+  const shots = Array.from({ length: 60 }, (_, i) => ({
+    id: 's' + i, duration: 4, action: '从窗边走过', characters: [i % 2 ? '甲' : '乙'], line: '请进。'
+  }));
+  const cast = { 甲: { look: '长发', ref: 'assets/长发角色 #1.png', voice: '声线.wav' },
+    乙: { look: '短发', ref: 'assets/短发角色 #2.png' } };
+  const args = { shotsPath: write('分镜.json', shots), castPath: write('角色.json', cast) };
+  const full = rpc('ob_compile', args);
+  const request = { ...args, detail: 'compact' };
+  const result = rpc('ob_compile', request, true);
+  assert.ok(result.compiled.dict.refs.length === 2);
+  assert.equal(result.compiled.defaults.duration, 4);
+  assert.ok(!('errors' in result) && !('warnings' in result));
+  assert.deepEqual(unpack(result.compiled), full.compiled);
+  assert.deepEqual(result.waves, full.waves);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < Buffer.byteLength(JSON.stringify(full)) * 0.25);
+  const cli = execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('args.json', request)], options);
+  assert.deepEqual(JSON.parse(cli), result);
+  assert.deepEqual(rpc('ob_compile', { ...args, detail: 'full' }), full);
+  const tiny = rpc('ob_compile', { shots: [shots[0]], cast, detail: 'compact' });
+  assert.ok(Array.isArray(tiny.compiled));
+});
+
+test('compact 以 UTF-8 字节限额回退原始报告，分页不丢行，超大单项不会死循环', t => {
+  const { rpc, write } = project(t);
+  const shots = Array.from({ length: 25 }, (_, i) => ({ id: 's' + i, action: '第' + i + '镜走向窗外' }));
+  shots.push({ id: 'long', action: '大段中文提示'.repeat(300) });
+  const shotsPath = write('分镜.json', shots);
+  const full = rpc('ob_compile', { shotsPath });
+  const small = { detail: 'compact', maxBytes: 1024 };
+  const result = rpc('ob_compile', { shotsPath, ...small });
+  assert.equal(result.truncated, true);
+  assert.equal(result.shotCount, 26);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 1024);
+  assert.deepEqual(JSON.parse(fs.readFileSync(result.reportPath)), full);
+  const query = { reportPath: result.reportPath, section: 'compiled', ...small };
+  const rows = [];
+  for (let i = 0; i < 26; i++) {
+    const page = rpc('ob_compile', { ...query, offset: rows.length, limit: 24 }, true);
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) <= 1024);
+    if (page.omitted) {
+      assert.ok(page.neededBytes > 1024);
+      assert.equal(page.offset, 25);
+      break;
+    }
+    assert.ok(page.more);
+    rows.push(...unpack(page.items));
+  }
+  assert.deepEqual(rows, full.compiled.slice(0, 25));
+  const last = rpc('ob_compile', { ...query, id: 'long', maxBytes: 65536 });
+  assert.deepEqual(unpack(last.items), [full.compiled[25]]);
+  assert.equal(last.more, false);
+  const hidden = rpc('ob_compile', { shots: [{ action: 'sk-' + 'a'.repeat(36) }], ...small });
+  assert.equal(hidden.reportError, 'SECRET_BLOCKED');
+  assert.ok(!JSON.stringify(hidden).includes('aaaa'));
+});
+
+test('compact 只返回本次时间线的真实变化，支持删除字段、分割、撤销、重做及版本冲突', async t => {
+  const { rpc, dir, write } = project(t);
+  const src = path.join(dir, '镜头.mp4');
+  await makeVideo(src, 'testsrc2=size=160x120:rate=24:duration=1.5');
+  const clips = Array.from({ length: 65 }, (_, i) => ({ id: 'c' + i, src, note: '原始备注' }));
+  const timelinePath = write('时间线.json', { output, clips });
+  const args = { timelinePath, detail: 'compact' };
+  const read = rpc('ob_render', { ...args, ops: [], maxBytes: 65536 });
+  assert.equal(unpack(read.clips).length, 65);
+  const ops = [{ op: 'set', clip: 17, speed: 1.2, note: null }];
+  const original = fs.readFileSync(timelinePath);
+  assert.equal(rpc('ob_render', { ...args, ops, maxBytes: 100 }, true, true).error.code, 'INVALID');
+  assert.deepEqual(fs.readFileSync(timelinePath), original);
+  const edited = rpc('ob_render', { ...args, ops, expect: read.rev }, true);
+  assert.deepEqual(edited.delta, [{ clip: 17, set: { speed: 1.2 }, unset: ['note'] }]);
+  assert.equal(edited.previousRev, read.rev);
+  assert.ok(!('clips' in edited));
+  assert.equal(rpc('ob_render', { ...args, ops, expect: read.rev }, false, true).error.code, 'CONFLICT');
+  const settings = rpc('ob_render', { ...args, ops: [{ op: 'settings', look: { grade: 'warm' } }] });
+  assert.deepEqual(settings.delta, [{ settings: { set: { look: { grade: 'warm' } } } }]);
+  const split = rpc('ob_render', { ...args, ops: [{ op: 'split', at: 0.5 }] });
+  assert.equal(split.delta[0].from, 1);
+  assert.equal(split.delta[0].remove, 1);
+  assert.equal(split.delta[0].insert.length, 2);
+  const undo = rpc('ob_render', { ...args, ops: [{ op: 'undo' }] });
+  assert.equal(undo.rev, settings.rev);
+  assert.equal(undo.delta[0].remove, 2);
+  assert.equal(undo.delta[0].insert.length, 1);
+  const redo = rpc('ob_render', { ...args, ops: [{ op: 'redo' }] });
+  assert.deepEqual(redo.delta, split.delta);
+  const changed = rpc('ob_render', { ...args, maxBytes: 1024, ops: [{ op: 'set', clip: 66, note: '新备注'.repeat(700) }] });
+  assert.equal(changed.truncated, true);
+  assert.equal(changed.deltaCount, 1);
+  assert.ok(!('delta' in changed));
+  const delta = rpc('ob_compile', { reportPath: changed.reportPath, section: 'delta' });
+  assert.equal(delta.items[0].clip, 66);
+  assert.equal(delta.items[0].set.note, '新备注'.repeat(700));
+});
+
+test('compact 质检只列异常，帧分析可以超限分页，预算达线生成正常的交接', async t => {
+  const { rpc, dir, write } = project(t);
+  const good = path.join(dir, '正常.mp4'), bad = path.join(dir, '黑场.mp4');
+  await makeVideo(good, 'testsrc2=size=160x120:rate=24:duration=1.5');
+  await makeVideo(bad, 'color=black:size=160x120:rate=24:duration=1.5');
+  const inputs = [{ path: good, id: 'a' }, { path: bad, id: 'b' }];
+  const qc = rpc('ob_inspect', { inputs, detail: 'compact' });
+  assert.equal(qc.summary.ok, 1);
+  assert.equal(qc.summary.hard_fail, 1);
+  assert.equal(unpack(qc.items)[0].id, 'b');
+  assert.equal(unpack(qc.items)[0].offset, 1);
+  assert.equal(rpc('ob_compile', { reportPath: qc.reportPath, section: 'items', id: 'a' }).items[0].verdict, 'ok');
+  const budgetPath = write('budget.json', { run: 'compact', maxCalls: 1 });
+  const handoff = rpc('ob_inspect', { inputs, detail: 'compact', budgetPath });
+  assert.equal(handoff.budget.action, 'use_handoff');
+  const resume = rpc('ob_compile', { handoffPath: handoff.handoffPath });
+  assert.equal(resume.next, 'review_flagged_items');
+  assert.equal(resume.firstFlaggedPath, bad);
+  const times = Array.from({ length: 12 }, (_, i) => i * 0.1);
+  const outPaths = times.map((_, i) => path.join(dir, 'frame-' + i + '-'.repeat(76) + '.png'));
+  const frames = rpc('ob_frame', { mode: 'times', src: good, times, outPaths, detail: 'compact', maxBytes: 1024 });
+  assert.ok(frames.truncated);
+  assert.equal(frames.frames, 12);
+  const page = rpc('ob_compile', { reportPath: frames.reportPath, section: 'frames', offset: 4 });
+  assert.equal(page.items[0].path, outPaths[4]);
+});
