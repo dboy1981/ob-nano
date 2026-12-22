@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main, master]
+  workflow_dispatch:
   workflow_call:
     outputs:
       artifact_id:
@@ -53,3 +54,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+  # Same tests and packaging on Windows and Linux: OB-Nano must behave identically on every OS.
+  # Release (workflow_call) waits for these too, so a tag cannot ship code that breaks there.
+  cross-os:
+    name: Test on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      OB_NANO_GITHUB_RELEASE: ${{ github.repository }}
+      PYTHONUTF8: '1'
+      # Windows installs Python as `python` (python3 may be the Store stub); the tests read PYTHON too.
+      PYTHON: ${{ startsWith(matrix.os, 'windows') && 'python' || 'python3' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - run: '"$PYTHON" --version && node --version'
+      - name: Check tracked paths and release version
+        run: '"$PYTHON" .github/scripts/check-distribution.py source'
+      - name: Prepare media tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version
+      - name: Prepare media tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            choco install ffmpeg -y --no-progress
+          fi
+          ffmpeg -version
+      - run: npm run build:cindy -- --no-bump
+      - run: npm run build:deepseek
+      - name: Verify both archives
+        run: '"$PYTHON" .github/scripts/check-distribution.py packages'
+      - run: npm test -- --test-concurrency=2

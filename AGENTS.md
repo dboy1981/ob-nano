@@ -16,7 +16,7 @@
    - 子进程用 `spawn`/`execFile` 参数数组，禁止 `shell: true`、管道、`&&`、`which`、`say`、`open`、`bc` 等平台专属命令；外部程序（`ffmpeg`、`ffprobe`、`whisper-cli`、Chrome）必须同时查找 Windows 可执行名（`.exe`）与常见安装目录，并允许环境变量覆盖。
    - 写进 FFmpeg 滤镜图（`-filter_complex` / `-vf`）的文件路径必须避开 Windows 盘符冒号与反斜杠：优先复制或生成到临时工作目录，以 `cwd` + 相对文件名引用；concat 列表、ASS/SRT、LUT 路径同理。
    - 不依赖换行符（读文本按 `/\r?\n/` 拆分）、文件权限位、符号链接、信号种类（Windows 上 `kill` 只有终止）或文件名大小写；文件名中的空格、中文、`#`、`%`、`'` 必须能正常工作。
-   - 新增或修改的平台相关逻辑必须有离线测试覆盖（对 Windows 分支用可注入的 `platform` / 环境参数做单元测试），CI 至少在 macOS 上全量通过。
+   - 新增或修改的平台相关逻辑必须有离线测试覆盖（对 Windows 分支用可注入的 `platform` / 环境参数做单元测试），CI（`.github/workflows/ci.yml`）在 macOS、Ubuntu、Windows 三个系统上全量构建、校验并测试，三者都通过才算通过，发版也要等三者全部通过。
 
 ## 开发任务的分支同步与直接合入 `main`
 

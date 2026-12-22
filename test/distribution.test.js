@@ -110,7 +110,7 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.equal(registered.length, 1);
   assert.equal(registered[0].id, 'ob-nano');
   assert.equal(registered[0].config.transport, 'stdio');
-  assert.ok(registered[0].config.args.some(a => a.endsWith('bin/ob-nano.js')));
+  assert.ok(registered[0].config.args.some(a => a.split(path.sep).join('/').endsWith('bin/ob-nano.js')));
   const { command, args } = registered[0].config;
   const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n';
   const reply = JSON.parse(execFileSync(command, args, { input, encoding: 'utf8' }));
@@ -179,10 +179,13 @@ test('源码隐私与双端发行包（.cindy / .zip）完整性校验（含 sys
   const tempStage = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-stage-'));
   t.after(() => fs.rmSync(tempStage, { recursive: true, force: true }));
 
-  execFileSync('python3', ['.github/scripts/check-distribution.py', 'source'], { cwd: ROOT });
-  execFileSync('python3', ['.github/scripts/check-distribution.py', 'packages'], {
+  // Windows installs Python as `python`; PYTHON overrides both.
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+  const env = { ...process.env, PYTHONUTF8: '1' };
+  execFileSync(python, ['.github/scripts/check-distribution.py', 'source'], { cwd: ROOT, env });
+  execFileSync(python, ['.github/scripts/check-distribution.py', 'packages'], {
     cwd: ROOT,
-    env: { ...process.env, RUNNER_TEMP: tempStage }
+    env: { ...env, RUNNER_TEMP: tempStage }
   });
 
   assert.ok(fs.existsSync(path.join(tempStage, 'plugins', `ob-nano-${PKG.version}.cindy`)));

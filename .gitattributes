@@ -1,3 +1,5 @@
+# Same bytes on every OS: Windows checkouts keep LF, so packages built there match macOS/Linux.
+* text=auto eol=lf
 /doc export-ignore
 /docs export-ignore
 /交付 export-ignore
