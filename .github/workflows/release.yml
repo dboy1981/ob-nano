@@ -50,7 +50,7 @@ jobs:
           cat > installation.md <<EOF
           ## Install OpenBacklot Nano (OB-Nano)
 
-          - **Standard MCP Clients (Claude Code / Codex / Cursor / Antigravity / OpenCode)** — Clone or run \`node bin/ob-nano.js mcp\` (zero npm dependencies, Node.js 22.13+ + FFmpeg).
+          - **Standard MCP Clients (Claude Code / Codex / Cursor / Antigravity / OpenCode)** — Run \`npx skills add $GITHUB_REPOSITORY --skill ob-nano-setup\` and ask your agent to install and connect OB-Nano, or clone and run \`node bin/ob-nano.js mcp\` (zero npm dependencies, Node.js 22.13+ + FFmpeg).
           - **DeepSeek Harness** — Download [$deepseek](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$deepseek), extract it, and add the \`dsh-plugin-ob-nano\` folder as a local plugin.
           - **Cindy Desktop** — Download [$cindy](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$cindy) and import it directly in Plugins.
 

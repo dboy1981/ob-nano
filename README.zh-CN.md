@@ -21,9 +21,21 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 单遍硬件加速渲染（J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
 
-## 快速上手（无需 `npm install`）
+## 快速开始
 
-前置环境：**Node.js 22.13+** 与 **FFmpeg / ffprobe**。
+在存放素材的那台电脑上选择客户端。无论哪种方式，这台电脑都需要装好 **FFmpeg / ffprobe**。
+
+| 客户端 | 上手方式 |
+|---|---|
+| Cindy Desktop | 下载 [`.cindy` 文件](https://github.com/dboy1981/ob-nano/releases/latest)，在**插件**中导入并启用 OpenBacklot Nano。Cindy 会直接启动插件内置的 worker，无需克隆代码或配置 MCP。 |
+| DeepSeek Harness | 把[插件 ZIP](https://github.com/dboy1981/ob-nano/releases/latest) 解压到一个长期保留的文件夹，在**插件 → 添加插件 → 安装第三方插件**中选择包含 `package.json` 的 `dsh-plugin-ob-nano` 文件夹并启用。 |
+| 其他 MCP 客户端（Claude Code、Codex、Cursor、Antigravity、OpenCode 等） | 运行 `npx skills add dboy1981/ob-nano --skill ob-nano-setup` 装上安装向导 Skill，然后让 Agent 帮你安装并连接 OB-Nano；也可以[手动通过 stdio 连接](#手动通过-stdio-连接)。 |
+
+`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill，运行 `npx skills add dboy1981/ob-nano`。
+
+### 手动通过 stdio 连接
+
+前置环境：**Node.js 22.13+** 与 **FFmpeg / ffprobe**，无需 `npm install`。
 
 ```sh
 git clone https://github.com/dboy1981/ob-nano.git
@@ -32,15 +44,15 @@ cd ob-nano
 # 体检运行环境、FFmpeg、硬件编码器与 Schema 体积
 node bin/ob-nano.js host doctor
 
-# 生成任意 Agent 平台的标准 MCP 配置
+# 生成 Agent 平台的标准 MCP 配置
+# （claude-code | codex | cursor | antigravity | opencode | claude-desktop | generic）
 node bin/ob-nano.js host config claude-code
-node bin/ob-nano.js host config codex
-node bin/ob-nano.js host config cursor
-node bin/ob-nano.js host config antigravity
 
 # 或一键安全合并配置（自动备份原文件）
 node bin/ob-nano.js host setup claude-code
 ```
+
+其他标准 stdio MCP 客户端直接运行 `node --no-warnings /absolute/path/to/ob-nano/bin/ob-nano.js mcp` 即可，`host config generic` 会输出对应的 `mcpServers` 配置。配置完成后重启客户端，让它加载 8 个工具。
 
 ### 直接用 CLI 维护本地 Wiki 记忆
 

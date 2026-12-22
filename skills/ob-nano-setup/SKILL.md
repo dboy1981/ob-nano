@@ -1,0 +1,83 @@
+---
+name: ob-nano-setup
+description: Install OpenBacklot Nano (OB-Nano) on this computer and connect it as a stdio MCP server to the current agent (Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client). Use when the user asks to install, connect, update, verify, or uninstall OB-Nano.
+---
+
+# Install and Connect OB-Nano
+
+Run every step on the computer where the user keeps their footage. OB-Nano is a zero-npm-dependency Node.js program, so installing it is: check prerequisites → get the code → verify → register the MCP server → restart and confirm.
+
+**Cindy Desktop or DeepSeek Harness?** Don't use this flow. Point the user to the plugin packages on https://github.com/dboy1981/ob-nano/releases/latest:
+- Cindy Desktop: import `ob-nano-<version>.cindy` under **Plugins** and enable OpenBacklot Nano.
+- DeepSeek Harness: extract `dsh-plugin-ob-nano-<version>.zip` to a permanent folder, then **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-ob-nano` folder containing `package.json`, and enable it.
+
+Both plugins run on the host's own Node.js runtime but still need FFmpeg (step 1).
+
+## 1. Check prerequisites
+
+Run `node --version`, `ffmpeg -version` and `ffprobe -version`. Required: Node.js **22.13.0 or newer**, plus `ffmpeg` and `ffprobe` on `PATH`.
+
+If something is missing, tell the user what is missing and which command you would run, and install only after they agree:
+
+| System | Node.js | FFmpeg (includes ffprobe) |
+|---|---|---|
+| macOS (Homebrew) | `brew install node` | `brew install ffmpeg` |
+| Windows (winget) | `winget install OpenJS.NodeJS.LTS` | `winget install Gyan.FFmpeg` |
+| Debian / Ubuntu | `nvm install 22` (or NodeSource) | `sudo apt install ffmpeg` |
+
+Open a new shell after installing so `PATH` is refreshed, then re-check.
+
+## 2. Get the code
+
+Default install folder: `~/.ob-nano/app` (Windows: `%USERPROFILE%\.ob-nano\app`). Use another folder if the user names one, but never a temp or Downloads folder: the MCP config points at it by absolute path. Below, `<OB_DIR>` means the absolute path of this folder.
+
+- `<OB_DIR>` already contains an OB-Nano checkout → `git -C <OB_DIR> pull --ff-only`
+- Otherwise → `git clone --depth 1 https://github.com/dboy1981/ob-nano.git <OB_DIR>`
+- No `git` → download https://github.com/dboy1981/ob-nano/archive/refs/heads/main.zip and extract it so that `<OB_DIR>/bin/ob-nano.js` exists.
+
+Do not run `npm install`; there are no runtime dependencies.
+
+## 3. Verify
+
+```sh
+node <OB_DIR>/bin/ob-nano.js host doctor
+```
+
+It prints JSON and exits non-zero when not ready. `"ok": true` means ready. Otherwise read `media.ffmpeg` / `media.ffprobe` and go back to step 1. A `media.hwEncoder` of `libx264` is a normal software fallback, not an error.
+
+## 4. Connect to the agent
+
+Connect the client that is running you unless the user names another one.
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude mcp add --scope user ob-nano -- node --no-warnings <OB_DIR>/bin/ob-nano.js mcp` (without the `claude` CLI: `node <OB_DIR>/bin/ob-nano.js host setup claude-code`) |
+| Codex | `node <OB_DIR>/bin/ob-nano.js host setup codex` → `$CODEX_HOME/config.toml` or `~/.codex/config.toml` |
+| Cursor | `node <OB_DIR>/bin/ob-nano.js host setup cursor` → `~/.cursor/mcp.json` |
+| Antigravity | `node <OB_DIR>/bin/ob-nano.js host setup antigravity` → `~/.gemini/antigravity/mcp_config.json` |
+| OpenCode | `node <OB_DIR>/bin/ob-nano.js host setup opencode` → `~/.config/opencode/opencode.json` |
+| Claude Desktop | `node <OB_DIR>/bin/ob-nano.js host setup claude-desktop` |
+| Any other MCP client | `node <OB_DIR>/bin/ob-nano.js host config generic` prints an `mcpServers` JSON entry; add it to that client's MCP config, or merge it with `host setup generic --file <config.json>` |
+
+- `host setup` copies an existing config to `<file>.bak-<timestamp>` first, then replaces only the `ob-nano` entry. Tell the user the backup path it reports. If it says the file is not valid JSON, stop and show the error instead of hand-editing.
+- `host config <client>` prints the same snippet without writing anything, for users who want to review first.
+- To keep the memory wiki somewhere other than `~/.ob-nano/wiki`, append `--wiki-dir <path>` to `host config` / `host setup`.
+- The config calls `node` by name. GUI apps (Claude Desktop, Cursor, Antigravity) started from the Dock or Start menu may not see a Node.js installed through nvm or Homebrew. If the server fails to start there, replace `"command": "node"` with the absolute path from `command -v node` (Windows: `(Get-Command node).Source`).
+- Never put API keys or tokens into the MCP config. OB-Nano needs none.
+
+## 5. Restart and confirm
+
+Clients load MCP servers at startup, so ask the user to restart the client or open a new session. Afterwards, confirm that the 8 tools `ob_env`, `ob_wiki`, `ob_compile`, `ob_inspect`, `ob_frame`, `ob_fix`, `ob_synth` and `ob_render` are listed, then call `ob_env` and check `ready: true`. If you can't restart the client yourself, tell the user exactly what to do and to come back with "check OB-Nano".
+
+## 6. Optional: workflow skills
+
+`npx skills add dboy1981/ob-nano` installs all OB-Nano skills (`ob-nano`, `ob-nano-short-drama`, `ob-nano-prompt-craft`, `ob-nano-wiki`). Once connected, the same skills are also readable as MCP resources at `ob-nano://skills/<name>`.
+
+## Update and uninstall
+
+- **Update**: `git -C <OB_DIR> pull --ff-only` (or download again), rerun `host doctor`, restart the client. The MCP config doesn't change.
+- **Uninstall**: remove the `ob-nano` entry (Claude Code: `claude mcp remove --scope user ob-nano`; others: edit the config file or restore its backup), then delete `<OB_DIR>`. Keep `~/.ob-nano/wiki`, which holds the user's memory, unless they explicitly ask to delete it.
+
+## Report back
+
+Tell the user: the install folder, which config file changed and its backup path, the `host doctor` result (FFmpeg found, encoder in use), and whether a restart is still needed.

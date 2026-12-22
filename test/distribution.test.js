@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { validateCindyPlugin } from '../distribution/cindy-manifest-check.mjs';
 import { validateSystemWiki } from '../distribution/system-wiki-files.mjs';
 import { apply as applyDeepSeek } from '../plugins/deepseek/index.js';
+import { SUPPORTED_CLIENTS } from '../src/host-cli.js';
 import { TOOLS } from '../src/mcp-server.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -79,6 +80,26 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.equal(registered[0].id, 'ob-nano');
   assert.equal(registered[0].config.transport, 'stdio');
   assert.ok(registered[0].config.args.some(a => a.endsWith('bin/ob-nano.js')));
+});
+
+test('公开 Skills：catalog 与 SKILL.md frontmatter 一致，安装 Skill 覆盖全部 host 客户端', () => {
+  const catalog = JSON.parse(fs.readFileSync(path.join(ROOT, 'skills/catalog.json'), 'utf8'));
+  for (const entry of catalog) {
+    const text = fs.readFileSync(path.join(ROOT, 'skills', entry.dir, 'SKILL.md'), 'utf8');
+    const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+    assert.ok(front, `${entry.dir}/SKILL.md 缺少 frontmatter`);
+    assert.equal(/^name:\s*(.+)$/m.exec(front[1])?.[1].trim(), entry.name, `${entry.dir} 的 name 与 catalog 不一致`);
+    assert.equal(entry.name, entry.dir);
+    assert.match(front[1], /^description:\s*\S/m);
+  }
+
+  assert.ok(catalog.some(e => e.dir === 'ob-nano-setup'), 'catalog 必须包含安装 Skill ob-nano-setup');
+  const setupText = fs.readFileSync(path.join(ROOT, 'skills/ob-nano-setup/SKILL.md'), 'utf8');
+  for (const client of SUPPORTED_CLIENTS) {
+    assert.ok(setupText.includes(`host setup ${client}`), `安装 Skill 未覆盖客户端 ${client}`);
+  }
+  for (const tool of TOOLS) assert.ok(setupText.includes(`\`${tool.name}\``), `安装 Skill 未列出工具 ${tool.name}`);
+  assert.ok(setupText.includes('https://github.com/dboy1981/ob-nano.git'));
 });
 
 test('System LLM Wiki 防泄密闸门：拦截测试数据、用户偏好、制作记录、LOG.md 与本机路径', t => {

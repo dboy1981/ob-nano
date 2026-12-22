@@ -116,6 +116,7 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
 
   const resList = await rpc.request('resources/list');
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano'));
+  assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano-setup'));
   const resRead = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano-wiki' });
   assert.match(resRead.result.contents[0].text, /ob_wiki/);
 

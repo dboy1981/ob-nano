@@ -21,9 +21,21 @@ OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs 
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards, animatic, offline TTS, procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` single-pass hardware-accelerated render (J/L-cut, transitions, film look, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verification |
 
-## Quick Start (Zero `npm install`)
+## Get started
 
-Prerequisites: **Node.js 22.13+** and **FFmpeg / ffprobe**.
+Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.
+
+| Client | How to get started |
+|---|---|
+| Cindy Desktop | Import the [`.cindy` file](https://github.com/dboy1981/ob-nano/releases/latest) under **Plugins** and enable OpenBacklot Nano. Cindy runs the bundled worker itself: no clone or MCP config needed. |
+| DeepSeek Harness | Extract the [plugin ZIP](https://github.com/dboy1981/ob-nano/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-ob-nano` folder containing `package.json` and enable it. |
+| Other MCP clients (Claude Code, Codex, Cursor, Antigravity, OpenCode, …) | Install the setup skill via `npx skills add dboy1981/ob-nano --skill ob-nano-setup` and ask your agent to install and connect OB-Nano, or [connect manually over stdio](#connect-manually-over-stdio). |
+
+The `ob-nano-setup` skill checks Node.js and FFmpeg, clones OB-Nano into `~/.ob-nano/app`, runs `host doctor`, registers the MCP server with your client (backing up its config first), and tells you when to restart. It also handles updating and uninstalling. To add the production workflow skills as well, run `npx skills add dboy1981/ob-nano`.
+
+### Connect manually over stdio
+
+Prerequisites: **Node.js 22.13+** and **FFmpeg / ffprobe**. No `npm install` needed.
 
 ```sh
 git clone https://github.com/dboy1981/ob-nano.git
@@ -33,14 +45,14 @@ cd ob-nano
 node bin/ob-nano.js host doctor
 
 # Print ready-to-use MCP config for your Agent platform
+# (claude-code | codex | cursor | antigravity | opencode | claude-desktop | generic)
 node bin/ob-nano.js host config claude-code
-node bin/ob-nano.js host config codex
-node bin/ob-nano.js host config cursor
-node bin/ob-nano.js host config antigravity
 
 # Or safely merge into your client config (creates a backup first)
 node bin/ob-nano.js host setup claude-code
 ```
+
+Any other stdio MCP client can run `node --no-warnings /absolute/path/to/ob-nano/bin/ob-nano.js mcp`; `host config generic` prints the matching `mcpServers` entry. Restart your client afterwards so it loads the 8 tools.
 
 ### Direct CLI Access to Local Wiki Memory
 

@@ -18,5 +18,10 @@
     "dir": "ob-nano-wiki",
     "name": "ob-nano-wiki",
     "description": "Lightweight local grep + LLM wiki memory: recording and retrieving user preferences, non-sensitive configs, production logs, and skills."
+  },
+  {
+    "dir": "ob-nano-setup",
+    "name": "ob-nano-setup",
+    "description": "Install OB-Nano and connect it as a stdio MCP server to Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client; also covers verify, update, and uninstall."
   }
 ]
