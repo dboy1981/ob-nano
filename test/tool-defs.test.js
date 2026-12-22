@@ -138,7 +138,8 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
 
   await call('ob_frame', { mode: 'tail', src: clip, out: file('tail.png') });
   await call('ob_frame', { mode: 'times', src: clip, times: [0, 1], out: file('t.png') });
-  await call('ob_frame', { mode: 'times', src: clip, times: Array.from({ length: 12 }, (_, i) => i / 10), out: file('many.png'), detail: 'compact', maxBytes: 1024 });
+  // Pad filename so 12 frame paths exceed maxBytes=1024 even on short /tmp paths (Linux).
+  await call('ob_frame', { mode: 'times', src: clip, times: Array.from({ length: 12 }, (_, i) => i / 10), out: file(`many-${'x'.repeat(80)}.png`), detail: 'compact', maxBytes: 1024 });
   await call('ob_frame', { mode: 'extract_audio', src: clip, out: file('voice.wav') });
   await call('ob_frame', { mode: 'slice_grid', src: file('tail.png'), grid: { cols: 2, rows: 2 }, out: file('g.png') });
   const odd = await call('ob_frame', { mode: 'slice_grid', src: file('tail.png'), grid: { cols: 2, rows: 1, aspect: '9:16' }, out: file('odd.png') });
