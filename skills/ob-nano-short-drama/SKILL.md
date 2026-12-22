@@ -1,0 +1,38 @@
+---
+name: ob-nano-short-drama
+description: 5-step industrial AI short-drama pipeline using OB-Nano: workspace layout, 4-panel asset locking, wave concurrency, batch QC, and declarative final render.
+---
+
+# OB-Nano 5-Step Short-Drama Pipeline
+
+## Recommended Workspace Layout (Plain Files, Git-Friendly)
+```text
+my-drama/
+├── story.md          # Outline & latest episode state
+├── cast.json         # Character looks, ref image paths, voice WAV paths, scenes
+├── assets/           # Cross-episode portraits, scenes, voice samples
+└── ep01/
+    ├── shots.json    # Structured shot list
+    ├── frames/       # First frames & extracted tail PNGs
+    ├── takes/        # Raw generated takes (never overwritten)
+    ├── fixed/        # ob_fix zero-cost rescues
+    ├── qc/           # Wave contact sheets
+    ├── timeline.json # Declarative edit timeline
+    └── ep01_final.mp4 + ep01_final.srt
+```
+
+## 5 Steps
+1. **Recall & Compile**: `ob_wiki(action="index")` → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Fix any `errors`; inspect `waves` and `tier`.
+2. **Batch Assets & First Frames**: Generate 2x2 character/storyboard grids with your Agent platform's image tool, then slice cleanly with `ob_frame(mode="slice_grid")`. Reuse prior-episode voices via `ob_frame(mode="extract_audio")`.
+3. **Wave-Parallel Video Generation**:
+   - Wave 1 independent shots: dispatch concurrently via your platform's native parallel tool/subagent calls.
+   - `static_25d` / `html_motion` shots: render locally at zero API cost via `ob_synth`.
+   - Wave 2+ `previous_tail` shots: extract predecessor tail PNG with `ob_frame(mode="tail")`, then generate I2V.
+4. **Batch L1 Triage + Single-Sheet Review**:
+   - Call `ob_inspect` once per wave with `contactSheetOut`.
+   - `hard_fail` → retake immediately (0 vision tokens).
+   - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.
+   - `ok` → review the single contact sheet JPEG for acting, lip-sync, and cross-shot face/wardrobe continuity.
+5. **Declarative Render & Log**:
+   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → render with `ob_render(timelinePath)`.
+   - Record key production lessons and model performance in `ob_wiki(action="write", category="productions", ...)`.

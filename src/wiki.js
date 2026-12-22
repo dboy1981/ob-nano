@@ -1,0 +1,573 @@
+// ob_wiki: Lightweight local file retrieval (grep + LLM wiki) as cross-platform Agent auxiliary memory.
+// Zero database, zero vector store, zero npm dependencies — plain Markdown + YAML frontmatter + INDEX.md + LOG.md.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { NanoError, atomicWriteFile, detectSecrets, need, resolveSafePath } from './security.js';
+
+export const WIKI_CATEGORIES = Object.freeze(['preferences', 'config', 'productions', 'skills', 'entities']);
+const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const WORKSPACE_TEXT_EXTS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.srt']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '__pycache__', '.ob-wiki']);
+const MAX_PAGE_BYTES = 24 * 1024;
+const MAX_SEARCH_FILE_BYTES = 256 * 1024;
+
+export function defaultWikiDir(env = process.env) {
+  return path.resolve(env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki'));
+}
+
+export function resolveWikiRoots({ scope = 'all', projectDir = null, env = process.env } = {}) {
+  const globalDir = defaultWikiDir(env);
+  let projWiki = null;
+  if (projectDir) {
+    const safeProj = resolveSafePath(projectDir, { extraAllowedRoots: [globalDir] });
+    projWiki = path.join(safeProj, '.ob-wiki');
+  }
+  if (scope === 'project') {
+    need(projWiki, 'scope="project" 时必须提供 projectDir');
+    return [{ scope: 'project', dir: projWiki }];
+  }
+  if (scope === 'global') {
+    return [{ scope: 'global', dir: globalDir }];
+  }
+  return projWiki
+    ? [{ scope: 'project', dir: projWiki }, { scope: 'global', dir: globalDir }]
+    : [{ scope: 'global', dir: globalDir }];
+}
+
+function normalizeSlug(slug) {
+  const s = String(slug || '').trim().toLowerCase().replace(/\.md$/i, '');
+  need(SLUG_RE.test(s), `slug 须为 1–64 位小写字母、数字、连字符或下划线（如 default-style）：${slug}`);
+  return s;
+}
+
+function normalizeCategory(category) {
+  const c = String(category || '').trim().toLowerCase();
+  need(WIKI_CATEGORIES.includes(c), `category 须为 ${WIKI_CATEGORIES.join(' / ')} 之一`);
+  return c;
+}
+
+function yamlEscape(value) {
+  const s = String(value ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!s) return '""';
+  if (/[:#\[\]{},&*!?|<>=%@`"']/.test(s) || /^\s|\s$/.test(s)) {
+    return JSON.stringify(s);
+  }
+  return s;
+}
+
+export function parseFrontmatter(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '');
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  if (!match) return { meta: {}, body: text };
+  const meta = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const m = /^([a-zA-Z0-9_-]+):\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const key = m[1].trim();
+    const val = m[2].trim();
+    if (val.startsWith('[') && val.endsWith(']')) {
+      meta[key] = val.slice(1, -1).split(',').map(x => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    } else if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      try { meta[key] = JSON.parse(val); } catch { meta[key] = val.slice(1, -1); }
+    } else {
+      meta[key] = val;
+    }
+  }
+  return { meta, body: match[2] };
+}
+
+export function formatWikiPage({ title, category, tags = [], summary = '', updated, body = '' }) {
+  const cleanTags = [...new Set((Array.isArray(tags) ? tags : []).map(t => String(t).trim().toLowerCase()).filter(Boolean))];
+  const lines = [
+    '---',
+    `title: ${yamlEscape(title)}`,
+    `category: ${category}`,
+    `tags: [${cleanTags.map(yamlEscape).join(', ')}]`,
+    `summary: ${yamlEscape(summary)}`,
+    `updated: ${updated}`,
+    '---',
+    '',
+    String(body || '').trim(),
+    ''
+  ];
+  return lines.join('\n');
+}
+
+export function extractWikiLinks(text) {
+  const links = new Set();
+  const re = /\[\[([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)(?:\|[^\]]+)?\]\]/gi;
+  let m;
+  while ((m = re.exec(String(text || ''))) !== null) {
+    links.add(m[1].toLowerCase());
+  }
+  return [...links];
+}
+
+function listWikiPages(wikiDir, scope) {
+  if (!fs.existsSync(wikiDir)) return [];
+  const pages = [];
+  for (const cat of WIKI_CATEGORIES) {
+    const dir = path.join(wikiDir, cat);
+    if (!fs.existsSync(dir)) continue;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+      const slug = entry.name.slice(0, -3);
+      const fullPath = path.join(dir, entry.name);
+      try {
+        const raw = fs.readFileSync(fullPath, 'utf8');
+        const { meta, body } = parseFrontmatter(raw);
+        const stat = fs.statSync(fullPath);
+        pages.push({
+          scope,
+          key: `${cat}/${slug}`,
+          category: cat,
+          slug,
+          path: fullPath,
+          relPath: `${cat}/${entry.name}`,
+          title: String(meta.title || slug),
+          tags: Array.isArray(meta.tags) ? meta.tags : [],
+          summary: String(meta.summary || body.trim().split(/\r?\n/)[0] || '').slice(0, 140),
+          updated: String(meta.updated || stat.mtime.toISOString().slice(0, 10)),
+          sizeBytes: Buffer.byteLength(raw, 'utf8'),
+          links: extractWikiLinks(body),
+          hasFrontmatter: Object.keys(meta).length > 0,
+          raw,
+          body
+        });
+      } catch {}
+    }
+  }
+  pages.sort((a, b) => a.key.localeCompare(b.key));
+  return pages;
+}
+
+export function rebuildIndex(wikiDir) {
+  fs.mkdirSync(wikiDir, { recursive: true });
+  const pages = listWikiPages(wikiDir, 'local');
+  const byCat = new Map(WIKI_CATEGORIES.map(c => [c, []]));
+  for (const p of pages) byCat.get(p.category)?.push(p);
+
+  const lines = [
+    '# OB-Nano Wiki Index',
+    '',
+    `> Auto-maintained local knowledge index (${pages.length} pages). Plain Markdown; editable & forgettable.`,
+    ''
+  ];
+  for (const cat of WIKI_CATEGORIES) {
+    const items = byCat.get(cat) || [];
+    if (!items.length) continue;
+    lines.push(`## ${cat}`);
+    for (const p of items) {
+      const tagStr = p.tags.length ? ` [${p.tags.join(', ')}]` : '';
+      lines.push(`- [${p.key}](${p.relPath}) — ${p.title}${tagStr} — ${p.summary} (${p.updated})`);
+    }
+    lines.push('');
+  }
+  const content = lines.join('\n').trimEnd() + '\n';
+  const indexPath = path.join(wikiDir, 'INDEX.md');
+  atomicWriteFile(indexPath, content);
+  return { indexPath, count: pages.length, content };
+}
+
+function appendLog(wikiDir, action, key, detail = '') {
+  const logPath = path.join(wikiDir, 'LOG.md');
+  const stamp = new Date().toISOString().slice(0, 19) + 'Z';
+  const line = `- ${stamp} | ${action} | ${key}${detail ? ` | ${detail}` : ''}\n`;
+  fs.mkdirSync(wikiDir, { recursive: true });
+  if (!fs.existsSync(logPath)) {
+    fs.writeFileSync(logPath, '# OB-Nano Wiki Log\n\n' + line, 'utf8');
+  } else {
+    fs.appendFileSync(logPath, line, 'utf8');
+  }
+}
+
+function extractSection(markdown, headingQuery) {
+  const target = String(headingQuery || '').trim().toLowerCase();
+  if (!target) return markdown;
+  const lines = markdown.split(/\r?\n/);
+  let capture = false;
+  let baseLevel = 0;
+  const out = [];
+  for (const line of lines) {
+    const m = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      const level = m[1].length;
+      const title = m[2].trim().toLowerCase();
+      if (!capture && (title === target || title.includes(target))) {
+        capture = true;
+        baseLevel = level;
+        out.push(line);
+        continue;
+      }
+      if (capture && level <= baseLevel) break;
+    }
+    if (capture) out.push(line);
+  }
+  return out.length ? out.join('\n').trim() : null;
+}
+
+function compileMatcher(query, useRegex) {
+  const q = String(query || '').trim();
+  if (!q) return { mode: 'all', terms: [] };
+  if (useRegex) {
+    need(q.length <= 200, '正则表达式过长（上限 200 字符）');
+    // Guard against obvious nested quantifier catastrophic backtracking.
+    need(!/\([^)]*[+*][^)]*\)[+*]/.test(q), '为防止正则回溯风险，请简化嵌套量词表达式');
+    try {
+      return { mode: 'regex', re: new RegExp(q, 'i') };
+    } catch (err) {
+      throw new NanoError('INVALID', `正则表达式语法错误：${err.message}`);
+    }
+  }
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 12);
+  return { mode: 'terms', terms };
+}
+
+function collectWorkspaceFiles(rootDir, maxFiles = 120) {
+  const files = [];
+  const walk = (dir, depth) => {
+    if (depth > 4 || files.length >= maxFiles) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (files.length >= maxFiles) break;
+      if (SKIP_DIRS.has(e.name) || (e.name.startsWith('.') && e.name !== '.ob-wiki')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (e.isFile() && WORKSPACE_TEXT_EXTS.has(path.extname(e.name).toLowerCase())) {
+        try {
+          if (fs.statSync(full).size <= MAX_SEARCH_FILE_BYTES) files.push(full);
+        } catch {}
+      }
+    }
+  };
+  walk(rootDir, 0);
+  return files;
+}
+
+function grepLines(text, matcher, maxSnippets = 4) {
+  const lines = String(text || '').split(/\r?\n/);
+  const matches = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lower = line.toLowerCase();
+    const hit = matcher.mode === 'regex'
+      ? matcher.re.test(line)
+      : matcher.mode === 'terms'
+        ? matcher.terms.some(t => lower.includes(t))
+        : false;
+    if (hit) {
+      matches.push({ line: i + 1, text: line.trim().slice(0, 180) });
+      if (matches.length >= maxSnippets) break;
+    }
+  }
+  return matches;
+}
+
+export function runWiki(input = {}, { env = process.env } = {}) {
+  const action = String(input.action || 'index').trim().toLowerCase();
+  const validActions = ['index', 'search', 'read', 'write', 'forget', 'lint'];
+  need(validActions.includes(action), `action 须为 ${validActions.join(' / ')}`);
+
+  const scope = input.scope || (input.projectDir ? 'all' : 'global');
+  need(['global', 'project', 'all'].includes(scope), 'scope 须为 global / project / all');
+  const roots = resolveWikiRoots({ scope, projectDir: input.projectDir, env });
+
+  // Merge pages with project scope overriding global on duplicate category/slug.
+  const loadMergedPages = () => {
+    const byKey = new Map();
+    for (const r of [...roots].reverse()) {
+      for (const page of listWikiPages(r.dir, r.scope)) {
+        byKey.set(page.key, page);
+      }
+    }
+    return [...byKey.values()].sort((a, b) => a.key.localeCompare(b.key));
+  };
+
+  if (action === 'index') {
+    const catFilter = input.category ? normalizeCategory(input.category) : null;
+    const pages = loadMergedPages().filter(p => !catFilter || p.category === catFilter);
+    return {
+      action: 'index',
+      wikiDirs: roots.map(r => ({ scope: r.scope, dir: r.dir, exists: fs.existsSync(r.dir) })),
+      count: pages.length,
+      pages: pages.map(p => ({
+        key: p.key,
+        scope: p.scope,
+        category: p.category,
+        title: p.title,
+        tags: p.tags,
+        summary: p.summary,
+        updated: p.updated,
+        ...(p.links.length ? { links: p.links } : {})
+      }))
+    };
+  }
+
+  if (action === 'read') {
+    let key = null;
+    if (input.key) {
+      const parts = String(input.key).replace(/\.md$/i, '').split('/');
+      need(parts.length === 2, 'key 格式应为 category/slug');
+      key = `${normalizeCategory(parts[0])}/${normalizeSlug(parts[1])}`;
+    } else if (input.category && input.slug) {
+      key = `${normalizeCategory(input.category)}/${normalizeSlug(input.slug)}`;
+    } else {
+      throw new NanoError('INVALID', 'read 需要提供 category + slug（或 key="category/slug"）');
+    }
+    const page = loadMergedPages().find(p => p.key === key);
+    if (!page) throw new NanoError('NOT_FOUND', `Wiki 中找不到页面：${key}`, { key });
+
+    let content = page.body.trim();
+    if (input.section) {
+      const extracted = extractSection(content, input.section);
+      if (!extracted) {
+        throw new NanoError('NOT_FOUND', `页面 ${key} 中找不到章节：${input.section}`, { key, section: input.section });
+      }
+      content = extracted;
+    }
+    const maxChars = Math.max(200, Math.min(32000, Number(input.maxChars) || 4000));
+    const truncated = content.length > maxChars;
+    if (truncated) content = content.slice(0, maxChars) + '\n... [truncated]';
+    return {
+      action: 'read',
+      key: page.key,
+      scope: page.scope,
+      path: page.path,
+      title: page.title,
+      category: page.category,
+      tags: page.tags,
+      summary: page.summary,
+      updated: page.updated,
+      links: page.links,
+      truncated,
+      body: content
+    };
+  }
+
+  if (action === 'write') {
+    const category = normalizeCategory(input.category);
+    const slug = normalizeSlug(input.slug);
+    const writeScope = input.scope === 'project' ? 'project' : 'global';
+    const targetRoot = resolveWikiRoots({ scope: writeScope, projectDir: input.projectDir, env })[0];
+    const mode = input.mode || 'replace';
+    need(['replace', 'append'].includes(mode), 'mode 须为 replace 或 append');
+
+    const bodyText = String(input.body ?? '').trim();
+    need(bodyText.length > 0, 'body 不能为空');
+
+    const title = String(input.title || slug).trim();
+    const summary = String(input.summary || bodyText.split(/\r?\n/)[0].replace(/^#+\s*/, '')).trim().slice(0, 140);
+    const secretHit = detectSecrets(`${title}\n${summary}\n${bodyText}`);
+    if (secretHit) {
+      throw new NanoError(
+        'SECRET_BLOCKED',
+        `检测到疑似敏感凭据（${secretHit}），OB-Nano Wiki 严禁存储 API Key、Token 或私钥。请仅记录非敏感配置（如模型名称与参数）。`,
+        { rule: secretHit }
+      );
+    }
+
+    const filePath = path.join(targetRoot.dir, category, `${slug}.md`);
+    let finalBody = bodyText;
+    let finalTitle = title;
+    let finalSummary = summary;
+    let finalTags = Array.isArray(input.tags) ? input.tags : [];
+
+    if (mode === 'append' && fs.existsSync(filePath)) {
+      const existing = parseFrontmatter(fs.readFileSync(filePath, 'utf8'));
+      finalTitle = input.title ? title : String(existing.meta.title || title);
+      finalSummary = input.summary ? summary : String(existing.meta.summary || summary);
+      finalTags = [...new Set([...(Array.isArray(existing.meta.tags) ? existing.meta.tags : []), ...finalTags])];
+      finalBody = `${existing.body.trim()}\n\n${bodyText}`.trim();
+    }
+
+    const updated = new Date().toISOString().slice(0, 10);
+    const markdown = formatWikiPage({
+      title: finalTitle,
+      category,
+      tags: finalTags,
+      summary: finalSummary,
+      updated,
+      body: finalBody
+    });
+    const bytes = Buffer.byteLength(markdown, 'utf8');
+    need(bytes <= MAX_PAGE_BYTES, `单页 Wiki 超出 ${MAX_PAGE_BYTES} 字节上限，请拆分页面以保持轻量检索`);
+
+    atomicWriteFile(filePath, markdown);
+    const idx = rebuildIndex(targetRoot.dir);
+    appendLog(targetRoot.dir, mode === 'append' ? 'append' : 'write', `${category}/${slug}`, finalTitle);
+
+    return {
+      action: 'write',
+      scope: targetRoot.scope,
+      key: `${category}/${slug}`,
+      path: filePath,
+      indexPath: idx.indexPath,
+      totalPages: idx.count,
+      sizeBytes: bytes,
+      updated
+    };
+  }
+
+  if (action === 'forget') {
+    const category = normalizeCategory(input.category);
+    const slug = normalizeSlug(input.slug);
+    const forgetScope = input.scope === 'project' ? 'project' : 'global';
+    const targetRoot = resolveWikiRoots({ scope: forgetScope, projectDir: input.projectDir, env })[0];
+    const filePath = path.join(targetRoot.dir, category, `${slug}.md`);
+    if (!fs.existsSync(filePath)) {
+      throw new NanoError('NOT_FOUND', `找不到要遗忘的页面：${category}/${slug}`);
+    }
+    fs.rmSync(filePath, { force: true });
+    const idx = rebuildIndex(targetRoot.dir);
+    appendLog(targetRoot.dir, 'forget', `${category}/${slug}`);
+    return {
+      action: 'forget',
+      scope: targetRoot.scope,
+      key: `${category}/${slug}`,
+      deleted: true,
+      totalPages: idx.count
+    };
+  }
+
+  if (action === 'search') {
+    const catFilter = input.category ? normalizeCategory(input.category) : null;
+    const tagFilter = Array.isArray(input.tags)
+      ? input.tags.map(t => String(t).trim().toLowerCase()).filter(Boolean)
+      : [];
+    const matcher = compileMatcher(input.query, Boolean(input.regex));
+    const maxResults = Math.max(1, Math.min(25, Number(input.maxResults) || 8));
+
+    const results = [];
+    for (const p of loadMergedPages()) {
+      if (catFilter && p.category !== catFilter) continue;
+      if (tagFilter.length && !tagFilter.every(t => p.tags.includes(t))) continue;
+
+      let score = 0;
+      let matches = [];
+      if (matcher.mode === 'all') {
+        score = 1;
+      } else if (matcher.mode === 'regex') {
+        if (matcher.re.test(p.title)) score += 10;
+        if (p.tags.some(t => matcher.re.test(t))) score += 8;
+        if (matcher.re.test(p.summary)) score += 6;
+        matches = grepLines(p.body, matcher, 4);
+        score += matches.length * 3;
+      } else {
+        const titleLower = p.title.toLowerCase();
+        const summaryLower = p.summary.toLowerCase();
+        const keyLower = p.key.toLowerCase();
+        const bodyLower = p.body.toLowerCase();
+        let matchedTerms = 0;
+        for (const t of matcher.terms) {
+          let hitTerm = false;
+          if (titleLower.includes(t) || keyLower.includes(t)) { score += 10; hitTerm = true; }
+          if (p.tags.some(tag => tag.includes(t))) { score += 8; hitTerm = true; }
+          if (summaryLower.includes(t)) { score += 6; hitTerm = true; }
+          if (bodyLower.includes(t)) { score += 3; hitTerm = true; }
+          if (hitTerm) matchedTerms++;
+        }
+        // Boost when all query terms match in the same page.
+        if (matchedTerms === matcher.terms.length && matcher.terms.length > 1) score += 8;
+        if (score > 0) matches = grepLines(p.body, matcher, 4);
+      }
+
+      if (score > 0) {
+        results.push({
+          source: 'wiki',
+          scope: p.scope,
+          key: p.key,
+          category: p.category,
+          title: p.title,
+          tags: p.tags,
+          summary: p.summary,
+          updated: p.updated,
+          score,
+          matches,
+          ...(p.links.length ? { links: p.links } : {})
+        });
+      }
+    }
+
+    if (input.includeWorkspace && input.projectDir && matcher.mode !== 'all') {
+      const safeProj = resolveSafePath(input.projectDir, { mustExist: true });
+      for (const file of collectWorkspaceFiles(safeProj)) {
+        try {
+          const text = fs.readFileSync(file, 'utf8');
+          const matches = grepLines(text, matcher, 3);
+          if (matches.length) {
+            results.push({
+              source: 'workspace',
+              path: path.relative(safeProj, file),
+              absPath: file,
+              score: matches.length * 2,
+              matches
+            });
+          }
+        } catch {}
+      }
+    }
+
+    results.sort((a, b) => b.score - a.score || String(a.key || a.path).localeCompare(String(b.key || b.path)));
+    return {
+      action: 'search',
+      query: input.query || '',
+      totalMatches: results.length,
+      results: results.slice(0, maxResults)
+    };
+  }
+
+  // action === 'lint': Karpathy LLM Wiki health pass + INDEX.md sync.
+  const targetRoot = resolveWikiRoots({ scope: input.scope === 'project' ? 'project' : 'global', projectDir: input.projectDir, env })[0];
+  const pages = listWikiPages(targetRoot.dir, targetRoot.scope);
+  const keys = new Set(pages.map(p => p.key));
+  const slugs = new Set(pages.map(p => p.slug));
+  const incoming = new Map(pages.map(p => [p.key, 0]));
+  const brokenLinks = [];
+  const missingFrontmatter = [];
+  const oversized = [];
+  const stale = [];
+  const nowMs = Date.now();
+
+  for (const p of pages) {
+    if (!p.hasFrontmatter) missingFrontmatter.push(p.key);
+    if (p.sizeBytes > 16 * 1024) oversized.push({ key: p.key, sizeBytes: p.sizeBytes });
+    const parsedTime = Date.parse(p.updated);
+    if (Number.isFinite(parsedTime) && (nowMs - parsedTime) > 90 * 86400_000) {
+      stale.push({ key: p.key, updated: p.updated });
+    }
+    for (const link of p.links) {
+      if (keys.has(link)) {
+        incoming.set(link, (incoming.get(link) || 0) + 1);
+      } else if (!link.includes('/') && slugs.has(link)) {
+        const resolved = pages.find(x => x.slug === link);
+        if (resolved) incoming.set(resolved.key, (incoming.get(resolved.key) || 0) + 1);
+      } else {
+        brokenLinks.push({ from: p.key, target: link });
+      }
+    }
+  }
+
+  const orphans = pages
+    .filter(p => p.category === 'entities' && (incoming.get(p.key) || 0) === 0)
+    .map(p => p.key);
+  const idx = rebuildIndex(targetRoot.dir);
+  appendLog(targetRoot.dir, 'lint', `pages=${pages.length}`, `broken=${brokenLinks.length}`);
+
+  return {
+    action: 'lint',
+    scope: targetRoot.scope,
+    wikiDir: targetRoot.dir,
+    indexRebuilt: true,
+    totalPages: pages.length,
+    brokenLinks,
+    orphans,
+    missingFrontmatter,
+    oversized,
+    stale
+  };
+}

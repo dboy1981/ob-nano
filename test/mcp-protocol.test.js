@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
+import { TOOLS } from '../src/mcp-server.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(ROOT, 'bin/ob-nano.js');
+
+function spawnMcp(envExtra = {}) {
+  const child = spawn(process.execPath, ['--no-warnings', BIN, 'mcp'], {
+    cwd: ROOT,
+    env: { ...process.env, ...envExtra },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d.toString('utf8'); });
+  return { child, getStderr: () => stderr };
+}
+
+function createNewlineClient(child) {
+  let buf = '';
+  const pending = new Map();
+  child.stdout.on('data', chunk => {
+    buf += chunk.toString('utf8');
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const resolver = pending.get(msg.id);
+      if (resolver) {
+        pending.delete(msg.id);
+        resolver(msg);
+      }
+    }
+  });
+  let seq = 1;
+  return {
+    request(method, params = {}) {
+      const id = seq++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${method}`)), 15_000);
+        pending.set(id, msg => { clearTimeout(timer); resolve(msg); });
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    },
+    notify(method, params = {}) {
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+    }
+  };
+}
+
+function createContentLengthClient(child) {
+  let buf = Buffer.alloc(0);
+  const pending = new Map();
+  child.stdout.on('data', chunk => {
+    buf = Buffer.concat([buf, chunk]);
+    while (true) {
+      const sep = buf.indexOf('\r\n\r\n');
+      if (sep < 0) break;
+      const head = buf.subarray(0, sep).toString('ascii');
+      const m = /content-length:\s*(\d+)/i.exec(head);
+      if (!m) break;
+      const len = Number(m[1]);
+      if (buf.length < sep + 4 + len) break;
+      const msg = JSON.parse(buf.subarray(sep + 4, sep + 4 + len).toString('utf8'));
+      buf = buf.subarray(sep + 4 + len);
+      const resolver = pending.get(msg.id);
+      if (resolver) {
+        pending.delete(msg.id);
+        resolver(msg);
+      }
+    }
+  });
+  let seq = 1;
+  return {
+    request(method, params = {}) {
+      const id = seq++;
+      const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Timeout waiting for ${method}`)), 15_000);
+        pending.set(id, msg => { clearTimeout(timer); resolve(msg); });
+        child.stdin.write(`Content-Length: ${Buffer.byteLength(payload, 'utf8')}\r\n\r\n${payload}`);
+      });
+    }
+  };
+}
+
+test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resources / tools/call 全协议闭环', async t => {
+  const tmpWiki = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-mcp-wiki-'));
+  const { child, getStderr } = spawnMcp({ OB_WIKI_DIR: tmpWiki });
+  t.after(() => {
+    child.kill();
+    fs.rmSync(tmpWiki, { recursive: true, force: true });
+  });
+
+  const rpc = createNewlineClient(child);
+  const init = await rpc.request('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'test-client', version: '1.0' } });
+  assert.equal(init.result.protocolVersion, '2025-06-18');
+  assert.equal(init.result.serverInfo.name, 'ob-nano');
+
+  rpc.notify('notifications/initialized', {});
+  const ping = await rpc.request('ping');
+  assert.deepEqual(ping.result, {});
+
+  const list = await rpc.request('tools/list');
+  assert.equal(list.result.tools.length, 8);
+  const schemaBytes = Buffer.byteLength(JSON.stringify(list.result.tools), 'utf8');
+  assert.ok(schemaBytes < 5500, `Schema 体积应保持极致轻量，当前 ${schemaBytes} B`);
+
+  const resList = await rpc.request('resources/list');
+  assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano'));
+  const resRead = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano-wiki' });
+  assert.match(resRead.result.contents[0].text, /ob_wiki/);
+
+  const envCall = await rpc.request('tools/call', { name: 'ob_env', arguments: {} });
+  assert.ok(!envCall.result.isError);
+  assert.equal(envCall.result.structuredContent.wikiDir, tmpWiki);
+
+  const badCall = await rpc.request('tools/call', { name: 'no_such_tool', arguments: {} });
+  assert.equal(badCall.result.isError, true);
+  assert.equal(badCall.result.structuredContent.error.code, 'NOT_FOUND');
+  assert.equal(getStderr(), '');
+});
+
+test('标准 MCP 客户端（Content-Length 帧）与协议版本回退兼容', async t => {
+  const { child } = spawnMcp();
+  t.after(() => child.kill());
+
+  const rpc = createContentLengthClient(child);
+  const init = await rpc.request('initialize', { protocolVersion: '2025-03-26' });
+  assert.equal(init.result.protocolVersion, '2025-03-26');
+  const list = await rpc.request('tools/list');
+  assert.equal(list.result.tools.length, TOOLS.length);
+});
+
+test('跨平台 host config / setup（JSON 与 Codex TOML 安全合并与备份）/ doctor', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-host-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const claudeCfg = buildHostConfig('claude-code');
+  assert.equal(claudeCfg.format, 'json');
+  assert.match(claudeCfg.content, /"ob-nano"/);
+
+  const codexCfg = buildHostConfig('codex');
+  assert.equal(codexCfg.format, 'toml');
+  assert.match(codexCfg.content, /\[mcp_servers\.ob-nano\]/);
+
+  // JSON safe merge preserves existing entries and creates backup
+  const jsonFile = path.join(tmp, 'mcp.json');
+  fs.writeFileSync(jsonFile, JSON.stringify({ mcpServers: { other: { command: 'echo' } } }, null, 2));
+  const jsonRes = setupHostConfig('cursor', { targetPath: jsonFile });
+  assert.equal(jsonRes.ok, true);
+  assert.ok(fs.existsSync(jsonRes.backupPath));
+  const mergedJson = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
+  assert.ok(mergedJson.mcpServers.other);
+  assert.ok(mergedJson.mcpServers['ob-nano']);
+
+  // TOML safe merge preserves other sections and idempotently replaces ob-nano
+  const tomlFile = path.join(tmp, 'config.toml');
+  fs.writeFileSync(tomlFile, '[model]\nname = "gpt"\n\n[mcp_servers.existing]\ncommand = "foo"\n');
+  const tomlRes = setupHostConfig('codex', { targetPath: tomlFile });
+  assert.equal(tomlRes.ok, true);
+  const mergedToml = fs.readFileSync(tomlFile, 'utf8');
+  assert.match(mergedToml, /\[mcp_servers\.existing\]/);
+  assert.match(mergedToml, /\[mcp_servers\.ob-nano\]/);
+
+  const doc = await runHostDoctor();
+  assert.equal(doc.mcp.toolCount, 8);
+  assert.equal(doc.runtime.zeroDependencies, true);
+  assert.ok(doc.supportedClients.includes('claude-code'));
+  assert.ok(doc.supportedClients.includes('codex'));
+  assert.ok(doc.supportedClients.includes('cindy'));
+});

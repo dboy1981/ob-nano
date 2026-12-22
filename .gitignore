@@ -1,0 +1,45 @@
+# Private design docs, local deliveries, and review artifacts
+doc/
+docs/
+/交付/
+
+# Generated packages, runtime copies, and caches
+/dist/
+/plugins/cindy/node/ob-nano/
+*.cindy
+dsh-plugin-ob-nano-*.zip
+ob-nano-*-source.zip
+*.tgz
+node_modules/
+coverage/
+__pycache__/
+*.py[cod]
+*.log
+
+# Local credentials, wiki/workspace data, and developer settings
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+.dsh/
+.ob-nano/
+.ob-wiki/
+.openbacklot/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+.agents/
+.claude/
+.codex/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

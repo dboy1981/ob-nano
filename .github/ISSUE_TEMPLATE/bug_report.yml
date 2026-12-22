@@ -1,0 +1,53 @@
+name: Bug report
+description: Report a reproducible OB-Nano problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Redact credentials, personal file paths, and private wiki/media files. Use synthetic media or a small example you can share.
+  - type: input
+    id: version
+    attributes:
+      label: OB-Nano version or commit
+      placeholder: e.g. 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where did you encounter the problem?
+      options:
+        - Claude Code
+        - Codex
+        - Cursor
+        - Antigravity
+        - Cindy Desktop
+        - DeepSeek Harness
+        - Another MCP client / CLI
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Node.js version, and FFmpeg version
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true

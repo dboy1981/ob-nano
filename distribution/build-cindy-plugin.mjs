@@ -1,0 +1,152 @@
+// Build the ultra-thin Cindy plugin package (.cindy) directly from OB-Nano's canonical MCP tools.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { TOOLS } from '../src/mcp-server.js';
+import { validateCindyPlugin } from './cindy-manifest-check.mjs';
+import { publicSkills } from './skill-files.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins/cindy');
+const RUNTIME_DIR = path.join(PLUGIN_DIR, 'node/ob-nano');
+
+function bumpVersion(current, kind) {
+  const [maj, min, pat] = current.split('-')[0].split('.').map(Number);
+  if (kind === 'major') return `${maj + 1}.0.0`;
+  if (kind === 'minor') return `${maj}.${min + 1}.0`;
+  return `${maj}.${min}.${pat + 1}`;
+}
+
+function parseArgs(argv) {
+  const flag = name => {
+    const i = argv.indexOf(name);
+    return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null;
+  };
+  return {
+    bump: flag('--bump'),
+    noBump: argv.includes('--no-bump'),
+    notes: flag('--notes')
+  };
+}
+
+function copyFileRel(srcRoot, dstRoot, rel) {
+  const from = path.join(srcRoot, rel);
+  const to = path.join(dstRoot, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+
+function copyDirJs(srcRoot, dstRoot, dirRel) {
+  const base = path.join(srcRoot, dirRel);
+  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || /^(docs?|node_modules)$/i.test(entry.name)) continue;
+    const rel = path.join(dirRel, entry.name);
+    if (entry.isDirectory()) copyDirJs(srcRoot, dstRoot, rel);
+    else if (entry.isFile() && /\.(js|mjs|cjs)$/.test(entry.name)) copyFileRel(srcRoot, dstRoot, rel);
+  }
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const pkgPath = path.join(REPO_ROOT, 'package.json');
+const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+const version = opts.bump && !opts.noBump ? bumpVersion(pkg.version, opts.bump) : pkg.version;
+if (version !== pkg.version) {
+  pkg.version = version;
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+}
+
+const repoSlug = process.env.OB_NANO_GITHUB_RELEASE || 'dboy1981/ob-nano';
+
+// 1) Sync runtime files cleanly into plugins/cindy/node/ob-nano
+fs.rmSync(RUNTIME_DIR, { recursive: true, force: true });
+fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+copyFileRel(REPO_ROOT, RUNTIME_DIR, 'package.json');
+copyFileRel(REPO_ROOT, RUNTIME_DIR, 'LICENSE');
+copyDirJs(REPO_ROOT, RUNTIME_DIR, 'bin');
+copyDirJs(REPO_ROOT, RUNTIME_DIR, 'src');
+const { files: skillFiles } = publicSkills(REPO_ROOT);
+for (const sf of skillFiles) copyFileRel(REPO_ROOT, RUNTIME_DIR, sf);
+
+// 2) Generate ghost.json + en / zh-CN locales directly from canonical TOOLS
+const ghost = {
+  schemaVersion: 3,
+  minCindyVersion: '0.1.157',
+  id: 'ob-nano',
+  name: 'OpenBacklot Nano',
+  description: 'Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.',
+  whenToUse: 'Use when user mentions OB-Nano, OpenBacklot Nano, lightweight AI short-drama video assembly, batch L1 video QC, contact sheet review, tail-frame chaining, 4-panel grid slicing, zero-cost FFmpeg clip repair/2.5D synthesis, declarative timeline rendering, or local grep/LLM wiki memory.',
+  icon: 'assets/icon.png',
+  readme: { en: 'README.md', 'zh-CN': 'README.zh-CN.md' },
+  locales: { en: 'locales/en.json', 'zh-CN': 'locales/zh-CN.json' },
+  version,
+  releaseNotes: opts.notes || `OpenBacklot Nano v${version}: stateless 8-tool MCP video engine & local grep/LLM wiki memory.`,
+  entry: 'main.js',
+  command: 'ob-nano',
+  settingsHtml: 'settings.html',
+  tools: TOOLS.map(t => ({
+    name: t.name,
+    description: t.description,
+    parameters: t.inputSchema
+  })),
+  node: {
+    entry: 'node/worker.cjs',
+    protocol: 'mcp-stdio',
+    lifecycle: 'resident'
+  },
+  githubRelease: repoSlug
+};
+
+fs.mkdirSync(path.join(PLUGIN_DIR, 'locales'), { recursive: true });
+fs.writeFileSync(path.join(PLUGIN_DIR, 'ghost.json'), JSON.stringify(ghost, null, 2) + '\n');
+
+const zhDescriptions = {
+  ob_env: '探测本机 FFmpeg/ffprobe、硬件编码器、wikiDir 及可选 whisper/Chrome/TTS。',
+  ob_wiki: '轻型本地 grep + LLM wiki 辅助记忆（偏好、非敏感配置、制作记录、Skill、实体），纯 Markdown，拦截凭据。',
+  ob_compile: '分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo）、降本分级与 DAG 并发波次排期。',
+  ob_inspect: '批量 L1 机器质检（解码/黑场/闪烁/冻帧/响度/可选转写）输出 ok/auto_trim/hard_fail 及单张多镜联系表。',
+  ob_frame: '确定性提取尾帧 PNG、指定时刻/微距裁切帧、24kHz 音色样本、宫格无损切分、A/B 对照图或切点微切片。',
+  ob_fix: '零费用本机 FFmpeg 微创救镜（护语音 autoTrim、裁切、跨版拼镜、变速、推进、色彩拉齐），绝不覆写原片。',
+  ob_synth: '零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡、Animatic、离线 TTS、程序化配乐与音效）。',
+  ob_render: '声明式 timeline.json 单遍硬件加速渲染（J/L-Cut、转场、调色、-16 LUFS+BGM 压低、VAD 字幕、NLE 导出）及验收。'
+};
+
+fs.writeFileSync(path.join(PLUGIN_DIR, 'locales/en.json'), JSON.stringify({
+  name: ghost.name,
+  description: ghost.description,
+  tools: Object.fromEntries(TOOLS.map(t => [t.name, { description: t.description }]))
+}, null, 2) + '\n');
+
+fs.writeFileSync(path.join(PLUGIN_DIR, 'locales/zh-CN.json'), JSON.stringify({
+  name: 'OB-Nano 轻量片场',
+  description: '无控制台、无数据库、零依赖的跨平台纯 MCP 短剧视频引擎与本地 grep + LLM wiki 辅助记忆。',
+  tools: Object.fromEntries(TOOLS.map(t => [t.name, { description: zhDescriptions[t.name] || t.description }]))
+}, null, 2) + '\n');
+
+// Clean older .cindy archives before validating & packing
+for (const f of fs.readdirSync(PLUGIN_DIR)) {
+  if (f.endsWith('.cindy')) fs.rmSync(path.join(PLUGIN_DIR, f), { force: true });
+}
+
+const check = validateCindyPlugin(PLUGIN_DIR);
+if (!check.ok) {
+  throw Error('Cindy manifest check failed:\n- ' + check.errors.join('\n- '));
+}
+
+const archiveName = `ob-nano-${version}.cindy`;
+const archivePath = path.join(PLUGIN_DIR, archiveName);
+const packEntries = [
+  'ghost.json', 'main.js', 'settings.html', 'README.md', 'README.zh-CN.md',
+  'assets', 'locales', 'node'
+];
+execFileSync('zip', ['-q', '-r', archiveName, ...packEntries], { cwd: PLUGIN_DIR });
+
+let fileCount = 0;
+const countFiles = dir => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) countFiles(path.join(dir, e.name));
+    else fileCount++;
+  }
+};
+countFiles(RUNTIME_DIR);
+console.log(`Built Cindy plugin: ${archiveName} (${fileCount} runtime files, ${check.toolCount} tools, schema ${check.toolsBytes} B)`);

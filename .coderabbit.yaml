@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: zh-CN
+tone_instructions: "用简体中文。先说明受影响的实际场景，再给出代码位置、复现条件和最小修复建议。区分已验证结果与推测，省略纯风格意见。"
+reviews:
+  profile: assertive
+  high_level_summary: true
+  changed_files_summary: true
+  poem: false
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+  path_instructions:
+    - path: "bin/**"
+      instructions: "核对标准 MCP stdio 入口与跨平台 CLI 参数校验，确认不引入第三方依赖或平台锁定逻辑。"
+    - path: "src/mcp-server.js"
+      instructions: "核对 8 个原子工具的 Schema 体积、参数校验、错误返回与跨 Agent 平台兼容性，防止引入有状态会话或数据库。"
+    - path: "src/wiki.js"
+      instructions: "重点检查路径防穿越、密钥/凭据拦截规则、原子写盘、INDEX/LOG 同步与 grep/regex 搜索的安全性与性能（避免 ReDoS）。"
+    - path: "src/**"
+      instructions: "检查原片保护、子进程参数数组调用、含空格路径转义、硬件编码回退 libx264、音画字幕同步及临时文件清理。"
+    - path: "skills/**"
+      instructions: "确认符合开放 Agent Skills 规范，与 skills/catalog.json 和 MCP Resources 保持一致且精简省 Token。"
+    - path: "plugins/**"
+      instructions: "核对 Cindy 和 DeepSeek 仅作为最薄转发壳，不承载平台专属业务逻辑或状态；核对清单、工具参数与语言资源一致。"
+    - path: "distribution/**"
+      instructions: "核对两个安装包的内容、版本、更新地址（dboy1981/ob-nano）和安装入口，检查私有文档、本地路径、Wiki 数据和凭据是否混入。"
+    - path: ".github/workflows/**"
+      instructions: "检查外部 PR 的只读权限、输入引用和凭据隔离，核对发布标签、已验证产物来源与写权限范围。"
+    - path: "test/**"
+      instructions: "确认测试在临时目录离线运行、清理临时数据、覆盖标准 MCP 客户端路径，不调用真实付费模型或依赖本机私有状态。"
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"

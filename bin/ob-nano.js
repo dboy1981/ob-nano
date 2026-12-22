@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// Universal cross-agent-platform entrypoint for OpenBacklot Nano (OB-Nano).
+// Modes:
+//   ob-nano [mcp]                     Start stateless JSON-RPC 2.0 MCP server on stdio
+//   ob-nano env                       Print local FFmpeg / hardware encoder / wiki diagnostics
+//   ob-nano host config <client>      Print MCP config snippet (claude-code|codex|cursor|antigravity|claude-desktop|opencode|generic)
+//   ob-nano host setup <client>       Safely merge MCP config (creates backup first)
+//   ob-nano host doctor               Run cross-platform runtime & schema health check
+//   ob-nano wiki <action> [flags]     Direct CLI access to local grep + LLM wiki memory
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { inspectEnv } from '../src/ffmpeg.js';
+import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
+import { handleRpcMessage } from '../src/mcp-server.js';
+import { attachStdioTransport } from '../src/stdio.js';
+import { defaultWikiDir, runWiki } from '../src/wiki.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+
+function parseFlags(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      if (eq > 0) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+      } else if (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        flags[a.slice(2)] = argv[++i];
+      } else {
+        flags[a.slice(2)] = true;
+      }
+    } else {
+      pos.push(a);
+    }
+  }
+  return { pos, flags };
+}
+
+function usage() {
+  console.log(`ob-nano v${PKG.version} — Stateless MCP Video Engine + Local Grep/LLM Wiki
+
+Usage:
+  ob-nano [mcp]                                  Run stateless MCP stdio server
+  ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
+  ob-nano host config <client>                   Print MCP client config
+  ob-nano host setup <client> [--file <path>]    Merge MCP config safely with backup
+  ob-nano host doctor                            Verify runtime, tools, wiki & schema budget
+  ob-nano wiki <index|search|read|write|forget|lint> [--category ...] [--slug ...] [--query ...] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
+  ob-nano --version                              Print version`);
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const cmd = argv[0];
+
+  if (!cmd || cmd === 'mcp') {
+    attachStdioTransport({ input: process.stdin, output: process.stdout, onMessage: handleRpcMessage });
+    return;
+  }
+
+  if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
+    console.log(PKG.version);
+    return;
+  }
+
+  if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    usage();
+    return;
+  }
+
+  if (cmd === 'env') {
+    const info = await inspectEnv({ wikiDir: defaultWikiDir() });
+    console.log(JSON.stringify(info, null, 2));
+    if (!info.ready) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'host') {
+    const sub = argv[1];
+    const { pos, flags } = parseFlags(argv.slice(2));
+    if (sub === 'config') {
+      const cfg = buildHostConfig(pos[0] || 'generic', { wikiDir: flags['wiki-dir'] || null });
+      process.stdout.write(cfg.content);
+      return;
+    }
+    if (sub === 'setup') {
+      const res = setupHostConfig(pos[0], { targetPath: flags.file || null, wikiDir: flags['wiki-dir'] || null });
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    if (sub === 'doctor') {
+      const res = await runHostDoctor();
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exitCode = 1;
+      return;
+    }
+    usage();
+    process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'wiki') {
+    const action = argv[1] || 'index';
+    const { pos, flags } = parseFlags(argv.slice(2));
+    const tags = typeof flags.tags === 'string' ? flags.tags.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+    const res = runWiki({
+      action,
+      category: flags.category,
+      slug: flags.slug,
+      key: flags.key || (action === 'read' ? pos[0] : undefined),
+      query: flags.query || (action === 'search' ? pos.join(' ') : undefined),
+      regex: Boolean(flags.regex),
+      tags,
+      scope: flags.scope,
+      projectDir: flags.project || flags['project-dir'],
+      includeWorkspace: Boolean(flags['include-workspace']),
+      section: flags.section,
+      title: flags.title,
+      summary: flags.summary,
+      body: flags.body,
+      mode: flags.mode,
+      maxResults: flags['max-results'] ? Number(flags['max-results']) : undefined,
+      maxChars: flags['max-chars'] ? Number(flags['max-chars']) : undefined
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  usage();
+  process.exitCode = 1;
+}
+
+main().catch(err => {
+  process.stderr.write(`[ob-nano] ${err?.code ? `${err.code}: ` : ''}${err?.message || err}\n`);
+  process.exitCode = 1;
+});

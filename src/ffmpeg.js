@@ -1,0 +1,323 @@
+// Zero-dependency FFmpeg/ffprobe discovery, safe execFile/spawn execution, and hardware encoder fallback.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { NanoError } from './security.js';
+
+export function candidateBinaryDirs({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+  const dirs = [];
+  if (platform === 'darwin') {
+    dirs.push(
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/opt/local/bin',
+      path.join(home, '.local', 'bin'),
+      path.join(home, 'bin'),
+      path.join(home, '.ob-nano', 'bin')
+    );
+  } else if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const programFiles = env.ProgramFiles || 'C:\\Program Files';
+    dirs.push(
+      path.join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+      path.join(localAppData, 'Programs', 'ffmpeg', 'bin'),
+      path.join(programFiles, 'ffmpeg', 'bin'),
+      path.join(home, 'scoop', 'shims'),
+      'C:\\ffmpeg\\bin',
+      'C:\\ProgramData\\chocolatey\\bin',
+      path.join(home, '.ob-nano', 'bin')
+    );
+  } else {
+    dirs.push(
+      '/usr/local/bin',
+      '/usr/bin',
+      '/snap/bin',
+      '/home/linuxbrew/.linuxbrew/bin',
+      path.join(home, '.linuxbrew', 'bin'),
+      path.join(home, '.local', 'bin'),
+      path.join(home, 'bin'),
+      path.join(home, '.ob-nano', 'bin')
+    );
+  }
+  return [...new Set(dirs.filter(Boolean))];
+}
+
+function findInDirs(names, dirs, platform = process.platform) {
+  for (const name of names) {
+    const exe = platform === 'win32' && !/\.exe$/i.test(name) ? `${name}.exe` : name;
+    for (const dir of dirs) {
+      const full = path.join(dir, exe);
+      try {
+        if (fs.statSync(full).isFile()) return full;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function findChrome(platform = process.platform, env = process.env, home = os.homedir()) {
+  const explicit = env.OB_NANO_CHROME || env.CHROME_PATH;
+  if (explicit) {
+    try { if (fs.statSync(explicit).isFile()) return explicit; } catch {}
+  }
+  if (platform === 'darwin') {
+    const candidates = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+      path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+      path.join(home, 'Applications/Chromium.app/Contents/MacOS/Chromium')
+    ];
+    for (const c of candidates) {
+      try { if (fs.statSync(c).isFile()) return c; } catch {}
+    }
+  } else if (platform === 'win32') {
+    const pf = env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const candidates = [
+      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
+    ];
+    for (const c of candidates) {
+      try { if (fs.statSync(c).isFile()) return c; } catch {}
+    }
+  }
+  const pathDirs = (env.PATH || '').split(path.delimiter).filter(Boolean);
+  return findInDirs(['google-chrome', 'chromium', 'chromium-browser', 'chrome'], [...pathDirs, ...candidateBinaryDirs({ platform, env, home })], platform);
+}
+
+let cachedTools = null;
+let cachedEnvKey = '';
+
+export function locateTools({ refresh = false } = {}) {
+  const env = process.env;
+  const envKey = [
+    env.OB_NANO_FFMPEG, env.OB_NANO_FFPROBE, env.OPENBACKLOT_FFMPEG, env.OPENBACKLOT_FFPROBE,
+    env.OB_NANO_WHISPER, env.OB_NANO_CHROME, env.PATH
+  ].map(x => x || '').join('|');
+  if (cachedTools && !refresh && cachedEnvKey === envKey) return cachedTools;
+
+  const dirs = [...(env.PATH || '').split(path.delimiter).filter(Boolean), ...candidateBinaryDirs()];
+  const resolveExplicit = (...keys) => {
+    for (const key of keys) {
+      const val = env[key];
+      if (!val) continue;
+      try { if (fs.statSync(val).isFile()) return val; } catch {}
+    }
+    return null;
+  };
+
+  cachedEnvKey = envKey;
+  cachedTools = {
+    ffmpeg: resolveExplicit('OB_NANO_FFMPEG', 'OPENBACKLOT_FFMPEG') || findInDirs(['ffmpeg'], dirs),
+    ffprobe: resolveExplicit('OB_NANO_FFPROBE', 'OPENBACKLOT_FFPROBE') || findInDirs(['ffprobe'], dirs),
+    whisper: resolveExplicit('OB_NANO_WHISPER') || findInDirs(['whisper-cli', 'whisper-cpp', 'whisper'], dirs),
+    chrome: findChrome(),
+    say: process.platform === 'darwin' ? (findInDirs(['say'], dirs) || (fs.existsSync('/usr/bin/say') ? '/usr/bin/say' : null)) : null,
+    edgeTts: resolveExplicit('OB_NANO_EDGE_TTS') || findInDirs(['edge-tts'], dirs)
+  };
+  return cachedTools;
+}
+
+export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, {
+      cwd,
+      stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      timeout: timeoutMs
+    });
+    const out = [];
+    const err = [];
+    let errBytes = 0;
+    child.stdout.on('data', chunk => out.push(chunk));
+    child.stderr.on('data', chunk => {
+      errBytes += chunk.length;
+      err.push(chunk);
+      while (errBytes > 2 * 1024 * 1024 && err.length > 1) errBytes -= err.shift().length;
+    });
+    if (input != null) child.stdin.end(input);
+    child.on('error', error => {
+      reject(new NanoError('TOOL_FAILED', `${step} 启动失败：${error.message}`, { step }));
+    });
+    child.on('close', code => {
+      const stderr = Buffer.concat(err).toString('utf8');
+      if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
+      const tail = stderr.trim().split('\n').slice(-4).join(' ').slice(0, 600);
+      const diskFull = /No space left on device|ENOSPC/i.test(stderr);
+      reject(new NanoError(
+        diskFull ? 'DISK_FULL' : 'TOOL_FAILED',
+        diskFull ? '磁盘空间不足' : `${step} 失败（exit ${code}）：${tail || '未知错误'}`,
+        { step, exitCode: code }
+      ));
+    });
+  });
+}
+
+export function runFfmpeg(args, opts = {}) {
+  const { ffmpeg } = locateTools();
+  if (!ffmpeg) {
+    throw new NanoError('TOOL_MISSING', '未找到 ffmpeg，请安装 FFmpeg 或设置 OB_NANO_FFMPEG 环境变量', { tool: 'ffmpeg' });
+  }
+  return runBinary(ffmpeg, args, { step: opts.step || 'ffmpeg', ...opts });
+}
+
+export function runFfprobe(args, opts = {}) {
+  const { ffprobe } = locateTools();
+  if (!ffprobe) {
+    throw new NanoError('TOOL_MISSING', '未找到 ffprobe，请安装 FFmpeg 或设置 OB_NANO_FFPROBE 环境变量', { tool: 'ffprobe' });
+  }
+  return runBinary(ffprobe, args, { step: opts.step || 'ffprobe', ...opts });
+}
+
+let cachedHwEncoder = undefined;
+let cachedFilters = null;
+
+export async function hasFfmpegFilter(filterName, { refresh = false } = {}) {
+  if (!cachedFilters || refresh) {
+    cachedFilters = new Set();
+    try {
+      const { stdout } = await runFfmpeg(['-hide_banner', '-filters'], { step: 'filters', timeoutMs: 10_000 });
+      for (const line of stdout.toString('utf8').split('\n')) {
+        const m = /^\s*[T.S.C.]+\s+([a-z0-9_]+)\s+/i.exec(line);
+        if (m) cachedFilters.add(m[1]);
+      }
+    } catch {}
+  }
+  return cachedFilters.has(filterName);
+}
+
+export async function detectHardwareEncoder({ refresh = false } = {}) {
+  if (cachedHwEncoder !== undefined && !refresh) return cachedHwEncoder;
+  const { ffmpeg } = locateTools();
+  if (!ffmpeg) {
+    cachedHwEncoder = 'libx264';
+    return cachedHwEncoder;
+  }
+  try {
+    const { stdout } = await runFfmpeg(['-hide_banner', '-encoders'], { step: 'encoders', timeoutMs: 10_000 });
+    const text = stdout.toString('utf8');
+    const candidates = process.platform === 'darwin'
+      ? ['h264_videotoolbox']
+      : ['h264_nvenc', 'h264_qsv', 'h264_vaapi'];
+    for (const enc of candidates) {
+      if (!text.includes(enc)) continue;
+      // Probe actual encode capability (virtualized CI runners may list videotoolbox without GPU support).
+      try {
+        await runFfmpeg([
+          '-hide_banner', '-v', 'error',
+          '-f', 'lavfi', '-i', 'color=c=black:s=128x128:r=24:d=0.1',
+          '-c:v', enc, '-pix_fmt', 'yuv420p', '-f', 'null', '-'
+        ], { step: `probe_${enc}`, timeoutMs: 10_000 });
+        cachedHwEncoder = enc;
+        return cachedHwEncoder;
+      } catch {}
+    }
+  } catch {}
+  cachedHwEncoder = 'libx264';
+  return cachedHwEncoder;
+}
+
+export function videoCodecArgs(encoder, { crf = 19, preset = 'medium', bitrate = '6M' } = {}) {
+  if (encoder === 'h264_videotoolbox') {
+    return ['-c:v', 'h264_videotoolbox', '-b:v', bitrate, '-allow_sw', '1', '-pix_fmt', 'yuv420p'];
+  }
+  if (encoder === 'h264_nvenc') {
+    return ['-c:v', 'h264_nvenc', '-cq', String(crf), '-preset', 'p4', '-pix_fmt', 'yuv420p'];
+  }
+  return ['-c:v', 'libx264', '-crf', String(crf), '-preset', preset, '-pix_fmt', 'yuv420p'];
+}
+
+export async function runFfmpegWithCodecFallback(buildArgs, { hwAccel = 'auto', crf = 19, preset = 'medium', bitrate = '6M', ...opts } = {}) {
+  const encoder = hwAccel === 'none' || hwAccel === 'cpu'
+    ? 'libx264'
+    : (hwAccel === 'auto' ? await detectHardwareEncoder() : hwAccel);
+  try {
+    const result = await runFfmpeg(buildArgs(videoCodecArgs(encoder, { crf, preset, bitrate }), encoder), opts);
+    return { ...result, encoder };
+  } catch (err) {
+    if (encoder !== 'libx264') {
+      const result = await runFfmpeg(buildArgs(videoCodecArgs('libx264', { crf, preset, bitrate }), 'libx264'), opts);
+      return { ...result, encoder: 'libx264', fallbackFrom: encoder };
+    }
+    throw err;
+  }
+}
+
+const toNum = v => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const parseRate = r => {
+  if (!r) return null;
+  const parts = String(r).split('/').map(Number);
+  if (parts.length === 2 && parts[1]) return Math.round((parts[0] / parts[1]) * 1000) / 1000;
+  return Number.isFinite(parts[0]) && parts[0] > 0 ? parts[0] : null;
+};
+
+export async function probeMedia(file) {
+  const { stdout } = await runFfprobe([
+    '-v', 'error', '-print_format', 'json',
+    '-show_format', '-show_streams', file
+  ], { step: 'ffprobe', timeoutMs: 30_000 });
+  const raw = JSON.parse(stdout.toString('utf8'));
+  const streams = Array.isArray(raw.streams) ? raw.streams : [];
+  const v = streams.find(s => s.codec_type === 'video' && s.disposition?.attached_pic !== 1) || null;
+  const a = streams.find(s => s.codec_type === 'audio') || null;
+  const fmtDur = toNum(raw.format?.duration);
+  const vDur = toNum(v?.duration) ?? fmtDur;
+  const aDur = toNum(a?.duration) ?? fmtDur;
+  const isImage = Boolean(v && !a && (
+    ['png', 'mjpeg', 'webp', 'bmp', 'gif', 'tiff'].includes(v.codec_name) ||
+    /image2|png_pipe|jpeg_pipe|webp_pipe/.test(String(raw.format?.format_name || ''))
+  ));
+  return {
+    kind: isImage ? 'image' : (v ? 'video' : (a ? 'audio' : 'unknown')),
+    format: raw.format?.format_name || null,
+    duration: fmtDur ?? vDur ?? aDur ?? 0,
+    sizeBytes: toNum(raw.format?.size) ?? (fs.existsSync(file) ? fs.statSync(file).size : 0),
+    video: v ? {
+      codec: v.codec_name,
+      width: toNum(v.width),
+      height: toNum(v.height),
+      fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || null,
+      duration: vDur,
+      pixFmt: v.pix_fmt || null
+    } : null,
+    audio: a ? {
+      codec: a.codec_name,
+      sampleRate: toNum(a.sample_rate),
+      channels: toNum(a.channels),
+      duration: aDur
+    } : null
+  };
+}
+
+export async function inspectEnv({ wikiDir } = {}) {
+  const tools = locateTools({ refresh: true });
+  const ready = Boolean(tools.ffmpeg && tools.ffprobe);
+  const hwEncoder = ready ? await detectHardwareEncoder({ refresh: true }) : null;
+  const tts = [];
+  if (tools.say) tts.push('macos-say');
+  if (tools.edgeTts) tts.push('edge-tts');
+  return {
+    ready,
+    node: process.version,
+    platform: process.platform,
+    arch: process.arch,
+    ffmpeg: tools.ffmpeg,
+    ffprobe: tools.ffprobe,
+    hwEncoder,
+    wikiDir: wikiDir || process.env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki'),
+    optional: {
+      whisper: Boolean(tools.whisper),
+      chrome: Boolean(tools.chrome),
+      tts
+    },
+    missingHint: ready ? null : '请安装 FFmpeg 与 ffprobe（macOS: brew install ffmpeg；Linux: apt install ffmpeg；Windows: winget install Gyan.FFmpeg）'
+  };
+}

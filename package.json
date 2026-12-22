@@ -1,0 +1,41 @@
+{
+  "name": "ob-nano",
+  "version": "0.1.0",
+  "description": "OpenBacklot Nano: stateless, zero-database, zero-dependency MCP video production engine & lightweight grep + LLM wiki memory for any AI Agent platform",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dboy1981/ob-nano.git"
+  },
+  "bugs": "https://github.com/dboy1981/ob-nano/issues",
+  "homepage": "https://github.com/dboy1981/ob-nano#readme",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "ob-nano": "./bin/ob-nano.js"
+  },
+  "exports": {
+    ".": "./src/mcp-server.js",
+    "./wiki": "./src/wiki.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skills/",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "start": "node bin/ob-nano.js mcp",
+    "test": "node --test",
+    "check:source": "python3 .github/scripts/check-distribution.py source",
+    "build:cindy": "node --no-warnings distribution/build-cindy-plugin.mjs",
+    "build:deepseek": "node distribution/build-deepseek-plugin.mjs",
+    "release:patch": "node --no-warnings distribution/build-cindy-plugin.mjs --bump patch",
+    "release:minor": "node --no-warnings distribution/build-cindy-plugin.mjs --bump minor",
+    "release:github": "node --no-warnings distribution/publish-github-release.mjs"
+  }
+}

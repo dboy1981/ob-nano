@@ -1,0 +1,442 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.157",
+  "id": "ob-nano",
+  "name": "OpenBacklot Nano",
+  "description": "Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.",
+  "whenToUse": "Use when user mentions OB-Nano, OpenBacklot Nano, lightweight AI short-drama video assembly, batch L1 video QC, contact sheet review, tail-frame chaining, 4-panel grid slicing, zero-cost FFmpeg clip repair/2.5D synthesis, declarative timeline rendering, or local grep/LLM wiki memory.",
+  "icon": "assets/icon.png",
+  "readme": {
+    "en": "README.md",
+    "zh-CN": "README.zh-CN.md"
+  },
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  },
+  "version": "0.1.0",
+  "releaseNotes": "OpenBacklot Nano v0.1.0: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
+  "entry": "main.js",
+  "command": "ob-nano",
+  "settingsHtml": "settings.html",
+  "tools": [
+    {
+      "name": "ob_env",
+      "description": "Probe local FFmpeg/ffprobe, hardware encoder, wikiDir, and optional whisper/chrome/TTS capabilities.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "ob_wiki",
+      "description": "Lightweight local grep + LLM wiki memory (preferences, config, productions, skills, entities). Plain Markdown, visible/editable/forgettable; blocks secrets.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "enum": [
+              "index",
+              "search",
+              "read",
+              "write",
+              "forget",
+              "lint"
+            ]
+          },
+          "category": {
+            "enum": [
+              "preferences",
+              "config",
+              "productions",
+              "skills",
+              "entities"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "regex": {
+            "type": "boolean"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scope": {
+            "enum": [
+              "global",
+              "project",
+              "all"
+            ]
+          },
+          "projectDir": {
+            "type": "string"
+          },
+          "includeWorkspace": {
+            "type": "boolean"
+          },
+          "section": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "replace",
+              "append"
+            ]
+          },
+          "maxResults": {
+            "type": "integer"
+          },
+          "maxChars": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "ob_compile",
+      "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, and DAG concurrent wave scheduler.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "shots": {
+            "type": "array"
+          },
+          "shotsPath": {
+            "type": "string"
+          },
+          "cast": {
+            "type": "object"
+          },
+          "castPath": {
+            "type": "string"
+          },
+          "scenes": {
+            "type": "object"
+          },
+          "scenesPath": {
+            "type": "string"
+          },
+          "targetModel": {
+            "enum": [
+              "seedance",
+              "kling",
+              "veo",
+              "hailuo",
+              "vidu",
+              "generic"
+            ]
+          },
+          "aspect": {
+            "enum": [
+              "9:16",
+              "16:9",
+              "21:9",
+              "1:1",
+              "4:5",
+              "3:4"
+            ]
+          },
+          "style": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "ob_inspect",
+      "description": "Batch L1 deterministic video/image QC (decode/black/flicker/freeze/LUFS/optional Whisper) -> ok/auto_trim/hard_fail + 1-image multi-clip contact sheet.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "contactSheetOut": {
+            "type": "string"
+          },
+          "framesPerClip": {
+            "type": "integer"
+          },
+          "tileWidth": {
+            "type": "integer"
+          },
+          "transcribe": {
+            "enum": [
+              "auto",
+              "true",
+              "false"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "ob_frame",
+      "description": "Deterministic extraction: tail frame PNG, timed/cropped frames, 24kHz voice sample, grid slice (2x2/3x3), A/B pair compare, or cut seam micro-clip.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "tail",
+              "times",
+              "extract_audio",
+              "slice_grid",
+              "pair",
+              "seam"
+            ]
+          },
+          "src": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "outPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "crop": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "range": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "grid": {
+            "type": "object"
+          },
+          "compareSrc": {
+            "type": "string"
+          },
+          "window": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "src"
+        ]
+      }
+    },
+    {
+      "name": "ob_fix",
+      "description": "Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice with audioMaster, speed, zoomEnd, colorRef). Never overwrites src.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "src": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          },
+          "autoTrim": {
+            "type": "boolean"
+          },
+          "trim": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "cuts": {
+            "type": "array"
+          },
+          "splice": {
+            "type": "array"
+          },
+          "speed": {
+            "type": "number"
+          },
+          "zoomEnd": {
+            "type": "number"
+          },
+          "colorRef": {
+            "type": "string"
+          },
+          "hwAccel": {
+            "enum": [
+              "auto",
+              "none",
+              "cpu"
+            ]
+          }
+        },
+        "required": [
+          "out"
+        ]
+      }
+    },
+    {
+      "name": "ob_synth",
+      "description": "Zero-video-API local synthesis: 2.5D motion clip, headless Chrome HTML motion card, animatic, offline TTS, procedural score, or built-in SFX.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "25d",
+              "html",
+              "animatic",
+              "tts",
+              "score",
+              "sfx"
+            ]
+          },
+          "out": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "audio": {
+            "type": "string"
+          },
+          "motion": {
+            "enum": [
+              "auto",
+              "zoom_in",
+              "zoom_out",
+              "pan_left",
+              "pan_right",
+              "breathe"
+            ]
+          },
+          "duration": {
+            "type": "number"
+          },
+          "aspect": {
+            "enum": [
+              "9:16",
+              "16:9",
+              "21:9",
+              "1:1",
+              "4:5"
+            ]
+          },
+          "resolution": {
+            "enum": [
+              "720p",
+              "1080p"
+            ]
+          },
+          "html": {
+            "type": "string"
+          },
+          "htmlPath": {
+            "type": "string"
+          },
+          "transparent": {
+            "type": "boolean"
+          },
+          "slides": {
+            "type": "array"
+          },
+          "text": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          },
+          "style": {
+            "enum": [
+              "suspense",
+              "guofeng",
+              "cinematic",
+              "lofi",
+              "piano"
+            ]
+          },
+          "bpm": {
+            "type": "number"
+          },
+          "sfxKind": {
+            "enum": [
+              "heartbeat",
+              "whoosh",
+              "impact",
+              "chime",
+              "rain"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "out"
+        ]
+      }
+    },
+    {
+      "name": "ob_render",
+      "description": "Declarative timeline.json single-pass hardware-accelerated render (J/L-cut, transitions, film look, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verify.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "timelinePath": {
+            "type": "string"
+          },
+          "timeline": {
+            "type": "object"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  ],
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "mcp-stdio",
+    "lifecycle": "resident"
+  },
+  "githubRelease": "dboy1981/ob-nano"
+}

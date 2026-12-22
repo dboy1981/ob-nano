@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Only handles archives produced by the preceding read-only build.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          merge-multiple: true
+          path: plugins
+          digest-mismatch: error
+      - name: Create release with both plugins
+        working-directory: plugins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          cindy="ob-nano-$version.cindy"
+          deepseek="dsh-plugin-ob-nano-$version.zip"
+          test -s "$cindy"
+          test -s "$deepseek"
+          sha256sum "$cindy" "$deepseek" > SHA256SUMS
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "The release tag moved after verification." >&2
+            exit 1
+          fi
+          cat > installation.md <<EOF
+          ## Install OpenBacklot Nano (OB-Nano)
+
+          - **Standard MCP Clients (Claude Code / Codex / Cursor / Antigravity / OpenCode)** — Clone or run \`node bin/ob-nano.js mcp\` (zero npm dependencies, Node.js 22.13+ + FFmpeg).
+          - **DeepSeek Harness** — Download [$deepseek](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$deepseek), extract it, and add the \`dsh-plugin-ob-nano\` folder as a local plugin.
+          - **Cindy Desktop** — Download [$cindy](https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$cindy) and import it directly in Plugins.
+
+          [English guide](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.md) · [中文安装说明](https://github.com/$GITHUB_REPOSITORY/blob/$tag/README.zh-CN.md)
+          EOF
+          flags=(--verify-tag --generate-notes --notes-file installation.md --title "$tag")
+          if [[ "$version" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+            "$cindy" "$deepseek" SHA256SUMS

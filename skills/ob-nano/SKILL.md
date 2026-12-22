@@ -1,0 +1,25 @@
+---
+name: ob-nano
+description: Use OpenBacklot Nano (OB-Nano) stateless MCP tools to produce AI short dramas and videos with minimal tokens across any Agent platform.
+---
+
+# OpenBacklot Nano (OB-Nano) Core Workflow
+
+OB-Nano has **no web console, no database, and no state machine**. Keep all creative state as ordinary files in the workspace and use OB-Nano's 8 atomic MCP tools for deterministic media compute + lightweight local wiki memory.
+
+## 8 Atomic Tools
+1. `ob_env` — Probe FFmpeg/ffprobe, hardware encoder, wikiDir, optional whisper/chrome/TTS.
+2. `ob_wiki` — Lightweight `grep + LLM wiki` memory (`index | search | read | write | forget | lint`) for user preferences, non-sensitive configs, production logs, skills, and entities.
+3. `ob_compile` — Lint `shots.json` + `cast.json`, compile target model prompts, classify zero-API tiers (`static_25d` / `html_motion`), and compute DAG concurrent `waves`.
+4. `ob_inspect` — Batch L1 machine QC (1–12 clips in one call) returning `ok | auto_trim | hard_fail` + 1 multi-clip JPEG contact sheet.
+5. `ob_frame` — Extract tail PNG, timed/cropped frames, 24kHz voice samples, slice 2x2/3x3 grids, or generate A/B pair / cut seam checks.
+6. `ob_fix` — Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`). Never overwrites `src`.
+7. `ob_synth` — Zero-video-API synthesis (`25d`, `html`, `animatic`, `tts`, `score`, `sfx`).
+8. `ob_render` — Single-pass hardware-accelerated render from declarative `timeline.json` (+ VAD SRT/ASS, -16 LUFS, BGM ducking, optional FCPXML/OTIO/Jianying export) + post-flight verification.
+
+## Token-Saving Iron Laws
+- Start sessions with `ob_wiki(action="index")` (1 tiny call) to recall user defaults instead of re-asking.
+- Never write raw FFmpeg filter commands by hand when `ob_frame`, `ob_fix`, `ob_synth`, or `ob_render` handles it.
+- Batch `ob_inspect` per wave and review **1 contact sheet JPEG** instead of opening dozens of separate frames.
+- Trust `hard_fail` (0-token immediate retake) and `auto_trim` (1-step `ob_fix` rescue) before visual review.
+- Never store API keys, tokens, or private keys in `ob_wiki` or project files.

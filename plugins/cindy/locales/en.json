@@ -1,0 +1,30 @@
+{
+  "name": "OpenBacklot Nano",
+  "description": "Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.",
+  "tools": {
+    "ob_env": {
+      "description": "Probe local FFmpeg/ffprobe, hardware encoder, wikiDir, and optional whisper/chrome/TTS capabilities."
+    },
+    "ob_wiki": {
+      "description": "Lightweight local grep + LLM wiki memory (preferences, config, productions, skills, entities). Plain Markdown, visible/editable/forgettable; blocks secrets."
+    },
+    "ob_compile": {
+      "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, and DAG concurrent wave scheduler."
+    },
+    "ob_inspect": {
+      "description": "Batch L1 deterministic video/image QC (decode/black/flicker/freeze/LUFS/optional Whisper) -> ok/auto_trim/hard_fail + 1-image multi-clip contact sheet."
+    },
+    "ob_frame": {
+      "description": "Deterministic extraction: tail frame PNG, timed/cropped frames, 24kHz voice sample, grid slice (2x2/3x3), A/B pair compare, or cut seam micro-clip."
+    },
+    "ob_fix": {
+      "description": "Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice with audioMaster, speed, zoomEnd, colorRef). Never overwrites src."
+    },
+    "ob_synth": {
+      "description": "Zero-video-API local synthesis: 2.5D motion clip, headless Chrome HTML motion card, animatic, offline TTS, procedural score, or built-in SFX."
+    },
+    "ob_render": {
+      "description": "Declarative timeline.json single-pass hardware-accelerated render (J/L-cut, transitions, film look, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verify."
+    }
+  }
+}
