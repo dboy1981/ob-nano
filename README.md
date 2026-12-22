@@ -93,6 +93,7 @@ The original operation still runs and returns a separate `handoffPath`. Use the 
 - With `stale:false`, consult `next` and `summary`. Page through `summary.reportPath` as needed. Use the returned `rev` as `expect` for edits. Consider resuming only a pending render, preserving preview and pipeline choices.
 - With `stale:true`, check `changes` and refresh the inputs, report or output. The old revision and action hints are withheld. CLI exit code is 2. On `handoffError`, verify any committed operation before retrying.
 - Handoffs live under `.ob-cache/reports/` and use local paths. JSON inputs are checked by content, media by size and modification time. Restore replies are limited to 8 KiB. The host controls session switching and compaction. OB-Nano never reads or clears the chat.
+- On hosts with isolated subagents (fresh context without parent chat history), the main conversation can pass `handoffPath` directly to a per-episode or per-wave production subagent for video generation, `ob_inspect` and `ob_fix`, returning only a brief summary, contact-sheet path and failed shot IDs; keep story, storyboard and visual approval in the main conversation. Hosts without isolated subagents use the same `handoffPath` in a new session.
 
 ### Automatic handoff recommendations
 

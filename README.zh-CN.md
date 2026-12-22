@@ -93,6 +93,7 @@ echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call
 - `stale:false` 时，按 `next` 和 `summary` 判断下一步。用 `summary.reportPath` 分页取细节，修改时间线时传 `expect:rev`。只有 `pending:true` 的未完成渲染才考虑续接，保持原预览和 pipeline 设置。
 - `stale:true` 时，按 `changes` 重新核对输入、报告或输出。旧版本和执行建议会隐藏，CLI 返回码为 2。若生成时出现 `handoffError`，先核对原操作是否已经完成。
 - 交接文件存放在 `.ob-cache/reports/`，使用本机路径。JSON 输入按内容校验，媒体文件按大小和修改时间检查。恢复回执上限 8 KiB。宿主负责切换会话或压缩历史，OB-Nano 不读取或清空聊天。
+- 在支持独立上下文 Sub Agent（不继承父对话历史）的宿主中，主对话可直接把 `handoffPath` 交给按集或按波次运行的出片 Sub Agent，集中完成视频生成、`ob_inspect` 机审与 `ob_fix` 修复，只回传简短摘要、拼图路径和待重拍镜头；故事、分镜与看拼图拍板留在主对话。不支持独立 Sub Agent 的宿主用同一个 `handoffPath` 在新会话接力即可。
 
 ### 自动判断交接时机
 

@@ -17,7 +17,7 @@
   {
     "dir": "ob-nano-short-drama",
     "name": "ob-nano-short-drama",
-    "description": "Industrial AI short-drama production workflow: 4-panel asset locking, tail-frame chaining, wave concurrency, L1 triage, and one-pass render."
+    "description": "Industrial AI short-drama production workflow: 4-panel asset locking, fresh-context subagent/session handoff, tail-frame chaining, wave concurrency, L1 triage, and one-pass render."
   },
   {
     "dir": "ob-nano-screenwriting",

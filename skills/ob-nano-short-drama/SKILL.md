@@ -21,11 +21,19 @@ my-drama/
     └── ep01_final.mp4 + ep01_final.srt
 ```
 
+## Context Isolation (Subagent / Fresh Session)
+A long conversation re-sends its entire history on every request, and video generation makes the most requests. Isolate heavy execution without fracturing creative continuity:
+- **Keep in the main conversation**: story, characters, `shots.json`, asset/grid lock, and final visual approval from the contact sheet. Upstream work uses relatively few tokens, benefits from prompt caching, and needs continuous aesthetic judgment—do not split script or storyboard into separate subagents.
+- **Delegate per episode (or per wave) to a fresh-context subagent**: Steps 3–4 (video generation + `ob_inspect` L1 triage + `ob_fix` rescue) and multi-turn Step 5 renders. Never inherit or copy parent chat history into a subagent; start it fresh with only `handoffPath` (from `detail:"handoff"`), the episode/wave goal, and target output paths.
+- **Prevent subagent blow-up**: inside the subagent, dispatch waves concurrently (avoid tight polling loops), keep `detail:"summary"` / `compact`, and review only the single wave `contactSheetOut` JPEG instead of opening dozens of individual frames.
+- **Compact handback & targeted retakes**: return only a brief summary, contact-sheet path, and failed/needs-review shot IDs to the main conversation. For retakes after main-thread review, spawn a lightweight subagent for only the failed shot IDs instead of re-running the whole episode.
+- **Cross-platform fallback**: if the host does not support isolated subagents (or cannot guarantee a fresh context), pass the same `handoffPath` to a new conversation and call `ob_compile({handoffPath})` first.
+
 ## 5 Steps
 No script yet, or weak characters or hooks? Read `ob-nano-screenwriting` (`ob-nano://skills/ob-nano-screenwriting`) first. Skip it when `shots.json` is already approved.
 Use detail=compact for specific compiled rows, QC exceptions and file-backed edits. Read truncated reports by section. Treat delta as a receipt, never another edit command.
-With a production budget, pass budgetPath per call. On use_handoff, transfer the returned path at a safe boundary and start a new run in the fresh session. Do not replay a finished operation.
-For a fresh session, use `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary (script, assets, first frames, video, edit) use `detail:"handoff"` and a short brief on the file-backed tool call, then continue in a new conversation: a long one re-sends its whole history on every request, and the video stage makes the most requests. Never replay an edit from a handoff.
+With a production budget, pass budgetPath per call. On use_handoff, transfer the returned path at a safe boundary and start a new run in the fresh session or isolated subagent. Do not replay a finished operation.
+For a fresh session or isolated subagent, call `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary (script, assets, first frames, video, edit) use `detail:"handoff"` and a short brief on the file-backed tool call. Never replay an edit from a handoff.
 Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.
 
 1. **Recall & Compile**: recall missing preferences only → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Set `speaker` on every line in a multi-character shot (a name from `characters`, or `旁白` for voiceover). Pick clothes with `wear` when a character has `outfits`. Fix any `errors`, `SPEAKER_AMBIGUOUS`, `SPEAKER_NOT_IN_SHOT` and `OUTFIT_UNKNOWN`, and fill `MISSING_LOOK` / `MISSING_REF` before paying for video; inspect `waves` and `tier`. `MISSING_FILE` lists pictures and voices not on disk yet, which is normal until step 2 is done.

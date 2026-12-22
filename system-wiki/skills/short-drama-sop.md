@@ -1,7 +1,7 @@
 ---
 title: Short-Drama 5-Step Production SOP
 category: skills
-tags: [workflow, short-drama, low-token, waves]
+tags: [workflow, short-drama, low-token, waves, handoff]
 summary: Token-efficient 5-step AI short-drama production workflow using OB-Nano stateless MCP tools.
 updated: 2026-12-22
 ---
@@ -10,5 +10,5 @@ updated: 2026-12-22
 1. **Recall Defaults**: Call `ob_wiki(action="index")` to read user preferences and non-sensitive configs without re-asking.
 2. **Compile & Schedule**: Write `shots.json` and `cast.json`, then call `ob_compile` to validate dialogue pacing, classify `static_25d` / `html_motion` zero-API shots, and obtain parallel `waves`. See [[config/model-dialects]].
 3. **Batch Assets**: Generate 2x2 grids via your Agent platform's image tool and split with `ob_frame(mode="slice_grid")`, passing `grid.aspect` to catch panels of the wrong shape; reuse prior voice samples with `ob_frame(mode="extract_audio")`.
-4. **Wave Execution & Batch QC**: Compile again until no `MISSING_FILE` remains, try one shot with a face before a batch, and recompile with the new `targetModel` after switching model. Run independent waves concurrently; chain `previous_tail` shots via `ob_frame(mode="tail")`. Call `ob_inspect(inputs=[{shotsPath, ids}])` once per wave to check lines against the script and triage `hard_fail` (0-token retake), `auto_trim` (`ob_fix`), and review one combined contact sheet JPEG. See [[skills/ffmpeg-rescue-recipes]].
+4. **Wave Execution & Batch QC**: Isolate per-episode/wave video execution via `detail:"handoff"` in a fresh-context subagent (not inheriting parent chat history), or a new session if unsupported; keep script, storyboard, and contact-sheet approval in the main conversation. Compile again until no `MISSING_FILE` remains, try one shot with a face before a batch, and recompile with the new `targetModel` after switching model. Run independent waves concurrently; chain `previous_tail` shots via `ob_frame(mode="tail")`. Call `ob_inspect(inputs=[{shotsPath, ids}])` once per wave to check lines against the script and triage `hard_fail` (0-token retake), `auto_trim` (`ob_fix`), and review one combined contact sheet JPEG; hand back only a brief summary, contact-sheet path, and failed shot IDs for targeted retakes. See [[skills/ffmpeg-rescue-recipes]].
 5. **One-Pass Render & Log**: Build the first cut with `ob_render(timelinePath, ops=[{op:"from_shots", shotsPath}])`, run `ob_render(timelinePath, dryRun=true)` then full render (see [[config/render-presets]]), and log durable lessons to the user's personal wiki (`scope="global"` or `scope="project"`).
