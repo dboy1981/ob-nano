@@ -8,6 +8,7 @@ import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
 import { runRender } from './pipeline.js';
+import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
 import { readReport, reportResult } from './reports.js';
 import { reviewCut } from './cut-review.js';
 import { NanoError, need } from './security.js';
@@ -19,7 +20,7 @@ const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
 
-const detail = { enum: ['full', 'summary'] };
+const detail = { enum: ['full', 'summary', 'handoff'] };
 
 export const TOOLS = Object.freeze([
   {
@@ -56,12 +57,14 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). detail=summary saves report. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit.',
+    description: 'Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). summary saves report. handoff adds brief + checkpoint. Read handoffPath alone to resume read-only. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit.',
     inputSchema: {
       type: 'object',
       properties: {
         detail,
+        brief: { type: 'string', maxLength: 480 },
         reportPath: { type: 'string' },
+        handoffPath: { type: 'string' },
         section: { type: 'string' },
         id: { type: 'string' },
         offset: { type: 'integer' },
@@ -87,6 +90,7 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         detail,
+        brief: { type: 'string', maxLength: 480 },
         inputs: { type: 'array' },
         path: { type: 'string' },
         id: { type: 'string' },
@@ -174,6 +178,7 @@ export const TOOLS = Object.freeze([
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
         detail,
+        brief: { type: 'string', maxLength: 480 },
         pipeline: { type: 'array', items: { type: 'string' } },
         finish: { type: 'boolean' },
         dryRun: { type: 'boolean' },
@@ -212,14 +217,24 @@ export async function callTool(name, args = {}) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
   args ??= {};
-  if (name === 'ob_compile' && args.reportPath !== undefined) return readReport(args);
+  if (args.handoffPath !== undefined) {
+    need(name === 'ob_compile' && Object.keys(args).length === 1, '仅用 ob_compile({handoffPath}) 只读交接');
+    return readHandoff(args.handoffPath);
+  }
+  if (name === 'ob_compile' && args.reportPath !== undefined) {
+    need(args.detail !== 'handoff', '报告分页不能单独创建交接');
+    return readReport(args);
+  }
   if (!['ob_compile', 'ob_inspect', 'ob_render'].includes(name)) return fn(args);
-  need(args.detail === undefined || ['summary', 'full'].includes(args.detail), 'detail 须为 summary 或 full');
+  need(args.detail === undefined || detail.enum.includes(args.detail), 'detail 须为 full、summary 或 handoff');
+  const snapshot = args.detail === 'handoff' ? prepareHandoff(name, args) : null;
+  if (snapshot) args = { ...args, detail: 'summary' };
   if (args.detail === 'summary' && name === 'ob_render' && args.ops !== undefined) {
     need(args.timelinePath, '摘要编辑须提供 timelinePath，内联编辑请使用 full');
   }
   const result = await fn(args);
-  return reportResult(name, args, result);
+  const reply = reportResult(name, args, result);
+  return snapshot ? saveHandoff(snapshot, reply) : reply;
 }
 
 export async function handleRpcMessage(msg) {
@@ -248,7 +263,7 @@ export async function handleRpcMessage(msg) {
           resources: { listChanged: false }
         },
         serverInfo: { name: 'ob-nano', version: PKG.version },
-        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. Read only needed report sections via ob_compile. See ob-nano://skills/ob-nano.'
+        instructions: 'OB-Nano is a stateless, zero-database MCP video engine + lightweight local grep/LLM wiki memory. Prefer detail=summary for ob_compile, ob_inspect and ob_render. At stage boundaries use detail=handoff with a short brief. In a fresh session call ob_compile({handoffPath}) first. Never replay edits. See ob-nano://skills/ob-nano.'
       }
     };
   }

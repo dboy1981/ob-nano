@@ -9,7 +9,7 @@
       "description": "Local Markdown memory. System read-only, user/project writable. No secrets."
     },
     "ob_compile": {
-      "description": "Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). detail=summary saves report. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit."
+      "description": "Compile shots (prompts, cost tiers, DAG waves) or review timeline (score, script, suggestedOps). summary saves report. handoff adds brief + checkpoint. Read handoffPath alone to resume read-only. Read any reportPath with section (compiled/items/issues/clips/...), id or offset/limit."
     },
     "ob_inspect": {
       "description": "Batch QC (decode/black/flicker/freeze/LUFS), contact sheet, optional cached Whisper transcript. summary flags item offsets."

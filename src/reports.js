@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashKey, writeJsonCache } from './cache.js';
-import { detectSecrets, need, resolveSafePath } from './security.js';
+import { detectSecrets, need, readJsonFile, resolveSafePath, samePath } from './security.js';
 
 const SECTIONS = new Set(['compiled', 'waves', 'errors', 'warnings', 'items', 'issues', 'script',
   'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks']);
@@ -10,30 +10,47 @@ const MAX_BYTES = 32 * 1024 * 1024;
 
 function reportDir(base, create) {
   let dir = resolveSafePath(base, { mustExist: true });
-  need(!fs.realpathSync(dir).split(path.sep).includes('system-wiki'), '系统 Wiki 禁止写入报告');
+  need(!fs.realpathSync(dir).split(path.sep).some(part => part.toLowerCase() === 'system-wiki'), '系统 Wiki 禁止写入报告');
   for (const part of ['.ob-cache', 'reports']) {
     dir = resolveSafePath(path.join(dir, part));
-    if (create && !fs.existsSync(dir)) fs.mkdirSync(dir, { mode: 0o700 });
+    if (create && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     need(fs.lstatSync(dir).isDirectory(), '报告目录不允许符号链接');
   }
   return dir;
+}
+
+// Only typed, bounded JSON snapshots below the project cache may be opened.
+export function readSnapshot(reportPath, handoff = false) {
+  const file = resolveSafePath(reportPath, { mustExist: true });
+  const name = path.basename(file);
+  const pattern = handoff ? /^handoff-[a-f0-9]{32}\.json$/ : /^ob_(compile|inspect|render)-[a-f0-9]{32}\.json$/;
+  need(pattern.test(name), '无效的报告文件名');
+  const base = path.dirname(path.dirname(path.dirname(file)));
+  need(samePath(path.dirname(file), reportDir(base, false)), '只允许读取 .ob-cache/reports 下的报告');
+  const st = fs.lstatSync(file);
+  need(st.isFile() && st.size <= (handoff ? 65536 : MAX_BYTES), '无效或过大的报告');
+  let data;
+  try { data = readJsonFile(file); }
+  catch { need(false, '无法解析报告'); }
+  need(name.endsWith('-' + hashKey(data, 32) + '.json'), '报告校验失败');
+  return data;
+}
+
+export function saveSnapshot(base, prefix, data) {
+  const dir = reportDir(base, true);
+  const file = path.join(dir, prefix + '-' + hashKey(data, 32) + '.json');
+  if (fs.existsSync(file)) {
+    const stat = fs.lstatSync(file);
+    need(stat.isFile() && stat.size <= MAX_BYTES && fs.readFileSync(file, 'utf8') === JSON.stringify(data) + '\n', '报告冲突');
+  } else writeJsonCache(file, data);
+  return file;
 }
 
 export function readReport({ reportPath, section, id, offset = 0, limit = 1 }) {
   need(SECTIONS.has(section), '请指定有效的报告 section');
   need(Number.isSafeInteger(offset) && offset >= 0 && Number.isInteger(limit) && limit > 0 && limit <= 24,
     'offset 须为非负整数，limit 须为 1–24');
-  const file = resolveSafePath(reportPath, { mustExist: true });
-  const name = path.basename(file);
-  need(/^ob_(compile|inspect|render)-[a-f0-9]{32}\.json$/.test(name), '无效的报告文件名');
-  const base = path.resolve(path.dirname(file), '../..');
-  need(path.dirname(file) === reportDir(base, false), '只允许读取 .ob-cache/reports 下的报告');
-  const st = fs.lstatSync(file);
-  need(st.isFile() && st.size <= MAX_BYTES, '无效或过大的报告');
-  let data;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); }
-  catch { need(false, '无法解析报告'); }
-  need(name.endsWith('-' + hashKey(data, 32) + '.json'), '报告校验失败');
+  const data = readSnapshot(reportPath);
   need(Array.isArray(data?.[section]), '报告中无此列表');
   const rows = id === undefined ? data[section] : data[section].filter(row => row?.id === id);
   const items = rows.slice(offset, offset + limit);
@@ -71,11 +88,8 @@ export function reportResult(tool, args, data) {
   if (detectSecrets(text)) return { ...summary, reportError: 'SECRET_BLOCKED' };
   if (Buffer.byteLength(text) + 1 > MAX_BYTES) return { ...summary, reportError: 'REPORT_TOO_LARGE' };
   try {
-    const dir = reportDir(src ? path.dirname(resolveSafePath(src)) : process.cwd(), true);
-    const file = path.join(dir, tool + '-' + hashKey(data, 32) + '.json');
-    if (fs.existsSync(file)) need(fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8') === text + '\n', '报告冲突');
-    else writeJsonCache(file, data);
-    return { ...summary, reportPath: file };
+    const base = src ? path.dirname(resolveSafePath(src)) : process.cwd();
+    return { ...summary, reportPath: saveSnapshot(base, tool, data) };
   } catch {
     return { ...summary, reportError: 'REPORT_UNAVAILABLE' };
   }

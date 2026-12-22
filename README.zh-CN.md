@@ -47,6 +47,20 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 
 只在 `pending:true` 时续调。续调会重新质检，已完成的渲染分段会复用。长任务可用 `--finish` 或允许长调用的 MCP 宿主中的 `finish:true`，跳过分段主动让出，仍受宿主及 FFmpeg 超时限制。报告可能含台词和路径，请勿分享缓存目录。省下的模型费用需根据宿主实际用量核算。
 
+### 在新会话接手制作
+
+在阶段末次调用 `ob_compile`、`ob_inspect` 或 `ob_render` 时，把 `detail` 改为 `"handoff"`。分镜、角色、场景或时间线要用文件路径。可用 `brief` 记录目标、约束和未决问题，最多 480 字符，避免凭据或整段会话。示例参数如下。
+
+```json
+{"timelinePath":"ep01/timeline.json","detail":"handoff","brief":"预告片 30 秒，保留结尾对白。下一步审剪辑点。"}
+```
+
+这次调用仍执行原本的制作操作，并额外返回 `handoffPath`。只读复查可用 `ob_compile` 和上例参数。将路径交给能访问同一项目的全新会话，只调用 `ob_compile({"handoffPath":"<返回路径>"})`，或在终端运行 `node bin/ob-nano.js resume "<返回路径>"`。恢复只读，不会重放编辑或启动渲染。
+
+- `stale:false` 时，按 `next` 和 `summary` 判断下一步。用 `summary.reportPath` 分页取细节，修改时间线时传 `expect:rev`。只有 `pending:true` 的未完成渲染才考虑续接，保持原预览和 pipeline 设置。
+- `stale:true` 时，按 `changes` 重新核对输入、报告或输出。旧版本和执行建议会隐藏，CLI 返回码为 2。若生成时出现 `handoffError`，先核对原操作是否已经完成。
+- 交接文件存放在 `.ob-cache/reports/`，使用本机路径。JSON 输入按内容校验，媒体文件按大小和修改时间检查。恢复回执上限 8 KiB。宿主负责切换会话或压缩历史，OB-Nano 不读取或清空聊天。
+
 ## 快速开始
 
 在存放素材的那台电脑上选择客户端。无论哪种方式，这台电脑都需要装好 **FFmpeg / ffprobe**。

@@ -47,6 +47,7 @@ function usage() {
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
   ob-nano call <tool> <args.json> [--finish]      Run one tool (finish: foreground render without segment yields)
+  ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
   ob-nano host config <client>                   Print MCP client config
   ob-nano host setup <client> [--file <path>]    Merge MCP config safely with backup
@@ -71,6 +72,14 @@ async function main() {
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
     usage();
+    return;
+  }
+
+  if (cmd === 'resume') {
+    need(argv.length === 2, '用法：resume <handoff.json>');
+    const data = await callTool('ob_compile', { handoffPath: argv[1] });
+    console.log(JSON.stringify(data));
+    if (data.stale) process.exitCode = 2;
     return;
   }
 

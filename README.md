@@ -47,6 +47,20 @@ This fixed sequence checks entire sources. Only simple, unlocked clips without a
 
 Resume only on `pending:true`. Resuming repeats preflight and reuses rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.
 
+### Continue in a fresh session
+
+On the final `ob_compile`, `ob_inspect` or `ob_render` call of a stage, use `detail:"handoff"` with file-backed inputs. Optionally add a `brief` of up to 480 characters describing the goal, constraints and open questions. Leave out credentials and chat history.
+
+```json
+{"timelinePath":"ep01/timeline.json","detail":"handoff","brief":"30-second teaser. Keep the closing line. Review cuts next."}
+```
+
+The original operation still runs and returns a separate `handoffPath`. Use the example above with `ob_compile` for a read-only cut review. In a fresh session with access to the same files, call only `ob_compile({"handoffPath":"<returned path>"})` or run `node bin/ob-nano.js resume "<returned path>"`. Reading a handoff never replays edits or starts a render.
+
+- With `stale:false`, consult `next` and `summary`. Page through `summary.reportPath` as needed. Use the returned `rev` as `expect` for edits. Consider resuming only a pending render, preserving preview and pipeline choices.
+- With `stale:true`, check `changes` and refresh the inputs, report or output. The old revision and action hints are withheld. CLI exit code is 2. On `handoffError`, verify any committed operation before retrying.
+- Handoffs live under `.ob-cache/reports/` and use local paths. JSON inputs are checked by content, media by size and modification time. Restore replies are limited to 8 KiB. The host controls session switching and compaction. OB-Nano never reads or clears the chat.
+
 ## Get started
 
 Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.

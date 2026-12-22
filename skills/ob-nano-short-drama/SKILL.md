@@ -22,9 +22,10 @@ my-drama/
 ```
 
 ## 5 Steps
+For a fresh session, use `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary use `detail:"handoff"` and a short brief on the file-backed tool call. Never replay an edit from a handoff.
 Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.
 
-1. **Recall & Compile**: `ob_wiki(action="index")` → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Fix any `errors`; inspect `waves` and `tier`.
+1. **Recall & Compile**: recall missing preferences only → write `epXX/shots.json` → `ob_compile(shotsPath, castPath, targetModel)`. Fix any `errors`; inspect `waves` and `tier`.
 2. **Batch Assets & First Frames**: Generate 2x2 character/storyboard grids with your Agent platform's image tool, then slice cleanly with `ob_frame(mode="slice_grid")`. Reuse prior-episode voices via `ob_frame(mode="extract_audio")`.
 3. **Wave-Parallel Video Generation**:
    - Wave 1 independent shots: dispatch concurrently via your platform's native parallel tool/subagent calls.

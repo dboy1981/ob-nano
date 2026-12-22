@@ -93,11 +93,24 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   assert.ok(sysIdx.result.structuredContent.pages.every(p => p.scope === 'system' && p.readOnly === true));
   const shotsPath = path.join(tmpWiki, 'shots.json');
   fs.writeFileSync(shotsPath, JSON.stringify([{ action: 'walk' }]));
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ob_compile', arguments: { shotsPath, detail: 'summary' } } }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'ob_compile', arguments: { shotsPath, detail: 'handoff', brief: 'Review motion' } } }) + '\n');
   const { result } = await waitReply(4);
   assert.equal(result.structuredContent.shotCount, 1);
   assert.ok(fs.existsSync(result.structuredContent.reportPath));
   assert.ok(!result.structuredContent.compiled);
+  const { handoffPath } = result.structuredContent;
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'ghost.json'), 'utf8'));
+  assert.deepEqual(manifest.tools.map(t => t.parameters), TOOLS.map(t => t.inputSchema));
+  // A separate DeepSeek stdio process reads the Cindy worker's handoff without the original chat.
+  let server;
+  applyDeepSeek({ mcpManager: { register(_id, config) { server = config; } } });
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call',
+    params: { name: 'ob_compile', arguments: { handoffPath } } }) + '\n';
+  const raw = execFileSync(server.command, server.args, { input, encoding: 'utf8' });
+  const restored = JSON.parse(raw).result.structuredContent;
+  assert.equal(restored.stale, false);
+  assert.equal(restored.brief, 'Review motion');
+  assert.equal(restored.summary.shotCount, 1);
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {

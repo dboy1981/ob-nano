@@ -2,7 +2,7 @@
   {
     "dir": "ob-nano",
     "name": "ob-nano",
-    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact reports, QC pipeline and foreground rendering."
+    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact reports, fresh-session handoffs, QC pipeline and rendering."
   },
   {
     "dir": "ob-nano-short-drama",

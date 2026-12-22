@@ -120,6 +120,9 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const resRead = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano-wiki' });
   assert.match(resRead.result.contents[0].text, /ob_wiki/);
 
+  const core = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano' });
+  assert.match(core.result.contents[0].text, /handoffPath/);
+
   const envCall = await rpc.request('tools/call', { name: 'ob_env', arguments: {} });
   assert.ok(!envCall.result.isError);
   assert.equal(envCall.result.structuredContent.wikiDir, tmpWiki);
