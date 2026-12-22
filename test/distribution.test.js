@@ -6,13 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validateCindyPlugin } from '../distribution/cindy-manifest-check.mjs';
+import { validateSystemWiki } from '../distribution/system-wiki-files.mjs';
 import { apply as applyDeepSeek } from '../plugins/deepseek/index.js';
 import { TOOLS } from '../src/mcp-server.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
-test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转发验证', async t => {
+test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转发验证（含 system-wiki 隔离）', async t => {
   const pluginDir = path.join(ROOT, 'plugins/cindy');
   const check = validateCindyPlugin(pluginDir);
   assert.equal(check.ok, true, 'Cindy 插件静态校验失败：' + check.errors.join('; '));
@@ -23,7 +24,7 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   const tmpWiki = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-cindy-wiki-'));
   const child = spawn(process.execPath, [workerPath], {
     cwd: pluginDir,
-    env: { ...process.env, OB_WIKI_DIR: tmpWiki },
+    env: { ...process.env, OB_USER_WIKI_DIR: tmpWiki },
     stdio: ['pipe', 'pipe', 'pipe']
   });
   t.after(() => {
@@ -56,9 +57,15 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   const init = await waitReply(1);
   assert.equal(init.result.serverInfo.name, 'ob-nano');
 
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ob_wiki', arguments: { action: 'index' } } }) + '\n');
-  const idx = await waitReply(2);
-  assert.equal(idx.result.structuredContent.count, 0);
+  // User scope starts completely empty (0 test data) while bundled system scope has curated read-only pages.
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ob_wiki', arguments: { action: 'index', scope: 'user' } } }) + '\n');
+  const userIdx = await waitReply(2);
+  assert.equal(userIdx.result.structuredContent.count, 0);
+
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ob_wiki', arguments: { action: 'index', scope: 'system' } } }) + '\n');
+  const sysIdx = await waitReply(3);
+  assert.ok(sysIdx.result.structuredContent.count >= 4);
+  assert.ok(sysIdx.result.structuredContent.pages.every(p => p.scope === 'system' && p.readOnly === true));
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
@@ -74,7 +81,33 @@ test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {
   assert.ok(registered[0].config.args.some(a => a.endsWith('bin/ob-nano.js')));
 });
 
-test('源码隐私与双端发行包（.cindy / .zip）完整性校验', t => {
+test('System LLM Wiki 防泄密闸门：拦截测试数据、用户偏好、制作记录、LOG.md 与本机路径', t => {
+  // Real repo system-wiki must be 100% clean.
+  const realCheck = validateSystemWiki(ROOT);
+  assert.equal(realCheck.ok, true, realCheck.errors.join('; '));
+
+  // Synthetic contaminated repo must be rejected by validator.
+  const dirtyRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-dirty-syswiki-'));
+  t.after(() => fs.rmSync(dirtyRepo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dirtyRepo, 'system-wiki/preferences'), { recursive: true });
+  fs.mkdirSync(path.join(dirtyRepo, 'system-wiki/skills'), { recursive: true });
+  fs.writeFileSync(path.join(dirtyRepo, 'system-wiki/INDEX.md'), '# stale\n');
+  fs.writeFileSync(path.join(dirtyRepo, 'system-wiki/LOG.md'), '- leaked log\n');
+  fs.writeFileSync(path.join(dirtyRepo, 'system-wiki/preferences/my-pref.md'), 'private pref\n');
+  fs.writeFileSync(
+    path.join(dirtyRepo, 'system-wiki/skills/leaked.md'),
+    '---\ntitle: Leaked\ncategory: skills\ntags: [x]\nsummary: test\nupdated: 2026-12-22\n---\n\nSee /Users/alice/secret and /tmp/test-fixture\n'
+  );
+
+  const dirtyCheck = validateSystemWiki(dirtyRepo);
+  assert.equal(dirtyCheck.ok, false);
+  assert.ok(dirtyCheck.errors.some(e => e.includes('preferences')));
+  assert.ok(dirtyCheck.errors.some(e => e.includes('LOG.md')));
+  assert.ok(dirtyCheck.errors.some(e => e.includes('personal_mac_path')));
+  assert.ok(dirtyCheck.errors.some(e => e.includes('temp_or_test_path')));
+});
+
+test('源码隐私与双端发行包（.cindy / .zip）完整性校验（含 system-wiki 零污染核验）', t => {
   const tempStage = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-stage-'));
   t.after(() => fs.rmSync(tempStage, { recursive: true, force: true }));
 

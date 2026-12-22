@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { publicSkills } from './skill-files.mjs';
+import { publicSystemWiki } from './system-wiki-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -35,6 +36,7 @@ try {
   copyJsDir('bin');
   copyJsDir('src');
   for (const sf of publicSkills(root).files) copy(sf);
+  for (const wf of publicSystemWiki(root).files) copy(wf);
   copy('LICENSE');
   copy('plugins/deepseek/index.js');
   for (const file of ['cordis.patch.yml', 'locale/en.json', 'locale/zh.json', 'README.md']) {
@@ -59,7 +61,7 @@ try {
       './locale/*.json': './locale/*.json',
       './icon': './icon.png'
     },
-    files: ['bin', 'src', 'skills', 'plugins', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
+    files: ['bin', 'src', 'skills', 'system-wiki', 'plugins', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
     dsh: { bundle: { patch: './cordis.patch.yml' } }
   };
   fs.writeFileSync(path.join(bundle, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');

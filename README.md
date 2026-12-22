@@ -6,7 +6,7 @@
 
 OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs back to your Agent platform (Claude Code, Codex, Cursor, Antigravity, OpenCode, Cindy Desktop, DeepSeek Harness, or any standard MCP client) and focuses strictly on two things:
 1. **Deterministic, cinema-grade, token-efficient media tooling** powered by Node.js 22+ and FFmpeg.
-2. **A lightweight local `grep + LLM wiki` memory (`ob_wiki`)** stored as plain Markdown + YAML frontmatter + auto-maintained `INDEX.md` / `LOG.md` — shared across every Agent platform, visible, editable, forgettable, and secret-guarded.
+2. **A lightweight local `grep + LLM wiki` memory (`ob_wiki`)** with strict separation between the **packaged read-only System Wiki (`system-wiki/`)** and your **personal writable User/Project Wiki (`~/.ob-nano/wiki` + `.ob-wiki/`)** — shared across every Agent platform, visible, editable, forgettable, secret-guarded, and CI-verified so user/test data never leaks into releases.
 
 ## 8 Atomic MCP Tools (~3.1 KB total schema)
 

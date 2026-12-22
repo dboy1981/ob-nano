@@ -1,0 +1,20 @@
+---
+title: L1 Triage & Zero-Cost FFmpeg Rescue Recipes
+category: skills
+tags: [qc, triage, ffmpeg, auto-trim, splice]
+summary: How to turn ob_inspect L1 findings into zero-cost local rescues via ob_fix before spending retake budget.
+updated: 2026-12-22
+---
+
+## Deterministic Triage (`ob_inspect`)
+- `hard_fail`: Decode error, ≥50% black frames, or strobe flicker (`ΔY >= 38`). Excluded from contact sheet; retake immediately with 0 vision tokens.
+- `auto_trim`: Leading/trailing black frames or dead freeze tail (`>= 0.75s`) outside speech intervals. Rescue locally with `ob_fix(autoTrim=true)` in under 1 second.
+- `ok`: Included in the wave's single contact sheet JPEG for rapid visual continuity review.
+
+## Local Micro-Surgery (`ob_fix`)
+- **Tail freeze / dead air**: `autoTrim: true` (protects non-silent speech ranges automatically).
+- **Mid-clip glitch**: `cuts: [[badStart, badEnd]]`.
+- **Good audio on take A, better video on take B**: `splice` with `audioMaster: true` on the clean voice take.
+- **Exposure drift between adjacent shots**: pass `colorRef` pointing to the predecessor's extracted tail PNG.
+
+See also: [[skills/short-drama-sop]]

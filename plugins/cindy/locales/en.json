@@ -6,7 +6,7 @@
       "description": "Probe local FFmpeg/ffprobe, hardware encoder, wikiDir, and optional whisper/chrome/TTS capabilities."
     },
     "ob_wiki": {
-      "description": "Lightweight local grep + LLM wiki memory (preferences, config, productions, skills, entities). Plain Markdown, visible/editable/forgettable; blocks secrets."
+      "description": "Lightweight local grep + LLM wiki memory: read-only packaged system-wiki + writable user (~/.ob-nano/wiki) & project (.ob-wiki) layers. Plain Markdown, blocks secrets."
     },
     "ob_compile": {
       "description": "Pure-function storyboard lint, multi-model prompt compiler (seedance/kling/veo/vidu/hailuo), cost tiering, and DAG concurrent wave scheduler."

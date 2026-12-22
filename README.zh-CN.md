@@ -6,7 +6,7 @@
 
 OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生视频 API 彻底还给 Agent 平台（Claude Code、Codex、Cursor、Antigravity、OpenCode、Cindy Desktop、DeepSeek Harness 及任意标准 MCP 客户端），只专注做好两件事：
 1. **确定性、电影级、极致省 Token 的本地音视频内核**（Node.js 22.13+ & FFmpeg）。
-2. **跨平台共享的轻型本地 `grep + LLM wiki` 辅助记忆（`ob_wiki`）**：纯 Markdown + YAML Frontmatter + 自动维护 `INDEX.md` / `LOG.md`，用于记录用户偏好、非敏感配置、制作记录、自沉淀 Skill 与角色/场景实体；可见、可改、可忘、内置密钥拦截。
+2. **跨平台共享的轻型本地 `grep + LLM wiki` 辅助记忆（`ob_wiki`）**：严格隔离**随包发布的只读系统 Wiki（`system-wiki/`）**与**用户自用/项目本地可写 Wiki（`~/.ob-nano/wiki` + `.ob-wiki/`）**；支持偏好、非敏感配置、制作记录与自沉淀 Skill，可见可改可忘、内置密钥拦截，并通过构建与 CI 闸门彻底杜绝用户数据或测试数据混入发版包。
 
 ## 8 个原子 MCP 工具（Schema 总计仅 ~3.1 KB）
 

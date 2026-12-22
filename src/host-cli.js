@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { inspectEnv } from './ffmpeg.js';
 import { TOOLS } from './mcp-server.js';
 import { NanoError, atomicWriteFile, need } from './security.js';
-import { defaultWikiDir } from './wiki.js';
+import { defaultSystemWikiDir, defaultUserWikiDir } from './wiki.js';
 
 const BIN_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/ob-nano.js');
 
@@ -116,7 +116,9 @@ export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH,
 }
 
 export async function runHostDoctor() {
-  const env = await inspectEnv({ wikiDir: defaultWikiDir() });
+  const sysWiki = defaultSystemWikiDir();
+  const userWiki = defaultUserWikiDir();
+  const env = await inspectEnv({ wikiDir: userWiki, systemWikiDir: sysWiki });
   const schemaBytes = Buffer.byteLength(JSON.stringify(TOOLS), 'utf8');
   return {
     ok: env.ready,
@@ -139,8 +141,11 @@ export async function runHostDoctor() {
       optional: env.optional
     },
     wiki: {
-      dir: env.wikiDir,
-      exists: fs.existsSync(env.wikiDir)
+      systemDir: sysWiki,
+      systemExists: fs.existsSync(sysWiki),
+      userDir: userWiki,
+      userExists: fs.existsSync(userWiki),
+      isolated: path.resolve(sysWiki) !== path.resolve(userWiki)
     },
     supportedClients: [...SUPPORTED_CLIENTS, 'cindy', 'deepseek-harness']
   };

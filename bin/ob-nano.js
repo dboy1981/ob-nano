@@ -14,7 +14,7 @@ import { inspectEnv } from '../src/ffmpeg.js';
 import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
 import { handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
-import { defaultWikiDir, runWiki } from '../src/wiki.js';
+import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from '../src/wiki.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
@@ -73,7 +73,7 @@ async function main() {
   }
 
   if (cmd === 'env') {
-    const info = await inspectEnv({ wikiDir: defaultWikiDir() });
+    const info = await inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() });
     console.log(JSON.stringify(info, null, 2));
     if (!info.ready) process.exitCode = 1;
     return;

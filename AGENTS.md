@@ -8,7 +8,7 @@
    - 任何功能变更都必须包含标准 MCP 客户端路径的离线自动化回归测试。
 2. **零控制台、零数据库、零状态机、零 npm 运行时依赖**
    - 不引入 Web 控制台、不引入 SQLite/向量库/持久化锁、不引入审批流或后台轮询泵；`package.json` 保持零运行时依赖（仅依赖 Node.js 22.13+ 与 `ffmpeg` / `ffprobe`）。
-   - `ob_wiki` 仅以纯 Markdown + YAML Frontmatter + `INDEX.md` / `LOG.md` 运行在本地文件系统上，保持可见、可编辑、可遗忘、仅作默认值，并严格拦截任何密钥/Token/凭据写入。
+   - `ob_wiki` 严格分离**打包用系统只读 Wiki（`system-wiki/`，仅允许脱敏的 `config/`、`skills/` 与 `INDEX.md`，运行期只读禁止写入）**与**用户自用/项目本地 Wiki（`~/.ob-nano/wiki` / `OB_USER_WIKI_DIR` 与 `<projectDir>/.ob-wiki/`，永不入库、永不打包）**。任何测试数据、个人偏好、制作记录、`LOG.md` 与凭据严禁进入 `system-wiki/` 或任何发版包。
 
 ## 开发任务的分支同步与直接合入 `main`
 

@@ -29,6 +29,12 @@ __pycache__/
 .dsh/
 .ob-nano/
 .ob-wiki/
+/wiki/
+/user-wiki/
+system-wiki/preferences/
+system-wiki/productions/
+system-wiki/entities/
+system-wiki/LOG.md
 .openbacklot/
 *.sqlite
 *.sqlite-*

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { TOOLS } from '../src/mcp-server.js';
 import { validateCindyPlugin } from './cindy-manifest-check.mjs';
 import { publicSkills } from './skill-files.mjs';
+import { publicSystemWiki } from './system-wiki-files.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN_DIR = path.join(REPO_ROOT, 'plugins/cindy');
@@ -67,6 +68,8 @@ copyDirJs(REPO_ROOT, RUNTIME_DIR, 'bin');
 copyDirJs(REPO_ROOT, RUNTIME_DIR, 'src');
 const { files: skillFiles } = publicSkills(REPO_ROOT);
 for (const sf of skillFiles) copyFileRel(REPO_ROOT, RUNTIME_DIR, sf);
+const { files: systemWikiFiles } = publicSystemWiki(REPO_ROOT);
+for (const wf of systemWikiFiles) copyFileRel(REPO_ROOT, RUNTIME_DIR, wf);
 
 // 2) Generate ghost.json + en / zh-CN locales directly from canonical TOOLS
 const ghost = {

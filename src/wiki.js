@@ -1,38 +1,102 @@
 // ob_wiki: Lightweight local file retrieval (grep + LLM wiki) as cross-platform Agent auxiliary memory.
-// Zero database, zero vector store, zero npm dependencies — plain Markdown + YAML frontmatter + INDEX.md + LOG.md.
+// Strictly separates:
+//   1. system  — Packaged read-only System LLM Wiki (<repo>/system-wiki; sanitized skills & config only, NEVER written at runtime)
+//   2. user    — User's own personal LLM Wiki (~/.ob-nano/wiki or OB_USER_WIKI_DIR / OB_WIKI_DIR; read/write, NEVER packaged)
+//   3. project — Optional per-project local LLM Wiki (<projectDir>/.ob-wiki; read/write, NEVER packaged)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NanoError, atomicWriteFile, detectSecrets, need, resolveSafePath } from './security.js';
 
 export const WIKI_CATEGORIES = Object.freeze(['preferences', 'config', 'productions', 'skills', 'entities']);
+export const SYSTEM_WIKI_CATEGORIES = Object.freeze(['config', 'skills']);
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const WORKSPACE_TEXT_EXTS = new Set(['.md', '.txt', '.json', '.yaml', '.yml', '.srt']);
-const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '__pycache__', '.ob-wiki']);
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', '.next', '__pycache__', '.ob-wiki', 'system-wiki']);
 const MAX_PAGE_BYTES = 24 * 1024;
 const MAX_SEARCH_FILE_BYTES = 256 * 1024;
 
-export function defaultWikiDir(env = process.env) {
-  return path.resolve(env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki'));
+export function defaultSystemWikiDir() {
+  return path.join(REPO_ROOT, 'system-wiki');
 }
 
-export function resolveWikiRoots({ scope = 'all', projectDir = null, env = process.env } = {}) {
-  const globalDir = defaultWikiDir(env);
+export function defaultUserWikiDir(env = process.env) {
+  return path.resolve(env.OB_USER_WIKI_DIR || env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki'));
+}
+
+// Alias kept for compatibility with callers referencing defaultWikiDir.
+export const defaultWikiDir = defaultUserWikiDir;
+
+function realOrResolved(target) {
+  const resolved = path.resolve(target);
+  try { return fs.realpathSync(resolved); } catch {
+    const parent = path.dirname(resolved);
+    if (parent !== resolved) {
+      try { return path.join(fs.realpathSync(parent), path.basename(resolved)); } catch {}
+    }
+    return resolved;
+  }
+}
+
+function isSameOrInside(candidate, root) {
+  const rel = path.relative(realOrResolved(root), realOrResolved(candidate));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function assertNotSystemDir(targetDir, systemDir = defaultSystemWikiDir()) {
+  if (isSameOrInside(targetDir, systemDir)) {
+    throw new NanoError(
+      'FORBIDDEN',
+      '用户自用或项目 Wiki 路径禁止指向打包用 system-wiki 目录，请将 OB_WIKI_DIR / OB_USER_WIKI_DIR 设置为独立目录以防污染发版包',
+      { targetDir, systemDir }
+    );
+  }
+}
+
+function normalizeScope(rawScope, fallback = 'all') {
+  const s = String(rawScope || fallback).trim().toLowerCase();
+  if (s === 'global') return 'user';
+  need(['all', 'user', 'project', 'system'].includes(s), 'scope 须为 all / user（或 global）/ project / system');
+  return s;
+}
+
+export function resolveWikiRoots({ scope = 'all', projectDir = null, env = process.env, systemWikiDir = defaultSystemWikiDir() } = {}) {
+  const normalized = normalizeScope(scope, 'all');
+  const userDir = defaultUserWikiDir(env);
+  const sysDir = path.resolve(systemWikiDir);
   let projWiki = null;
   if (projectDir) {
-    const safeProj = resolveSafePath(projectDir, { extraAllowedRoots: [globalDir] });
+    const safeProj = resolveSafePath(projectDir, { extraAllowedRoots: [userDir, sysDir] });
     projWiki = path.join(safeProj, '.ob-wiki');
   }
-  if (scope === 'project') {
+
+  if (normalized === 'system') {
+    return [{ scope: 'system', dir: sysDir, readOnly: true }];
+  }
+  if (normalized === 'project') {
     need(projWiki, 'scope="project" 时必须提供 projectDir');
-    return [{ scope: 'project', dir: projWiki }];
+    assertNotSystemDir(projWiki, sysDir);
+    return [{ scope: 'project', dir: projWiki, readOnly: false }];
   }
-  if (scope === 'global') {
-    return [{ scope: 'global', dir: globalDir }];
+  if (normalized === 'user') {
+    assertNotSystemDir(userDir, sysDir);
+    return [{ scope: 'user', dir: userDir, readOnly: false }];
   }
-  return projWiki
-    ? [{ scope: 'project', dir: projWiki }, { scope: 'global', dir: globalDir }]
-    : [{ scope: 'global', dir: globalDir }];
+
+  // scope === 'all': highest priority first (project > user > system)
+  const list = [];
+  if (projWiki) {
+    assertNotSystemDir(projWiki, sysDir);
+    list.push({ scope: 'project', dir: projWiki, readOnly: false });
+  }
+  if (!isSameOrInside(userDir, sysDir)) {
+    list.push({ scope: 'user', dir: userDir, readOnly: false });
+  }
+  list.push({ scope: 'system', dir: sysDir, readOnly: true });
+  return list;
 }
 
 function normalizeSlug(slug) {
@@ -104,10 +168,10 @@ export function extractWikiLinks(text) {
   return [...links];
 }
 
-function listWikiPages(wikiDir, scope) {
+export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGORIES } = {}) {
   if (!fs.existsSync(wikiDir)) return [];
   const pages = [];
-  for (const cat of WIKI_CATEGORIES) {
+  for (const cat of allowedCategories) {
     const dir = path.join(wikiDir, cat);
     if (!fs.existsSync(dir)) continue;
     let entries;
@@ -122,6 +186,7 @@ function listWikiPages(wikiDir, scope) {
         const stat = fs.statSync(fullPath);
         pages.push({
           scope,
+          readOnly: scope === 'system',
           key: `${cat}/${slug}`,
           category: cat,
           slug,
@@ -144,10 +209,9 @@ function listWikiPages(wikiDir, scope) {
   return pages;
 }
 
-export function rebuildIndex(wikiDir) {
-  fs.mkdirSync(wikiDir, { recursive: true });
-  const pages = listWikiPages(wikiDir, 'local');
-  const byCat = new Map(WIKI_CATEGORIES.map(c => [c, []]));
+export function renderIndexMarkdown(wikiDir, { allowedCategories = WIKI_CATEGORIES } = {}) {
+  const pages = listWikiPages(wikiDir, 'local', { allowedCategories });
+  const byCat = new Map(allowedCategories.map(c => [c, []]));
   for (const p of pages) byCat.get(p.category)?.push(p);
 
   const lines = [
@@ -156,7 +220,7 @@ export function rebuildIndex(wikiDir) {
     `> Auto-maintained local knowledge index (${pages.length} pages). Plain Markdown; editable & forgettable.`,
     ''
   ];
-  for (const cat of WIKI_CATEGORIES) {
+  for (const cat of allowedCategories) {
     const items = byCat.get(cat) || [];
     if (!items.length) continue;
     lines.push(`## ${cat}`);
@@ -166,13 +230,20 @@ export function rebuildIndex(wikiDir) {
     }
     lines.push('');
   }
-  const content = lines.join('\n').trimEnd() + '\n';
+  return { count: pages.length, content: lines.join('\n').trimEnd() + '\n' };
+}
+
+export function rebuildIndex(wikiDir) {
+  assertNotSystemDir(wikiDir);
+  fs.mkdirSync(wikiDir, { recursive: true });
+  const { count, content } = renderIndexMarkdown(wikiDir);
   const indexPath = path.join(wikiDir, 'INDEX.md');
   atomicWriteFile(indexPath, content);
-  return { indexPath, count: pages.length, content };
+  return { indexPath, count, content };
 }
 
 function appendLog(wikiDir, action, key, detail = '') {
+  assertNotSystemDir(wikiDir);
   const logPath = path.join(wikiDir, 'LOG.md');
   const stamp = new Date().toISOString().slice(0, 19) + 'Z';
   const line = `- ${stamp} | ${action} | ${key}${detail ? ` | ${detail}` : ''}\n`;
@@ -214,7 +285,6 @@ function compileMatcher(query, useRegex) {
   if (!q) return { mode: 'all', terms: [] };
   if (useRegex) {
     need(q.length <= 200, '正则表达式过长（上限 200 字符）');
-    // Guard against obvious nested quantifier catastrophic backtracking.
     need(!/\([^)]*[+*][^)]*\)[+*]/.test(q), '为防止正则回溯风险，请简化嵌套量词表达式');
     try {
       return { mode: 'regex', re: new RegExp(q, 'i') };
@@ -268,20 +338,32 @@ function grepLines(text, matcher, maxSnippets = 4) {
   return matches;
 }
 
-export function runWiki(input = {}, { env = process.env } = {}) {
+export function runWiki(input = {}, { env = process.env, systemWikiDir = defaultSystemWikiDir() } = {}) {
   const action = String(input.action || 'index').trim().toLowerCase();
   const validActions = ['index', 'search', 'read', 'write', 'forget', 'lint'];
   need(validActions.includes(action), `action 须为 ${validActions.join(' / ')}`);
 
-  const scope = input.scope || (input.projectDir ? 'all' : 'global');
-  need(['global', 'project', 'all'].includes(scope), 'scope 须为 global / project / all');
-  const roots = resolveWikiRoots({ scope, projectDir: input.projectDir, env });
+  const defaultScope = (action === 'write' || action === 'forget' || action === 'lint') ? 'user' : 'all';
+  const scope = normalizeScope(input.scope, defaultScope);
 
-  // Merge pages with project scope overriding global on duplicate category/slug.
+  if ((action === 'write' || action === 'forget') && scope === 'system') {
+    throw new NanoError(
+      'FORBIDDEN',
+      '系统内置 Wiki（system）为只读打包资产，禁止写入或删除；请使用 scope="user"（用户自用）或 scope="project"（项目本地）层覆盖'
+    );
+  }
+  if ((action === 'write' || action === 'forget') && scope === 'all') {
+    throw new NanoError('INVALID', `${action} 操作必须指定明确写入层（user 或 project），不能为 all`);
+  }
+
+  const roots = resolveWikiRoots({ scope, projectDir: input.projectDir, env, systemWikiDir });
+
+  // Merge pages with priority: project > user > system.
   const loadMergedPages = () => {
     const byKey = new Map();
     for (const r of [...roots].reverse()) {
-      for (const page of listWikiPages(r.dir, r.scope)) {
+      const allowedCategories = r.scope === 'system' ? SYSTEM_WIKI_CATEGORIES : WIKI_CATEGORIES;
+      for (const page of listWikiPages(r.dir, r.scope, { allowedCategories })) {
         byKey.set(page.key, page);
       }
     }
@@ -291,13 +373,18 @@ export function runWiki(input = {}, { env = process.env } = {}) {
   if (action === 'index') {
     const catFilter = input.category ? normalizeCategory(input.category) : null;
     const pages = loadMergedPages().filter(p => !catFilter || p.category === catFilter);
+    const countsByScope = { system: 0, user: 0, project: 0 };
+    for (const p of pages) countsByScope[p.scope] = (countsByScope[p.scope] || 0) + 1;
     return {
       action: 'index',
-      wikiDirs: roots.map(r => ({ scope: r.scope, dir: r.dir, exists: fs.existsSync(r.dir) })),
+      scope,
+      wikiDirs: roots.map(r => ({ scope: r.scope, dir: r.dir, readOnly: r.readOnly, exists: fs.existsSync(r.dir) })),
       count: pages.length,
+      countsByScope,
       pages: pages.map(p => ({
         key: p.key,
         scope: p.scope,
+        readOnly: p.readOnly,
         category: p.category,
         title: p.title,
         tags: p.tags,
@@ -337,6 +424,7 @@ export function runWiki(input = {}, { env = process.env } = {}) {
       action: 'read',
       key: page.key,
       scope: page.scope,
+      readOnly: page.readOnly,
       path: page.path,
       title: page.title,
       category: page.category,
@@ -352,8 +440,8 @@ export function runWiki(input = {}, { env = process.env } = {}) {
   if (action === 'write') {
     const category = normalizeCategory(input.category);
     const slug = normalizeSlug(input.slug);
-    const writeScope = input.scope === 'project' ? 'project' : 'global';
-    const targetRoot = resolveWikiRoots({ scope: writeScope, projectDir: input.projectDir, env })[0];
+    const targetRoot = roots[0];
+    assertNotSystemDir(targetRoot.dir, systemWikiDir);
     const mode = input.mode || 'replace';
     need(['replace', 'append'].includes(mode), 'mode 须为 replace 或 append');
 
@@ -416,8 +504,8 @@ export function runWiki(input = {}, { env = process.env } = {}) {
   if (action === 'forget') {
     const category = normalizeCategory(input.category);
     const slug = normalizeSlug(input.slug);
-    const forgetScope = input.scope === 'project' ? 'project' : 'global';
-    const targetRoot = resolveWikiRoots({ scope: forgetScope, projectDir: input.projectDir, env })[0];
+    const targetRoot = roots[0];
+    assertNotSystemDir(targetRoot.dir, systemWikiDir);
     const filePath = path.join(targetRoot.dir, category, `${slug}.md`);
     if (!fs.existsSync(filePath)) {
       throw new NanoError('NOT_FOUND', `找不到要遗忘的页面：${category}/${slug}`);
@@ -471,7 +559,6 @@ export function runWiki(input = {}, { env = process.env } = {}) {
           if (bodyLower.includes(t)) { score += 3; hitTerm = true; }
           if (hitTerm) matchedTerms++;
         }
-        // Boost when all query terms match in the same page.
         if (matchedTerms === matcher.terms.length && matcher.terms.length > 1) score += 8;
         if (score > 0) matches = grepLines(p.body, matcher, 4);
       }
@@ -480,6 +567,7 @@ export function runWiki(input = {}, { env = process.env } = {}) {
         results.push({
           source: 'wiki',
           scope: p.scope,
+          readOnly: p.readOnly,
           key: p.key,
           category: p.category,
           title: p.title,
@@ -515,15 +603,20 @@ export function runWiki(input = {}, { env = process.env } = {}) {
     results.sort((a, b) => b.score - a.score || String(a.key || a.path).localeCompare(String(b.key || b.path)));
     return {
       action: 'search',
+      scope,
       query: input.query || '',
       totalMatches: results.length,
       results: results.slice(0, maxResults)
     };
   }
 
-  // action === 'lint': Karpathy LLM Wiki health pass + INDEX.md sync.
-  const targetRoot = resolveWikiRoots({ scope: input.scope === 'project' ? 'project' : 'global', projectDir: input.projectDir, env })[0];
-  const pages = listWikiPages(targetRoot.dir, targetRoot.scope);
+  // action === 'lint': checks broken wikilinks, orphans, frontmatter, size, staleness.
+  // For system scope, runs strictly read-only without mutating packaged files.
+  const targetRoot = scope === 'all'
+    ? resolveWikiRoots({ scope: 'user', projectDir: input.projectDir, env, systemWikiDir })[0]
+    : roots[0];
+  const allowedCategories = targetRoot.scope === 'system' ? SYSTEM_WIKI_CATEGORIES : WIKI_CATEGORIES;
+  const pages = listWikiPages(targetRoot.dir, targetRoot.scope, { allowedCategories });
   const keys = new Set(pages.map(p => p.key));
   const slugs = new Set(pages.map(p => p.slug));
   const incoming = new Map(pages.map(p => [p.key, 0]));
@@ -555,14 +648,20 @@ export function runWiki(input = {}, { env = process.env } = {}) {
   const orphans = pages
     .filter(p => p.category === 'entities' && (incoming.get(p.key) || 0) === 0)
     .map(p => p.key);
-  const idx = rebuildIndex(targetRoot.dir);
-  appendLog(targetRoot.dir, 'lint', `pages=${pages.length}`, `broken=${brokenLinks.length}`);
+
+  let indexRebuilt = false;
+  if (!targetRoot.readOnly) {
+    rebuildIndex(targetRoot.dir);
+    appendLog(targetRoot.dir, 'lint', `pages=${pages.length}`, `broken=${brokenLinks.length}`);
+    indexRebuilt = true;
+  }
 
   return {
     action: 'lint',
     scope: targetRoot.scope,
+    readOnly: targetRoot.readOnly,
     wikiDir: targetRoot.dir,
-    indexRebuilt: true,
+    indexRebuilt,
     totalPages: pages.length,
     brokenLinks,
     orphans,

@@ -5,7 +5,12 @@ description: Maintain and query OB-Nano's lightweight local grep + LLM wiki memo
 
 # OB-Nano Grep + LLM Wiki Memory
 
-OB-Nano stores auxiliary memory as plain Markdown files with YAML frontmatter in `~/.ob-nano/wiki` (or `OB_WIKI_DIR`) plus optional project-local `<projectDir>/.ob-wiki`. It works identically across every Agent platform and is directly human-editable.
+OB-Nano strictly separates **3 Markdown Wiki layers** (all plain Markdown + YAML frontmatter, zero database, shared across every Agent platform):
+1. `system` (`<package>/system-wiki/`): **Packaged, read-only** built-in reference skills & non-sensitive configs. Never mutated at runtime and never stores personal/test data.
+2. `user` (`~/.ob-nano/wiki`, or `OB_USER_WIKI_DIR` / `OB_WIKI_DIR`): **Your personal read/write wiki** (preferences, non-sensitive config, production logs, custom skills, entities). Never packaged or released.
+3. `project` (`<projectDir>/.ob-wiki/`): **Optional per-project read/write overlay** (gitignored, never packaged).
+
+On `index` / `search` / `read` with `scope="all"`, priority is **`project` > `user` > `system`**. Writing or forgetting defaults to `scope="user"` and refuses `scope="system"`.
 
 ## 5 Categories
 - `preferences`: User style & workflow defaults (aspect ratio, default model, subtitle/BGM rules). **Defaults only — always visible, editable, and forgettable.**

@@ -9,18 +9,18 @@ test('ob_compile: Seedance 方言编译、DAG 并发波次、零费用分层与�
   const res = compileStoryboard({
     targetModel: 'seedance',
     aspect: '9:16',
-    style: '暗黑校园写实电影感',
+    style: '都市悬疑电影感',
     cast: {
-      '林澈': { look: '黑发深蓝校服', ref: 'assets/linche.png', voice: 'assets/linche.wav' }
+      '陈默': { look: '短黑发深灰风衣', ref: 'assets/chenmo.png', voice: 'assets/chenmo.wav' }
     },
     scenes: {
-      '医务室': { desc: '冷白荧光灯校园医务室', ref: 'assets/clinic.png' }
+      '档案室': { desc: '冷白顶灯旧档案室', ref: 'assets/archive.png' }
     },
     shots: [
-      { id: 's01', duration: 4, framing: '空镜', visual: '雨夜空镜教学楼外景', scene: '医务室' },
-      { id: 's02', duration: 4, framing: '中近景', camera: '慢推', characters: ['林澈'], scene: '医务室', action: '林澈扣住对方手腕', line: '这支针剂不是退烧药。' },
-      { id: 's03', duration: 3, firstFrameSource: 'previous_tail', framing: '特写', characters: ['林澈'], action: '林澈抬眼冷笑', line: '你以为把病历烧掉就没有人知道昨晚天台到底发生过什么事了吗？' },
-      { id: 's04', duration: 2, type: 'title', html: '<h1>EP06</h1>', visual: '剧名卡' }
+      { id: 's01', duration: 4, framing: '空镜', visual: '雨夜空镜大楼外景', scene: '档案室' },
+      { id: 's02', duration: 4, framing: '中近景', camera: '慢推', characters: ['陈默'], scene: '档案室', action: '陈默翻开泛黄卷宗', line: '这份记录被人改过。' },
+      { id: 's03', duration: 3, firstFrameSource: 'previous_tail', framing: '特写', characters: ['陈默'], action: '陈默抬头直视镜头', line: '你以为把这份档案藏在顶楼保险柜里就没有人能查到昨晚的真相了吗？' },
+      { id: 's04', duration: 2, type: 'title', html: '<h1>EP01</h1>', visual: '剧名卡' }
     ]
   });
 
@@ -30,8 +30,8 @@ test('ob_compile: Seedance 方言编译、DAG 并发波次、零费用分层与�
   assert.equal(res.compiled[1].tier, 'i2v');
   assert.equal(res.compiled[3].tier, 'html_motion');
   assert.match(res.compiled[1].videoPrompt, /@图1/);
-  assert.match(res.compiled[1].videoPrompt, /\{这支针剂不是退烧药。\}/);
-  assert.equal(res.compiled[1].voiceRef, 'assets/linche.wav');
+  assert.match(res.compiled[1].videoPrompt, /\{这份记录被人改过。\}/);
+  assert.equal(res.compiled[1].voiceRef, 'assets/chenmo.wav');
   assert.ok(res.warnings.some(w => w.id === 's03' && w.code === 'DIALOGUE_PACE'));
 });
 

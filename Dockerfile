@@ -9,11 +9,12 @@ COPY package.json LICENSE ./
 COPY bin ./bin
 COPY src ./src
 COPY skills ./skills
+COPY system-wiki ./system-wiki
 
-RUN mkdir -p /tmp/ob-nano-wiki && chown -R node:node /app /tmp/ob-nano-wiki
+RUN mkdir -p /tmp/ob-nano-user-wiki && chown -R node:node /app /tmp/ob-nano-user-wiki
 
 USER node
 
-ENV OB_WIKI_DIR=/tmp/ob-nano-wiki
+ENV OB_USER_WIKI_DIR=/tmp/ob-nano-user-wiki
 
 ENTRYPOINT ["node", "--no-warnings", "bin/ob-nano.js", "mcp"]

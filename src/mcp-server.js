@@ -10,7 +10,7 @@ import { inspectBatch } from './inspect.js';
 import { renderTimeline } from './render.js';
 import { NanoError } from './security.js';
 import { synthesizeLocal } from './synth.js';
-import { WIKI_CATEGORIES, defaultWikiDir, runWiki } from './wiki.js';
+import { WIKI_CATEGORIES, defaultSystemWikiDir, defaultUserWikiDir, runWiki } from './wiki.js';
 
 export const PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
@@ -25,7 +25,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_wiki',
-    description: 'Lightweight local grep + LLM wiki memory (preferences, config, productions, skills, entities). Plain Markdown, visible/editable/forgettable; blocks secrets.',
+    description: 'Lightweight local grep + LLM wiki memory: read-only packaged system-wiki + writable user (~/.ob-nano/wiki) & project (.ob-wiki) layers. Plain Markdown, blocks secrets.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -36,7 +36,7 @@ export const TOOLS = Object.freeze([
         query: { type: 'string' },
         regex: { type: 'boolean' },
         tags: { type: 'array', items: { type: 'string' } },
-        scope: { enum: ['global', 'project', 'all'] },
+        scope: { enum: ['all', 'user', 'global', 'project', 'system'] },
         projectDir: { type: 'string' },
         includeWorkspace: { type: 'boolean' },
         section: { type: 'string' },
@@ -167,7 +167,7 @@ export const TOOLS = Object.freeze([
 ]);
 
 const HANDLERS = {
-  ob_env: () => inspectEnv({ wikiDir: defaultWikiDir() }),
+  ob_env: () => inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() }),
   ob_wiki: args => runWiki(args),
   ob_compile: args => compileStoryboard(args),
   ob_inspect: args => inspectBatch(args),

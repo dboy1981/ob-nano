@@ -297,13 +297,14 @@ export async function probeMedia(file) {
   };
 }
 
-export async function inspectEnv({ wikiDir } = {}) {
+export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
   const tools = locateTools({ refresh: true });
   const ready = Boolean(tools.ffmpeg && tools.ffprobe);
   const hwEncoder = ready ? await detectHardwareEncoder({ refresh: true }) : null;
   const tts = [];
   if (tools.say) tts.push('macos-say');
   if (tools.edgeTts) tts.push('edge-tts');
+  const userWikiDir = wikiDir || process.env.OB_USER_WIKI_DIR || process.env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki');
   return {
     ready,
     node: process.version,
@@ -312,7 +313,9 @@ export async function inspectEnv({ wikiDir } = {}) {
     ffmpeg: tools.ffmpeg,
     ffprobe: tools.ffprobe,
     hwEncoder,
-    wikiDir: wikiDir || process.env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki'),
+    wikiDir: userWikiDir,
+    userWikiDir,
+    ...(systemWikiDir ? { systemWikiDir } : {}),
     optional: {
       whisper: Boolean(tools.whisper),
       chrome: Boolean(tools.chrome),
