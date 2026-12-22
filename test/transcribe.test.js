@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
-import { parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
+import { dropSoundTags, isSoundTag, parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
 
 // whisper.cpp writes token text as raw bytes; build fixtures the same way (latin1 = byte-for-byte).
 const bytes = s => Buffer.from(s, 'utf8').toString('latin1');
@@ -60,6 +60,17 @@ test('parseWhisperJson：重组被拆开的 UTF-8 字、标点归前词、英文
     [3, 4.2, 'Sunset timestamps.'],
     [4.9, 5, 'Done']
   ]);
+});
+
+test('声音标注不算人声：整段都是标注才去掉，被停顿拆开的也认得，正常台词原样保留', () => {
+  for (const tag of ['(Bell)', ' [Music] ', '（铃声）', '【掌声】', '*sighs*', '♪', '♪♪', '(soft music) (rain)', '[BLANK_AUDIO]', '。']) assert.equal(isSoundTag(tag), true, tag);
+  for (const said of ['你好', '(Bell) 你好', '♪ 一闪一闪 ♪', '3', 'Hello (laughs)', '（没有说完']) assert.equal(isSoundTag(said), false, said);
+
+  const seg = text => ({ text });
+  const left = (...texts) => dropSoundTags(texts.map(seg)).map(s => s.text);
+  assert.deepEqual(left('(soft', 'music)', '你好。', '(Bell)'), ['你好。']);
+  assert.deepEqual(left('（没有说完', '后面还有话'), ['（没有说完', '后面还有话']);
+  assert.deepEqual(left('你好', '再见'), ['你好', '再见']);
 });
 
 function writeFakeWhisper(dir) {

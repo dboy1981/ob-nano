@@ -141,7 +141,7 @@ node bin/ob-nano.js host setup claude-code
 
 ### 可选：语音转写
 
-`ob_inspect` 可以用本地 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 转写台词，返回句级时间戳，词级时间戳写入缓存 JSON。安装 `whisper-cli`（macOS：`brew install whisper-cpp`），再把多语言 ggml 模型（如 `ggml-base.bin`、`ggml-large-v3-turbo.bin`）放进 `~/.ob-nano/models/`（或设置 `OB_NANO_WHISPER_MODEL`）。`OB_NANO_WHISPER_LANG` 指定语言（默认 `auto`）。不配置也不影响其他功能，只是跳过转写。
+`ob_inspect` 可以用本地 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 转写台词，返回句级时间戳，词级时间戳写入缓存 JSON。`(Bell)`、`♪` 这类声音标注不算人声；时间线片段写 `dialogue: ""` 表示这一镜没有台词。安装 `whisper-cli`（macOS：`brew install whisper-cpp`），再把多语言 ggml 模型（如 `ggml-base.bin`、`ggml-large-v3-turbo.bin`）放进 `~/.ob-nano/models/`（或设置 `OB_NANO_WHISPER_MODEL`）。`OB_NANO_WHISPER_LANG` 指定语言（默认 `auto`）。不配置也不影响其他功能，只是跳过转写。
 
 转写结果缓存在素材旁的 `.ob-cache/`（渲染分段缓存在 `timeline.json` 旁）。该目录可随时删除，不会提交，也不会打进安装包。
 

@@ -30,6 +30,7 @@ function speechSource(clip) {
   if (!dub && !(clip.audioMode === 'original' && clip.hasAudio)) return null;
   const heard = dub ? { file: clip.absDub, from: 0, to: clip.clipDuration } : { file: clip.absSrc, from: clip.trimStart, to: clip.trimEnd };
   if (clip.dialogue) return heard;
+  if (!dub && clip.scriptedSilent) return null;
   const said = readCachedTranscript(heard.file)?.segments.some(s => s.text && s.end > heard.from && s.start < heard.to);
   return said ? heard : null;
 }

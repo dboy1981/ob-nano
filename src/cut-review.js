@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
 import { detectSpeechRanges } from './subtitles.js';
-import { loadTimelineLayout } from './timeline-edit.js';
+import { isScriptedSilent, loadTimelineLayout } from './timeline-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 
 const PAD = 0.05;            // breathing room kept around a word when snapping a cut
@@ -36,7 +36,7 @@ function similarity(a, b) {
 
 function speechHeard(clip) {
   const mode = clip.audio?.mode;
-  return mode !== 'mute' && mode !== 'dub';
+  return mode !== 'mute' && mode !== 'dub' && !isScriptedSilent(clip);
 }
 
 // Words of the transcript that fall within source range [a, b].
