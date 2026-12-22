@@ -6,7 +6,7 @@ cindy.onHostMessage(async function (msg) {
     var rpc = await cindy.node.request({
       method: 'tools/call',
       params: { name: msg.tool, arguments: msg.args || {} },
-      timeoutMs: 300000
+      timeoutMs: 120000 // Cindy's upper limit for cindy.node.request
     });
     if (!rpc || !rpc.ok) {
       await cindy.send({

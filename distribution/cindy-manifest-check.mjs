@@ -8,6 +8,7 @@ const MAX_TOOLS = 48;
 const MAX_SCHEMA_BYTES = 16384;
 const MAX_LOCALE_BYTES = 64 * 1024;
 const MAX_ICON_BYTES = 184320;
+export const NODE_REQUEST_TIMEOUT_MS = Object.freeze({ min: 1000, max: 120000 });
 // OB-Nano enforces a tight 6KB total tools schema budget (vs 20KB in legacy OpenBacklot).
 export const TOOLS_BUDGET_BYTES = 6144;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -80,6 +81,17 @@ export function validateCindyPlugin(pluginDir) {
   ].filter(([, v]) => Boolean(v));
   for (const [label, rel] of refs) {
     if (!existsExactCase(pluginDir, rel)) errors.push(`${label} 文件缺失：${rel}`);
+  }
+
+  // Cindy rejects cindy.node.request() timeouts outside this range, which fails every tool call.
+  if (ghost.entry && existsExactCase(pluginDir, ghost.entry)) {
+    const entrySrc = fs.readFileSync(path.join(pluginDir, ghost.entry), 'utf8');
+    for (const m of entrySrc.matchAll(/timeoutMs\s*:\s*([0-9_]+)/g)) {
+      const ms = Number(m[1].replaceAll('_', ''));
+      if (!(ms >= NODE_REQUEST_TIMEOUT_MS.min && ms <= NODE_REQUEST_TIMEOUT_MS.max)) {
+        errors.push(`${ghost.entry} 的 timeoutMs=${ms} 超出 Cindy 允许范围 ${NODE_REQUEST_TIMEOUT_MS.min}–${NODE_REQUEST_TIMEOUT_MS.max}`);
+      }
+    }
   }
 
   if (ghost.locales) {

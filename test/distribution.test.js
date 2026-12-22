@@ -14,6 +14,19 @@ import { TOOLS } from '../src/mcp-server.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
+test('Cindy 入口 timeoutMs 必须落在宿主允许范围内，否则静态校验失败', t => {
+  const pluginDir = path.join(ROOT, 'plugins/cindy');
+  const bad = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-cindy-timeout-'));
+  t.after(() => fs.rmSync(bad, { recursive: true, force: true }));
+  fs.copyFileSync(path.join(pluginDir, 'ghost.json'), path.join(bad, 'ghost.json'));
+  const entry = JSON.parse(fs.readFileSync(path.join(pluginDir, 'ghost.json'), 'utf8')).entry;
+  const src = fs.readFileSync(path.join(pluginDir, entry), 'utf8');
+  assert.match(src, /timeoutMs\s*:\s*\d+/);
+  fs.writeFileSync(path.join(bad, entry), src.replace(/timeoutMs\s*:\s*\d+/, 'timeoutMs: 300000'));
+  const check = validateCindyPlugin(bad);
+  assert.ok(check.errors.some(e => e.includes('timeoutMs=300000')), check.errors.join('; '));
+});
+
 test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转发验证（含 system-wiki 隔离）', async t => {
   const pluginDir = path.join(ROOT, 'plugins/cindy');
   const check = validateCindyPlugin(pluginDir);
