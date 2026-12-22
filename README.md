@@ -1,12 +1,28 @@
+<h1 align="center">
+  <img src="assets/logo.svg" width="64" height="64" alt=""><br>
+  OpenBacklot Nano
+</h1>
+
+<p align="center"><strong>Stateless, zero-database, zero-console, zero-npm-dependency MCP video production engine + lightweight local <code>grep + LLM wiki</code> memory for any AI Agent platform.</strong></p>
+
 <p align="center">
-  <img src="assets/logo.svg" width="128" height="128" alt="OpenBacklot Nano logo">
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/dboy1981/ob-nano/releases/latest">Download</a> ·
+  <a href="#get-started">Quick start</a> ·
+  <a href="#8-atomic-mcp-tools-5-kb-total-schema">MCP tools</a> ·
+  <a href="#long-productions-and-compact-replies">Long productions</a> ·
+  <a href="#remake-a-reference-video">Remake a video</a> ·
+  <a href="#connect-manually-over-stdio">Connect an agent</a>
 </p>
 
-<h1 align="center">OpenBacklot Nano</h1>
+![From chat to final cut. Illustration: an AI agent checks six clips with ob_inspect and renders a trailer with ob_render.](.github/readme/hero-en.webp)
 
-**Stateless, zero-database, zero-console, zero-npm-dependency MCP video production engine + lightweight local `grep + LLM wiki` memory for any AI Agent platform.**
-
-[简体中文](README.zh-CN.md)
+<p align="center">
+  <a href="LICENSE"><img src=".github/readme/license.svg" alt="MIT License"></a>
+  <a href="#get-started"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
+  <a href="#connect-manually-over-stdio"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
+  <a href="https://glama.ai/mcp/servers/dboy1981/ob-nano"><img src="https://glama.ai/mcp/servers/dboy1981/ob-nano/badges/score.svg" alt="OpenBacklot Nano MCP server on Glama"></a>
+</p>
 
 OB-Nano hands dialogue, planning, concurrency, and external AI image/video APIs back to your Agent platform (Claude Code, Codex, Cursor, Antigravity, OpenCode, Cindy Desktop, DeepSeek Harness, or any standard MCP client) and focuses strictly on two things:
 1. **Deterministic, cinema-grade, token-efficient media tooling** powered by Node.js 22+ and FFmpeg.
