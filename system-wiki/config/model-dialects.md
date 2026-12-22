@@ -7,10 +7,15 @@ updated: 2026-12-22
 ---
 
 ## Supported Dialects (`ob_compile`)
-- **seedance**: Anchors reference images with `@图1` / `@图2`, wraps spoken lines in `{dialogue}`, keeps camera motion leading and physics concise.
+- **seedance**: Anchors reference images with `@图1` / `@图2`, says which character or scene each one shows (upload in `refs` order), wraps spoken lines in `{dialogue}`, keeps camera motion leading and physics concise.
 - **veo**: Maps Chinese framing/camera cues into standard English cinematography terms with explicit quoted spoken dialogue and SFX notes.
 - **kling**: Locks subject appearance and lighting to the first frame, emphasizing smooth continuous motion and forbidding embedded subtitles or watermarks.
 - **vidu / hailuo / generic**: Structured framing, camera movement, kinetic action, dialogue, and sound cues.
+
+## Who Speaks
+- Every dialect names the speaker and keeps the other characters silent. With one character, `speaker` can be omitted.
+- Several characters without `speaker` → `SPEAKER_AMBIGUOUS`, and no `voiceRef` is guessed.
+- `speaker: "旁白"`, or a name outside `characters`, compiles as off-screen voiceover.
 
 ## Cost Tier Routing
 - Core acting, dialogue, and kinetic combat → `i2v`.
