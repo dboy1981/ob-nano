@@ -15,6 +15,44 @@ You describe the problem and confirm the result. Your AI agent (Cindy, Claude Co
 
 Before your first task, ask a maintainer to help you set up a GitHub account, write access to this repository, and an agent that has this project open and is signed in to GitHub.
 
+### First time: ask your agent to create a local branch
+
+A branch is a separate draft, so nothing you change there affects the official version. Use a new branch for each task, and create it before changing anything.
+
+Open this project in your agent, fill this in, and send it:
+
+```text
+This is my first time working on this project and I don't know Git. Please create a local branch for me. Don't change any code or push anything yet.
+What I want to do: ...
+1. Check for uncommitted changes first. If there are any, stop and tell me. Don't delete or overwrite them.
+2. Fetch the latest main and create a new branch from it. Start the name with feat/ (new feature), fix/ (bug fix), or docs/ (documentation), followed by a few English words. If you already have a separate branch prepared for this task, use that one.
+3. When you're done, tell me in plain words: the branch name, which folder it's in, and whether it's based on the latest main.
+```
+
+The branch is ready when the agent replies with something like this:
+
+> Branch `fix/subtitle-delay` is ready in the `ob-nano` folder. It's based on the latest `main`, and no files have been changed.
+
+If it says you're still on `main`, reply: "Create a branch first. Don't change main directly." Once the branch is ready, continue with Step 1 below in the same conversation. For now the branch exists only on your computer. The agent uploads it to GitHub when it opens the PR.
+
+<details>
+<summary>Prefer to type the commands yourself?</summary>
+
+Run these in the project folder, replacing `fix/subtitle-delay` with your branch name:
+
+```sh
+git status --short --branch
+git fetch origin main
+git switch --no-track -c fix/subtitle-delay origin/main
+git branch --show-current
+```
+
+If the first command lists changed files, deal with those before continuing. If the last command prints your branch name, it worked. If you're using a fork, click **Sync fork** on GitHub before running these commands.
+
+</details>
+
+### Every task: four steps
+
 **Step 1: Describe the problem or idea.** Fill this in and send it to your agent:
 
 ```text
