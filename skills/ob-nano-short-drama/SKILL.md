@@ -35,10 +35,11 @@ Prefer `detail:"summary"` for compilation, inspection and file-based rendering. 
    - `static_25d` / `html_motion` shots: render locally at zero API cost via `ob_synth`.
    - Wave 2+ `previous_tail` shots: extract predecessor tail PNG with `ob_frame(mode="tail")`, then generate I2V.
 4. **Batch L1 Triage + Single-Sheet Review**:
-   - Call `ob_inspect` once per wave with `contactSheetOut`.
+   - Name takes after the shot id (`s01.mp4`, `s01_2.mp4`…; the highest version wins, `fixed/` before `takes/`). Call `ob_inspect({inputs:[{shotsPath, ids:[...]}], contactSheetOut})` once per wave (at most 24 shots); it finds the files and compares each spoken line with the script.
+   - `LINE_MISMATCH` / `LINE_UNHEARD` → compare the two texts by meaning or listen, then retake or dub. ASR mishears names and may write Traditional characters, so this never changes the verdict. `lineCheck.unchecked` lines were not transcribed; `missing` shots have no file yet.
    - `hard_fail` → retake immediately (0 vision tokens).
    - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.
    - `ok` → review the single contact sheet JPEG for acting, lip-sync, and cross-shot face/wardrobe continuity.
 5. **Declarative Render & Log**:
-   - Write `epXX/timeline.json` → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Resume only on `pending:true` with advancing progress. Stop on `phase:"review"`. For revisions, edit with `ob_render(timelinePath, ops=[...])` (e.g. `{op:"cut",start,end}`), lock approved shots with `{op:"set",clip,locked:true}`, and `undo` if a change is wrong.
+   - Create the first cut with `ob_render({timelinePath:"epXX/timeline.json", ops:[{op:"from_shots", shotsPath:"shots.json"}]})`: script order, scripted lines as subtitles, speech levels matched. Do not write the clips by hand. Then review it with `ob_compile(timelinePath)`, add music and transitions with ops → validate with `ob_render(timelinePath, dryRun=true)` → draft with `ob_render(timelinePath, preview=true)` → final `ob_render(timelinePath)`. Resume only on `pending:true` with advancing progress. Stop on `phase:"review"`. For revisions, edit with `ob_render(timelinePath, ops=[...])` (e.g. `{op:"cut",start,end}`), lock approved shots with `{op:"set",clip,locked:true}`, and `undo` if a change is wrong.
    - Record key production lessons and model performance in `ob_wiki(action="write", category="productions", ...)`.

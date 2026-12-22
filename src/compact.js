@@ -137,6 +137,7 @@ export function compactResult(name, args, data, capture) {
     if (flagged.length < clean.items.length) {
       const { reportPath, reportError } = report();
       view = { summary: clean.summary, ...(clean.contactSheet && { contactSheet: clean.contactSheet }),
+        ...(clean.lineCheck && { lineCheck: clean.lineCheck }), ...(clean.missing && { missing: clean.missing }), ...(clean.picked && { picked: clean.picked }),
         ...(flagged.length && { items: flagged }), reportPath, reportError };
     }
   } else if (name === 'ob_render' && args.ops?.length) {

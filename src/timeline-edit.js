@@ -9,12 +9,15 @@ import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
 import { analyzeBeats } from './beats.js';
+import { findTakes, loadShots } from './takes.js';
 import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
 const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
+const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'partial', 'replace']);
+const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '21:9', '1:1', '4:5']);
 const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -209,6 +212,40 @@ async function snapToBeats(tl, op, ctx) {
   if (a.confidence < 0.5) warnings.push(`beats：节拍置信度 ${a.confidence}，切分节奏较自由，请试听；也可改 every 或参考 altBpm ${a.altBpm}`);
 }
 
+// First cut from the storyboard: one clip per shot in script order, with the scripted line as subtitle.
+async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fresh }) {
+  for (const k of Object.keys(op)) need(FROM_SHOTS_FIELDS.has(k), `from_shots 不支持字段：${k}`);
+  if (tl.clips.length) {
+    if (op.replace !== true) throw conflict('时间线已有片段，确认重建请加 replace:true（可用 undo 撤销）');
+    const locked = tl.clips.findIndex(c => c.locked);
+    if (locked >= 0) assertUnlocked(tl.clips[locked], locked + 1);
+    if (tl.sfx?.length || tl.texts?.length) warnings.push('片段已重建，sfx 与 texts 仍按原来的秒数，请核对位置');
+  }
+  const board = loadShots(op.shotsPath, { cwd: baseDir });
+  const { files, missing, picked } = findTakes(board, op.takes);
+  need(files.size > 0 && (op.partial === true || !missing.length),
+    `缺少镜头文件：${missing.join('、')}。文件名须以镜头编号开头${files.size ? '；先看已有镜头请加 partial:true' : ''}`, { missing });
+  if (missing.length) warnings.push(`粗剪不完整，缺少镜头：${missing.join('、')}`);
+  tl.clips = [];
+  for (const shot of board.shots) {
+    const file = files.get(shot.id);
+    if (!file) continue;
+    // Forward slashes keep the saved timeline usable on every OS; another Windows drive stays absolute.
+    const rel = path.relative(baseDir, file);
+    const line = String(shot.line || '').trim();
+    const clip = { id: shot.id, src: path.isAbsolute(rel) ? file : rel.split(path.sep).join('/'), ...(line ? { dialogue: line } : {}) };
+    await normalizeClip(clip, sourceInfo);
+    tl.clips.push(clip);
+  }
+  if (fresh) {
+    const known = OUTPUT_ASPECTS.has(board.aspect);
+    if (board.aspect && !known) warnings.push(`成片不支持画幅 ${board.aspect}，已用默认 9:16，可用 settings 修改`);
+    tl.output = { path: `${path.basename(baseDir) || 'episode'}_final.mp4`, ...(known ? { aspect: board.aspect } : {}) };
+    tl.audio = { levelMatch: true };
+  }
+  notes.fromShots = { clips: tl.clips.length, ...(missing.length ? { missing } : {}), ...(picked.length ? { picked } : {}) };
+}
+
 async function applyOp(tl, op, ctx) {
   const { sourceInfo, warnings } = ctx;
   need(op && typeof op === 'object' && typeof op.op === 'string', '每条操作须为 {op:"...", ...}');
@@ -394,7 +431,9 @@ async function applyOp(tl, op, ctx) {
 
   if (kind === 'beats') return snapToBeats(tl, op, ctx);
 
-  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, undo, redo）`);
+  if (kind === 'from_shots') return buildFromShots(tl, op, ctx);
+
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, from_shots, undo, redo）`);
 }
 
 function historyPaths(baseDir, timelineAbs) {
@@ -446,20 +485,26 @@ export async function editTimeline(input = {}) {
   const ops = input.ops;
   need(Array.isArray(ops), 'ops 必须是数组；传 [] 只读取当前时间线');
   need(ops.length <= MAX_OPS, `一次最多 ${MAX_OPS} 条操作`);
-  const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: true }) : null;
+  // from_shots is the only op that may start a new timeline file.
+  const building = ops[0]?.op === 'from_shots';
+  need(!ops.slice(1).some(o => o?.op === 'from_shots'), 'from_shots 只能是第一条操作');
+  need(!building || input.timelinePath, 'from_shots 需要 timelinePath');
+  const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: !building }) : null;
   need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');
+  const fresh = building && !fs.existsSync(timelineAbs);
+  need(!fresh || path.extname(timelineAbs).toLowerCase() === '.json', '新时间线须为 .json 文件');
   const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
   // Inline timelines are returned, not saved, so they leave no cache behind.
   const sourceInfo = await makeSourceInfo(baseDir, timelineAbs ? baseDir : null);
 
-  const text = timelineAbs ? readTextFile(timelineAbs) : serialize(input.timeline);
+  const text = fresh ? serialize({ clips: [] }) : timelineAbs ? readTextFile(timelineAbs) : serialize(input.timeline);
   let tl;
   try {
     tl = JSON.parse(text);
   } catch (err) {
     throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
   }
-  need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
+  need(Array.isArray(tl.clips) && (tl.clips.length > 0 || building), 'timeline.clips 不能为空');
   const rev = revisionOf(text);
   if (input.expect && input.expect !== rev) {
     throw conflict('时间线已被修改，请重新读取后再改', { expect: input.expect, current: rev });
@@ -495,7 +540,7 @@ export async function editTimeline(input = {}) {
   const notes = {};
   for (let k = 0; k < ops.length; k++) {
     try {
-      await applyOp(next, ops[k], { sourceInfo, warnings, baseDir, notes });
+      await applyOp(next, ops[k], { sourceInfo, warnings, baseDir, notes, fresh });
     } catch (err) {
       if (err instanceof NanoError) {
         err.details = { ...(err.details || {}), opIndex: k, op: ops[k]?.op };
@@ -521,8 +566,15 @@ export async function editTimeline(input = {}) {
     return { ...(await summarize(next, sourceInfo, { limit, rev: nextRev, warnings })), ...notes, changed: true, previousRev: rev, timeline: next };
   }
 
-  const extra = { ...notes, previousRev: rev, changed: true };
-  if (compact) extra.delta = timelineDelta(tl, next);
+  const extra = { ...notes, ...(fresh ? { created: true } : { previousRev: rev }), changed: true };
+  if (compact && !fresh) extra.delta = timelineDelta(tl, next);
+  // A new file has nothing to undo to; forget versions of a deleted timeline with the same name.
+  if (fresh) {
+    snapshot(h, nextRev, nextText);
+    atomicWriteFile(timelineAbs, nextText);
+    writeJsonCache(h.log, { revs: [nextRev] });
+    return summarize(next, sourceInfo, { limit, rev: nextRev, warnings, log: [nextRev], extra });
+  }
   // Record the version being replaced, drop any redo branch, then append the new one.
   snapshot(h, rev, text);
   let pos = log.lastIndexOf(rev);

@@ -10,6 +10,7 @@ import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
@@ -387,10 +388,11 @@ async function mixAudioGraph(ctx, outFile) {
   const clipLabels = [];
   const crossfadeSec = Math.max(0, Math.min(0.1, (Number(tl.audio?.crossfadeMs ?? 20)) / 1000));
   // Dialogue clean-up: rumble high-pass, FFT denoise, gentle compression (only on clips we hear speech from).
-  const voice = ctx.voiceChain ? `,${ctx.voiceChain}` : '';
+  const cleanup = ctx.voiceChain ? `,${ctx.voiceChain}` : '';
 
   clips.forEach((c, i) => {
     const label = `a${i}`;
+    const voice = (ctx.gains[i] ? `,volume=${ctx.gains[i]}dB` : '') + cleanup;
     const fades = crossfadeSec > 0 && c.clipDuration > crossfadeSec * 3
       ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(c.clipDuration - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
       : '';
@@ -580,6 +582,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       absDub,
       jCutSec: Math.max(0, Number(audioSpec.jCutSec) || 0),
       lCutSec: Math.max(0, Number(audioSpec.lCutSec) || 0),
+      levelMatch: audioSpec.levelMatch,
       dialogue: c.dialogue ? String(c.dialogue).trim() : '',
       xfade: dissolveDur > 0 ? xfadeName(trans) : null,
       fit,
@@ -778,11 +781,16 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     warnings.push('当前 FFmpeg 未编译 libass 且本机无 Chrome，字幕已回退为外挂 SRT（.srt）');
   }
 
+  const { gains, warnings: levelWarnings } = await levelClips(resolvedClips, { match: tl.audio?.levelMatch, projectDir });
+  warnings.push(...levelWarnings);
+  ctx.gains = gains;
+
   // Audio: one fast audio-only pass, cached by everything that affects the mix.
   const audioKey = hashKey({
     v: RENDER_CACHE_VERSION, total: totalDuration,
     clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
     audio: tl.audio || null,
+    ...(gains.some(Boolean) ? { gains } : {}),
     bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
       from: bgmSpec.from, fadeIn: bgmSpec.fadeIn, fadeOut: bgmSpec.fadeOut } : null,
     sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))

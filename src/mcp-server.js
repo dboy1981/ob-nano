@@ -9,6 +9,7 @@ import { inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
+import { expandShotInputs } from './takes.js';
 import { runRender } from './pipeline.js';
 import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
 import { readReport, reportResult } from './reports.js';
@@ -62,7 +63,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_compile',
-    description: 'Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.',
+    description: 'Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section/id/offset/limit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -110,7 +111,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_frame',
-    description: 'Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync: audio offset. beats: music BPM/bars.',
+    description: 'Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync: audio offset. beats: BPM/bars.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -154,7 +155,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_synth',
-    description: 'Local animation, HTML, TTS, score and SFX.',
+    description: 'Local animation, HTML, TTS, score, SFX.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,7 +183,7 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings beats undo redo. See ob-nano-timeline.',
+    description: 'Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings beats from_shots undo redo. See ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -239,12 +240,14 @@ export async function callTool(name, args = {}) {
   }
   args ??= {};
   if (['ob_compile', 'ob_inspect', 'ob_render', 'ob_frame'].includes(name)) checkCompact(args);
+  const request = args;
+  if (name === 'ob_inspect') args = expandShotInputs(args);
   const file = args.budgetPath === undefined ? process.env.OB_BUDGET_PATH : args.budgetPath;
   if (file === undefined) return execute(name, args);
   const query = name === 'ob_compile' && args.budgetPath !== undefined && Object.keys(args).length === 1;
   const budget = openBudget(file, Object.keys(HANDLERS), query);
   if (query) return budget;
-  const requestBytes = Buffer.byteLength(JSON.stringify(args));
+  const requestBytes = Buffer.byteLength(JSON.stringify(request));
   const { budgetPath: _file, ...input } = args;
   const production = ['ob_compile', 'ob_inspect', 'ob_render'].includes(name) &&
     input.reportPath === undefined && input.handoffPath === undefined;

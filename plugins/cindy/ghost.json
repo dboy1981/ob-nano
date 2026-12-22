@@ -125,7 +125,7 @@
     },
     {
       "name": "ob_compile",
-      "description": "Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section, id or offset/limit.",
+      "description": "Compile shots or review timeline. compact packs rows. summary saves report, handoff adds brief. Read handoffPath or budgetPath alone. Page reportPath by section/id/offset/limit.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -269,7 +269,7 @@
     },
     {
       "name": "ob_frame",
-      "description": "Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync: audio offset. beats: music BPM/bars.",
+      "description": "Frames, audio, grids, seams, scenes. similar finds src@times[0] in compareSrc. sync: audio offset. beats: BPM/bars.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -405,7 +405,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Local animation, HTML, TTS, score and SFX.",
+      "description": "Local animation, HTML, TTS, score, SFX.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -507,7 +507,7 @@
     },
     {
       "name": "ob_render",
-      "description": "Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings beats undo redo. See ob-nano-timeline.",
+      "description": "Render + verify. 540p preview. Retry pending only. finish skips yields. pipeline: inspect,safe_fix,reinspect,render,verify. ops edits (compact: delta, [] reads rev, expect guards): cut split move set set_all slip retime copy remove insert settings beats from_shots undo redo. See ob-nano-timeline.",
       "parameters": {
         "type": "object",
         "properties": {

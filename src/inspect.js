@@ -160,18 +160,39 @@ export function computeSafeAutoTrim(signals, { minKeepSec = 0.7, breathHead = 0.
   return { keep: [start, end], reasons };
 }
 
-function normalizeText(s) {
-  return String(s || '').toLowerCase().replace(/[\s\p{P}]/gu, '');
+// CJK is compared by character, other scripts by word (shared letters say nothing about an English line).
+function speechTokens(s) {
+  return String(s || '').toLowerCase().match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[\p{L}\p{N}]+?(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[^\p{L}\p{N}]|$)/gu) || [];
 }
 
-function lineSimilarity(expected, actual) {
-  const a = normalizeText(expected);
-  const b = normalizeText(actual);
-  if (!a || !b) return null;
-  const setA = new Set([...a]);
-  let overlap = 0;
-  for (const ch of b) if (setA.has(ch)) overlap++;
-  return Math.round((overlap / Math.max(a.length, b.length)) * 100) / 100;
+// Share of the longer text that both have in the same order (longest common subsequence).
+export function lineSimilarity(expected, actual) {
+  const a = speechTokens(expected);
+  const b = speechTokens(actual);
+  if (!a.length || !b.length) return null;
+  let row = new Array(b.length + 1).fill(0);
+  for (const x of a) {
+    const next = [0];
+    for (let j = 0; j < b.length; j++) next.push(x === b[j] ? row[j] + 1 : Math.max(row[j + 1], next[j]));
+    row = next;
+  }
+  return Math.round((row[b.length] / Math.max(a.length, b.length)) * 100) / 100;
+}
+
+// Loose on purpose: ASR mishears names and homophones, and one wrong character weighs a lot in a short line.
+const lineMatchMin = line => (speechTokens(line).length <= 4 ? 0.25 : 0.5);
+const LINE_SILENT_LUFS = -55;
+
+// Script vs. what is heard. Only a reminder to listen, never a verdict, because ASR makes mistakes too.
+export function checkLine(item, { asr, hasAudio, lufs = null }) {
+  if (!item.expectedLine) return {};
+  if (!hasAudio || (lufs != null && lufs < LINE_SILENT_LUFS) || (asr && !speechTokens(asr.text).length)) {
+    return { line: 'flagged', issue: { code: 'LINE_UNHEARD', msg: `没听到台词，剧本是「${item.expectedLine}」` } };
+  }
+  if (!asr) return { line: 'unchecked' };
+  const lineMatch = lineSimilarity(item.expectedLine, asr.text);
+  if (lineMatch == null || lineMatch >= lineMatchMin(item.expectedLine)) return { line: 'checked', lineMatch };
+  return { line: 'flagged', lineMatch, issue: { code: 'LINE_MISMATCH', msg: `台词可能念错，请听一下：剧本「${item.expectedLine}」，听到「${asr.text.slice(0, 80)}」` } };
 }
 
 const INLINE_SEGMENTS = 40;
@@ -312,9 +333,8 @@ export async function inspectBatch(input = {}) {
     if (info.kind === 'audio') {
       // Voice-over / narration recordings: no picture QC, but still transcribe.
       const asr = await tryTranscribe(item.absPath, input.transcribe ?? 'auto', info.duration);
-      const transcript = asr?.text || null;
-      const lineMatch = transcript && item.expectedLine ? lineSimilarity(item.expectedLine, transcript) : null;
-      const issues = [];
+      const { line, lineMatch, issue } = checkLine(item, { asr, hasAudio: true });
+      const issues = issue ? [issue] : [];
       if (!asr && (input.transcribe === true || input.transcribe === 'true')) issues.push(ASR_UNAVAILABLE);
       return {
         id: item.id,
@@ -325,6 +345,7 @@ export async function inspectBatch(input = {}) {
         hasAudio: true,
         ...asrFields(asr),
         ...(lineMatch != null ? { lineMatch } : {}),
+        line,
         issues
       };
     }
@@ -364,8 +385,10 @@ export async function inspectBatch(input = {}) {
     }
 
     const asr = verdict !== 'hard_fail' && info.audio ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration) : null;
-    const transcript = asr?.text || null;
-    const lineMatch = transcript && item.expectedLine ? lineSimilarity(item.expectedLine, transcript) : null;
+    // A broken take is retaken anyway; its line stays unchecked.
+    const { line, lineMatch, issue } = verdict === 'hard_fail' ? { line: item.expectedLine ? 'unchecked' : undefined }
+      : checkLine(item, { asr, hasAudio: Boolean(info.audio), lufs: signals.lufs });
+    if (issue) issues.push(issue);
     if (!asr && verdict !== 'hard_fail' && info.audio && (input.transcribe === true || input.transcribe === 'true')) {
       issues.push(ASR_UNAVAILABLE);
     }
@@ -383,6 +406,7 @@ export async function inspectBatch(input = {}) {
       maxLumaJump: signals.maxLumaJump,
       ...asrFields(asr),
       ...(lineMatch != null ? { lineMatch } : {}),
+      line,
       issues,
       ...(suggestedFix ? { suggestedFix } : {})
     };
@@ -399,9 +423,15 @@ export async function inspectBatch(input = {}) {
   const summary = { ok: 0, auto_trim: 0, hard_fail: 0 };
   for (const x of inspected) summary[x.verdict] = (summary[x.verdict] || 0) + 1;
 
+  // Say how many scripted lines were really compared, so a missing whisper setup is not mistaken for a pass.
+  const lines = { checked: 0, flagged: 0, unchecked: 0 };
+  for (const x of inspected) if (x.line) lines[x.line]++;
+
   return {
     contactSheet,
     summary,
-    items: inspected.map(({ absPath: _omit, ...rest }) => rest)
+    ...(inspected.some(x => x.line) ? { lineCheck: lines } : {}),
+    ...(input.shotTakes || {}),
+    items: inspected.map(({ absPath: _omit, line: _line, ...rest }) => rest)
   };
 }
