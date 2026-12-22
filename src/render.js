@@ -1,7 +1,8 @@
-// ob_render: Declarative timeline.json -> single-pass hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
+// ob_render: Declarative timeline.json -> resumable segmented hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback } from './ffmpeg.js';
+import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs } from './ffmpeg.js';
 import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
@@ -75,9 +76,328 @@ function loadTimeline(input) {
   throw new NanoError('INVALID', '必须提供 timeline 对象或 timelinePath');
 }
 
+
+// ---------------------------------------------------------------------------
+// Resumable segmented render.
+// Video is encoded in short windows cached under <projectDir>/.ob-cache/render/, keyed by
+// a hash of everything that affects their pixels, so an edit only re-encodes the windows it
+// touches. Each call works within a time budget and reports progress; calling again with the
+// same arguments resumes. Audio is mixed in one fast audio-only pass, then muxed losslessly.
+// ---------------------------------------------------------------------------
+
+const RENDER_CACHE_VERSION = 1;
+const EPS = 1e-6;
+
+function envNumber(name, fallback, min, max) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
+// Split the timeline into frame-counted windows. Boundaries prefer clip boundaries, never
+// fall strictly inside a dissolve overlap, and land on the frame grid when inside a clip.
+export function planRenderWindows(clips, totalDuration, fps, { targetSec = 10 } = {}) {
+  const maxSec = targetSec * 1.5;
+  const minSec = Math.min(2, targetSec / 2);
+  const q = t => Math.round(t * fps);
+  const totalFrames = Math.max(1, q(totalDuration));
+  const forbidden = clips
+    .filter(c => c.dissolveDur > 0)
+    .map(c => [c.timelineStart, c.timelineStart + c.dissolveDur]);
+  const insideDissolve = t => forbidden.some(([a, b]) => t > a + EPS && t < b - EPS);
+
+  const clipBounds = [];
+  for (let i = 1; i < clips.length; i++) {
+    const t = clips[i].timelineStart;
+    if (!(clips[i].dissolveDur > 0) && !insideDissolve(t) && q(t) > 0 && q(t) < totalFrames) clipBounds.push(t);
+  }
+
+  const windows = [];
+  let start = 0;
+  while (q(start) < totalFrames) {
+    if (totalDuration - start <= maxSec + EPS) {
+      windows.push([start, totalDuration]);
+      break;
+    }
+    let pick = null;
+    for (const t of clipBounds) {
+      if (t >= start + minSec - EPS && t <= start + maxSec + EPS && (pick === null || t > pick)) pick = t;
+    }
+    if (pick === null) {
+      let f = q(start + targetSec);
+      for (let guard = 0; guard < forbidden.length + 1; guard++) {
+        const hit = forbidden.find(([a, b]) => f / fps > a + EPS && f / fps < b - EPS);
+        if (!hit) break;
+        f = Math.ceil(hit[1] * fps - EPS);
+      }
+      pick = f >= totalFrames ? totalDuration : f / fps;
+    }
+    if (q(pick) <= q(start)) pick = Math.min(totalDuration, (q(start) + 1) / fps);
+    windows.push([start, pick]);
+    start = pick;
+  }
+  return windows.map(([s, e], index) => {
+    const startFrame = q(s);
+    const endFrame = index === windows.length - 1 ? totalFrames : q(e);
+    return { index, start: Number(s.toFixed(6)), end: Number(e.toFixed(6)), startFrame, endFrame, frames: endFrame - startFrame };
+  });
+}
+
+function piecesForWindow(win, clips) {
+  const pieces = [];
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    const ts = c.timelineStart;
+    const te = c.timelineStart + c.clipDuration;
+    const a = Math.max(ts, win.start);
+    const b = Math.min(te, win.end);
+    if (b - a <= EPS) continue;
+    pieces.push({ clip: i, localFrom: a - ts, localTo: b - ts, winStart: a - win.start });
+  }
+  return pieces;
+}
+
+function windowCues(cues, win) {
+  const out = [];
+  for (const c of cues) {
+    const s = Math.max(c.start, win.start);
+    const e = Math.min(c.end, win.end);
+    if (e - s <= 0.02) continue;
+    out.push({ ...c, start: Number((s - win.start).toFixed(3)), end: Number((e - win.start).toFixed(3)) });
+  }
+  return out;
+}
+
+function segmentCodecArgs(encoder, preview) {
+  return preview
+    ? videoCodecArgs(encoder, { crf: 26, preset: 'veryfast', bitrate: '2500k' })
+    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' });
+}
+
+async function encodeWindow(win, ctx, encoder, outFile) {
+  const { clips, width, height, fps, look, subtitle, cues, hasAssFilter } = ctx;
+  const pieces = piecesForWindow(win, clips);
+  const winLen = win.end - win.start;
+  const localCues = subtitle.burn ? windowCues(cues, win) : [];
+
+  await withTempDir('render-seg', async workDir => {
+    const inputs = [];
+    const addInput = (file, extraArgs = []) => {
+      inputs.push({ file, extraArgs });
+      return inputs.length - 1;
+    };
+    const parts = [];
+    const labels = [];
+
+    for (let k = 0; k < pieces.length; k++) {
+      const p = pieces[k];
+      const c = clips[p.clip];
+      const srcFrom = c.trimStart + p.localFrom * c.speed;
+      const srcTo = Math.min(c.trimEnd, c.trimStart + p.localTo * c.speed);
+      const vIn = addInput(c.absSrc);
+      const vf = [
+        `trim=start=${srcFrom.toFixed(4)}:end=${srcTo.toFixed(4)}`,
+        `setpts=(PTS-STARTPTS)/${c.speed.toFixed(4)}`,
+        `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
+        `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`,
+        'setsar=1',
+        `fps=${fps}`,
+        'format=yuv420p'
+      ];
+      if (c.transitionIn?.type === 'fadeblack' && p.localFrom < EPS) {
+        const fd = Math.min(c.clipDuration * 0.4, Math.max(0.1, Number(c.transitionIn.duration) || 0.25));
+        vf.push(`fade=t=in:st=0:d=${fd.toFixed(3)}`);
+      }
+      parts.push(`[${vIn}:v]${vf.join(',')}[p${k}]`);
+      labels.push(`p${k}`);
+    }
+
+    // Stitch pieces: dissolve when a clip starts inside this window right after its predecessor.
+    let cur = labels[0];
+    const isXfade = k => {
+      const p = pieces[k];
+      const c = clips[p.clip];
+      return c.dissolveDur > 0 && p.localFrom < EPS && pieces[k - 1]?.clip === p.clip - 1;
+    };
+    if (pieces.length > 1) {
+      if (!pieces.some((_, k) => k > 0 && isXfade(k))) {
+        parts.push(`${labels.map(l => `[${l}]`).join('')}concat=n=${labels.length}:v=1:a=0[vstitch]`);
+        cur = 'vstitch';
+      } else {
+        for (let k = 1; k < pieces.length; k++) {
+          const next = `vx${k}`;
+          if (isXfade(k)) {
+            const d = clips[pieces[k].clip].dissolveDur;
+            parts.push(`[${cur}][${labels[k]}]xfade=transition=fade:duration=${d.toFixed(3)}:offset=${pieces[k].winStart.toFixed(4)}[${next}]`);
+          } else {
+            parts.push(`[${cur}][${labels[k]}]concat=n=2:v=1:a=0[${next}]`);
+          }
+          cur = next;
+        }
+      }
+    }
+
+    // Per-clip image overlays, re-timed to this window.
+    let ovN = 0;
+    for (const p of pieces) {
+      const c = clips[p.clip];
+      for (const ov of c.overlays) {
+        const s = c.timelineStart + ov.start - win.start;
+        const e = c.timelineStart + ov.end - win.start;
+        if (e <= 0 || s >= winLen) continue;
+        const ovIn = addInput(ov.absSrc);
+        const next = `vov${ovN++}`;
+        parts.push(`[${cur}][${ovIn}:v]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=pass[${next}]`);
+        cur = next;
+      }
+    }
+
+    const post = [];
+    const gradeFilter = LOOK_FILTERS[look.grade || 'none'];
+    if (gradeFilter) post.push(gradeFilter);
+    if (Number(look.grain) > 0) post.push(`noise=alls=${Math.max(1, Math.min(20, Math.round(Number(look.grain))))}:allf=t+u`);
+    if (look.vignette) post.push('vignette=angle=PI/5');
+
+    if (localCues.length) {
+      if (hasAssFilter) {
+        fs.writeFileSync(path.join(workDir, 'sub.ass'), formatAss(localCues, subtitle.assOptions), 'utf8');
+        post.push('ass=filename=sub.ass');
+      } else {
+        const pngs = await renderSubtitlePngsWithChrome(localCues, workDir, subtitle.pngOptions);
+        if (pngs && pngs.length) {
+          if (post.length) {
+            parts.push(`[${cur}]${post.join(',')}[vlook]`);
+            cur = 'vlook';
+            post.length = 0;
+          }
+          pngs.forEach((s, k) => {
+            const subIn = addInput(s.pngPath);
+            parts.push(`[${cur}][${subIn}:v]overlay=0:0:enable='between(t,${s.start.toFixed(3)},${s.end.toFixed(3)})'[vsub${k}]`);
+            cur = `vsub${k}`;
+          });
+        }
+      }
+    }
+    // Guarantee exactly win.frames frames so concatenated windows never drift from the audio.
+    post.push('tpad=stop_mode=clone:stop_duration=2');
+    parts.push(`[${cur}]${post.join(',')}[vout]`);
+
+    const args = ['-nostdin', '-v', 'error', '-y'];
+    for (const inp of inputs) args.push(...inp.extraArgs, '-i', inp.file);
+    args.push(
+      '-filter_complex', parts.join(';'),
+      '-map', '[vout]', '-an',
+      ...segmentCodecArgs(encoder, ctx.preview),
+      '-frames:v', String(win.frames),
+      outFile
+    );
+    await runFfmpeg(args, { step: `ob_render_segment_${win.index}`, cwd: workDir, timeoutMs: 10 * 60_000 });
+  });
+}
+
+async function mixAudio(ctx, outFile) {
+  const { clips, tl, bgmSpec, sfxList, totalDuration } = ctx;
+  const inputs = [];
+  const addInput = (file, extraArgs = []) => {
+    inputs.push({ file, extraArgs });
+    return inputs.length - 1;
+  };
+  const parts = [];
+  const clipLabels = [];
+  const crossfadeSec = Math.max(0, Math.min(0.1, (Number(tl.audio?.crossfadeMs ?? 20)) / 1000));
+
+  clips.forEach((c, i) => {
+    const label = `a${i}`;
+    const fades = crossfadeSec > 0 && c.clipDuration > crossfadeSec * 3
+      ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(c.clipDuration - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
+      : '';
+    if (c.audioMode === 'dub' && c.absDub) {
+      const dIn = addInput(c.absDub, ['-vn']);
+      parts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${fades}[${label}]`);
+    } else if (c.audioMode === 'original' && c.hasAudio) {
+      const aIn = addInput(c.absSrc, ['-vn']);
+      const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
+      parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000,aformat=channel_layouts=stereo${fades}[${label}]`);
+    } else {
+      parts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
+    }
+    clipLabels.push(label);
+  });
+
+  // Dialogue bus: sequential concat, or adelay placement for J/L-cuts and dissolve overlaps.
+  const placed = clips.some(c => c.jCutSec > 0 || c.lCutSec > 0 || c.dissolveDur > 0);
+  let dialogue;
+  if (clips.length === 1) {
+    dialogue = clipLabels[0];
+  } else if (!placed) {
+    parts.push(`${clipLabels.map(l => `[${l}]`).join('')}concat=n=${clips.length}:v=0:a=1[adlg]`);
+    dialogue = 'adlg';
+  } else {
+    const delayed = clips.map((c, i) => {
+      const ms = Math.max(0, Math.round((c.timelineStart - c.jCutSec) * 1000));
+      parts.push(`[${clipLabels[i]}]adelay=${ms}|${ms}[adel${i}]`);
+      return `[adel${i}]`;
+    });
+    parts.push(`${delayed.join('')}amix=inputs=${delayed.length}:duration=longest:dropout_transition=0:normalize=0[adlg]`);
+    dialogue = 'adlg';
+  }
+
+  const mix = [`[${dialogue}]`];
+  if (tl.audio?.roomTone && tl.audio.roomTone !== 'none') {
+    const amp = tl.audio.roomTone === 'night_wind' ? 0.008 : 0.003;
+    parts.push(`anoisesrc=color=brown:a=${amp}:r=48000:d=${totalDuration.toFixed(3)},lowpass=f=900[aroom]`);
+    mix.push('[aroom]');
+  }
+  if (bgmSpec) {
+    const bIn = addInput(bgmSpec.absSrc, ['-stream_loop', '-1', '-vn']);
+    parts.push(`[${bIn}:a]atrim=duration=${totalDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${bgmSpec.volume.toFixed(3)}[abgm_raw]`);
+    if (bgmSpec.ducking) {
+      parts.push(`[${dialogue}]asplit=2[adlg_keep][adlg_sc]`);
+      mix[0] = '[adlg_keep]';
+      parts.push('[abgm_raw][adlg_sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=260[abgm]');
+    } else {
+      parts.push('[abgm_raw]anull[abgm]');
+    }
+    mix.push('[abgm]');
+  }
+  sfxList.forEach((s, i) => {
+    const sIn = addInput(s.absSrc, ['-vn']);
+    const ms = Math.round(s.at * 1000);
+    parts.push(`[${sIn}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.volume.toFixed(3)},adelay=${ms}|${ms}[asfx${i}]`);
+    mix.push(`[asfx${i}]`);
+  });
+
+  let master = dialogue;
+  if (mix.length > 1) {
+    parts.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:dropout_transition=0:normalize=0[amix]`);
+    master = 'amix';
+  }
+  const targetLufs = tl.audio?.loudnorm !== false ? Number(tl.audio?.loudnorm ?? -16) : null;
+  if (targetLufs != null && Number.isFinite(targetLufs)) {
+    parts.push(`[${master}]loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[afinal]`);
+    master = 'afinal';
+  }
+
+  const args = ['-nostdin', '-v', 'error', '-y'];
+  for (const inp of inputs) args.push(...inp.extraArgs, '-i', inp.file);
+  args.push(
+    '-filter_complex', parts.join(';'),
+    '-map', `[${master}]`,
+    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
+    '-t', totalDuration.toFixed(3),
+    outFile
+  );
+  await runFfmpeg(args, { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
+}
+
+function concatListLine(file) {
+  return `file '${file.replace(/'/g, "'\\''")}'`;
+}
+
 export async function renderTimeline(input = {}) {
+  const startedAt = Date.now();
   const tl = loadTimeline(input);
   const dryRun = Boolean(input.dryRun);
+  const preview = Boolean(input.preview);
   const outSpec = tl.output || {};
   need(outSpec.path, 'timeline.output.path 必填');
   need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
@@ -85,11 +405,16 @@ export async function renderTimeline(input = {}) {
   const baseDir = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : process.cwd();
   const resolveRel = (p, mustExist = true) => resolveSafePath(p, { cwd: baseDir, mustExist });
 
-  const outPath = resolveRel(outSpec.path, false);
+  const finalOutPath = resolveRel(outSpec.path, false);
+  const outPath = preview
+    ? finalOutPath.slice(0, finalOutPath.length - path.extname(finalOutPath).length) + '.preview.mp4'
+    : finalOutPath;
+  const projectDir = input.timelinePath ? baseDir : path.dirname(finalOutPath);
   const aspect = outSpec.aspect || '9:16';
-  const resolution = outSpec.resolution || '1080p';
+  const resolution = preview ? '540p' : (outSpec.resolution || '1080p');
   const fps = Math.max(12, Math.min(60, Number(outSpec.fps) || 24));
   const { width, height } = resolveCanvasSize(aspect, resolution);
+  const wide = aspect === '16:9' || aspect === '21:9';
 
   // Resolve and probe every input asset
   const resolvedClips = [];
@@ -174,12 +499,15 @@ export async function renderTimeline(input = {}) {
     allInputPaths.push(absSfx);
     sfxList.push({
       absSrc: absSfx,
-      at: Math.max(0, Number(s.at) || 0),
+      at: Math.max(0, Math.min(totalDuration, Number(s.at) || 0)),
       volume: Math.max(0.05, Math.min(2.0, Number(s.volume ?? 0.7)))
     });
   }
 
   assertDistinctOutput(outPath, allInputPaths);
+  const windows = planRenderWindows(resolvedClips, totalDuration, fps, {
+    targetSec: envNumber('OB_RENDER_SEGMENT_SEC', 10, 0.5, 600)
+  });
 
   if (dryRun) {
     return {
@@ -190,6 +518,7 @@ export async function renderTimeline(input = {}) {
       estimatedDuration: totalDuration,
       targetRes: `${width}x${height}`,
       fps,
+      segments: windows.length,
       hasBgm: Boolean(bgmSpec),
       sfxCount: sfxList.length,
       dialogueClips: resolvedClips.filter(c => c.dialogue).length,
@@ -197,312 +526,197 @@ export async function renderTimeline(input = {}) {
     };
   }
 
-  // Build aligned subtitle cues (VAD when enabled)
+  // Subtitle cues (VAD alignment cached per source file).
   const subSpec = tl.subtitles || {};
   const subMode = subSpec.mode || 'soft_srt';
+  const maxChars = wide ? 24 : 16;
   const allCues = [];
   if (subMode !== 'none') {
     for (const c of resolvedClips) {
       if (!c.dialogue) continue;
       const speechFile = c.absDub || (c.hasAudio ? c.absSrc : null);
-      const speechRanges = subSpec.vadAlign !== false && speechFile
-        ? (await detectSpeechRanges(speechFile, c.sourceDuration))
-            .map(([s, e]) => [Math.max(0, (s - c.trimStart) / c.speed), Math.min(c.clipDuration, (e - c.trimStart) / c.speed)])
-            .filter(([s, e]) => e > s + 0.08)
+      const ranges = subSpec.vadAlign !== false && speechFile
+        ? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(speechFile), duration: c.sourceDuration },
+          () => detectSpeechRanges(speechFile, c.sourceDuration))
         : [];
-      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, {
-        maxChars: aspect === '16:9' || aspect === '21:9' ? 24 : 16
-      }));
+      const speechRanges = ranges
+        .map(([s, e]) => [Math.max(0, (s - c.trimStart) / c.speed), Math.min(c.clipDuration, (e - c.trimStart) / c.speed)])
+        .filter(([s, e]) => e > s + 0.08);
+      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, { maxChars }));
+    }
+  }
+  const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
+  const subtitle = {
+    mode: subMode,
+    burn: allCues.length > 0 && (subMode === 'burn_in' || subMode === 'ass_karaoke'),
+    assOptions: { width, height, fontSize, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
+    pngOptions: { width, height, fontSize, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
+  };
+
+  // Cache layout: one directory per output file; segment files are named by content hash.
+  const renderDir = cacheDir(projectDir, 'render', `${path.basename(outPath, path.extname(outPath)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(outPath, 10)}`);
+  const manifestPath = path.join(renderDir, 'render.json');
+  const hwAccel = outSpec.hwAccel ?? 'auto';
+  const manifest = readJsonCache(manifestPath);
+  let encoder = hwAccel === 'none' || hwAccel === 'cpu'
+    ? 'libx264'
+    : (manifest?.hwAccel === hwAccel && manifest?.encoder) || (hwAccel === 'auto' ? await detectHardwareEncoder() : hwAccel);
+  const saveManifest = () => writeJsonCache(manifestPath, { v: RENDER_CACHE_VERSION, hwAccel, encoder });
+  saveManifest();
+
+  const hasAssFilter = subtitle.burn ? await hasFfmpegFilter('ass') : false;
+  const ctx = {
+    clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
+    look: tl.look || {}, subtitle, cues: allCues, hasAssFilter
+  };
+  const fp = file => fileFingerprint(file);
+  const segmentKey = win => hashKey({
+    v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames, look: ctx.look,
+    pieces: piecesForWindow(win, resolvedClips).map(p => {
+      const c = resolvedClips[p.clip];
+      return {
+        src: fp(c.absSrc), from: Number((c.trimStart + p.localFrom * c.speed).toFixed(4)), to: Number((c.trimStart + p.localTo * c.speed).toFixed(4)),
+        speed: c.speed, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.localFrom < EPS ? c.transitionIn : null,
+        dissolve: c.dissolveDur, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y }))
+      };
+    }),
+    cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
+    sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
+  });
+
+  const budgetMs = envNumber('OB_RENDER_BUDGET_SEC', 80, 0, 3600) * 1000;
+  const segFiles = windows.map(w => path.join(renderDir, `v-${segmentKey(w)}.mp4`));
+  let rendered = 0;
+  let lastSegMs = 0;
+  const subtitleEngine = !subtitle.burn ? subMode
+    : (hasAssFilter ? 'libass' : (locateTools().chrome ? 'chrome_png_overlay' : 'soft_srt_fallback'));
+  const pending = phase => ({
+    done: false,
+    pending: true,
+    ok: true,
+    outputPath: outPath,
+    phase,
+    progress: {
+      segmentsDone: segFiles.filter(f => fs.existsSync(f)).length,
+      segmentsTotal: segFiles.length,
+      renderedThisCall: rendered
+    },
+    next: 'Call ob_render again with the same arguments to continue; finished segments are reused.'
+  });
+
+  for (let i = 0; i < windows.length; i++) {
+    if (fs.existsSync(segFiles[i])) continue;
+    const elapsed = Date.now() - startedAt;
+    if (rendered > 0 && elapsed + lastSegMs * 1.2 > budgetMs) return pending('video');
+    const t0 = Date.now();
+    const tmp = path.join(renderDir, `.tmp-${process.pid}-${i}-${hashKey([Date.now(), Math.random()], 8)}.mp4`);
+    try {
+      try {
+        await encodeWindow(windows[i], ctx, encoder, tmp);
+      } catch (err) {
+        if (encoder === 'libx264') throw err;
+        // Hardware encoder failed: switch the whole render to libx264 so every segment matches.
+        encoder = 'libx264';
+        saveManifest();
+        return renderTimeline(input);
+      }
+      fs.renameSync(tmp, segFiles[i]);
+    } finally {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+    }
+    rendered++;
+    lastSegMs = Date.now() - t0;
+  }
+  if (subtitle.burn && subtitleEngine === 'soft_srt_fallback') {
+    warnings.push('当前 FFmpeg 未编译 libass 且本机无 Chrome，字幕已回退为外挂 SRT（.srt）');
+  }
+
+  // Audio: one fast audio-only pass, cached by everything that affects the mix.
+  const audioKey = hashKey({
+    v: RENDER_CACHE_VERSION, total: totalDuration,
+    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
+    audio: tl.audio || null,
+    bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking } : null,
+    sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
+  });
+  const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);
+  if (!fs.existsSync(audioFile)) {
+    if (rendered > 0 && Date.now() - startedAt > budgetMs) return pending('audio');
+    const tmpA = path.join(renderDir, `.tmp-${process.pid}-audio.m4a`);
+    try {
+      await mixAudio(ctx, tmpA);
+      fs.renameSync(tmpA, audioFile);
+    } finally {
+      try { fs.rmSync(tmpA, { force: true }); } catch {}
     }
   }
 
-  let srtPath = null;
-  let srtText = null;
-  let assText = null;
-  if (allCues.length && subMode !== 'none') {
-    const outStem = outPath.slice(0, outPath.length - path.extname(outPath).length);
-    srtPath = `${outStem}.srt`;
-    srtText = formatSrt(allCues, {
-      avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false,
-      maxChars: aspect === '16:9' || aspect === '21:9' ? 24 : 16
-    });
-    atomicWriteFile(srtPath, srtText);
-    if (subMode === 'ass_karaoke' || subMode === 'burn_in') {
-      assText = formatAss(allCues, {
-        width,
-        height,
-        fontSize: Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42),
-        karaoke: subMode === 'ass_karaoke',
-        avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false,
-        maxChars: aspect === '16:9' || aspect === '21:9' ? 24 : 16
-      });
-    }
-  }
-
+  // Mux: concat video segments without re-encoding, add the mixed audio.
   const tmpOut = tempOutputSibling(outPath, '.mp4');
-  let usedEncoder = 'libx264';
-  let subtitleBurnEngine = subMode;
   try {
-    await withTempDir('render', async workDir => {
-      const inputs = [];
-      const addInput = (file, extraArgs = []) => {
-        const idx = inputs.length;
-        inputs.push({ file, extraArgs });
-        return idx;
-      };
-
-      const filterParts = [];
-      const clipVideoLabels = [];
-      const clipAudioLabels = [];
-      const crossfadeSec = Math.max(0, Math.min(0.1, (Number(tl.audio?.crossfadeMs ?? 20)) / 1000));
-
-      for (let i = 0; i < resolvedClips.length; i++) {
-        const c = resolvedClips[i];
-        const vIn = addInput(c.absSrc);
-        const vFilters = [
-          `trim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)}`,
-          `setpts=(PTS-STARTPTS)/${c.speed.toFixed(4)}`,
-          `scale=${width}:${height}:force_original_aspect_ratio=decrease`,
-          `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black`,
-          'setsar=1',
-          `fps=${fps}`,
-          'format=yuv420p'
-        ];
-        if (c.transitionIn?.type === 'fadeblack') {
-          const fd = Math.min(c.clipDuration * 0.4, Math.max(0.1, Number(c.transitionIn.duration) || 0.25));
-          vFilters.push(`fade=t=in:st=0:d=${fd.toFixed(3)}`);
-        }
-        filterParts.push(`[${vIn}:v]${vFilters.join(',')}[v${i}]`);
-        clipVideoLabels.push(`v${i}`);
-
-        // Audio per clip
-        const aLabel = `a${i}`;
-        const fadeFilters = crossfadeSec > 0 && c.clipDuration > crossfadeSec * 3
-          ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(c.clipDuration - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
-          : '';
-        if (c.audioMode === 'dub' && c.absDub) {
-          const dIn = addInput(c.absDub);
-          filterParts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo${fadeFilters}[${aLabel}]`);
-        } else if (c.audioMode === 'original' && c.hasAudio) {
-          const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
-          filterParts.push(`[${vIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000,aformat=channel_layouts=stereo${fadeFilters}[${aLabel}]`);
-        } else {
-          filterParts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS[${aLabel}]`);
-        }
-        clipAudioLabels.push(aLabel);
-      }
-
-      // Stitch video timeline (supports hard cuts + dissolve xfade)
-      let currentV = clipVideoLabels[0];
-      let accDur = resolvedClips[0].clipDuration;
-      const hasDissolve = resolvedClips.some(c => c.dissolveDur > 0);
-      if (resolvedClips.length === 1) {
-        // single clip
-      } else if (!hasDissolve) {
-        filterParts.push(`${clipVideoLabels.map(l => `[${l}]`).join('')}concat=n=${resolvedClips.length}:v=1:a=0[vconcat]`);
-        currentV = 'vconcat';
-      } else {
-        for (let i = 1; i < resolvedClips.length; i++) {
-          const c = resolvedClips[i];
-          const outV = `vx${i}`;
-          if (c.dissolveDur > 0) {
-            const offset = Math.max(0, accDur - c.dissolveDur);
-            filterParts.push(`[${currentV}][${clipVideoLabels[i]}]xfade=transition=fade:duration=${c.dissolveDur.toFixed(3)}:offset=${offset.toFixed(3)}[${outV}]`);
-            accDur = offset + c.clipDuration;
-          } else {
-            filterParts.push(`[${currentV}][${clipVideoLabels[i]}]concat=n=2:v=1:a=0[${outV}]`);
-            accDur += c.clipDuration;
-          }
-          currentV = outV;
-        }
-      }
-
-      // Overlays per clip (timed on global timeline)
-      for (let i = 0; i < resolvedClips.length; i++) {
-        const c = resolvedClips[i];
-        for (let j = 0; j < c.overlays.length; j++) {
-          const ov = c.overlays[j];
-          const ovIn = addInput(ov.absSrc);
-          const s = (c.timelineStart + ov.start).toFixed(3);
-          const e = (c.timelineStart + ov.end).toFixed(3);
-          const nextV = `vov_${i}_${j}`;
-          filterParts.push(`[${currentV}][${ovIn}:v]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${s},${e})':eof_action=pass[${nextV}]`);
-          currentV = nextV;
-        }
-      }
-
-      // Global Look / Grade / Grain / Vignette / Burn-in Subtitles
-      const postV = [];
-      const look = tl.look || {};
-      const gradeFilter = LOOK_FILTERS[look.grade || 'none'];
-      if (gradeFilter) postV.push(gradeFilter);
-      if (Number(look.grain) > 0) {
-        const g = Math.max(1, Math.min(20, Math.round(Number(look.grain))));
-        postV.push(`noise=alls=${g}:allf=t+u`);
-      }
-      if (look.vignette) postV.push('vignette=angle=PI/5');
-
-      // Burn-in subtitles: prefer libass (ass=filename=sub.ass), else Chrome transparent PNG overlays, else soft SRT fallback.
-      if (assText && (subMode === 'burn_in' || subMode === 'ass_karaoke')) {
-        if (await hasFfmpegFilter('ass')) {
-          fs.writeFileSync(path.join(workDir, 'sub.ass'), assText, 'utf8');
-          postV.push('ass=filename=sub.ass');
-          subtitleBurnEngine = 'libass';
-        } else {
-          const pngSubs = await renderSubtitlePngsWithChrome(allCues, workDir, {
-            width,
-            height,
-            fontSize: Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42),
-            avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false,
-            maxChars: aspect === '16:9' || aspect === '21:9' ? 24 : 16
-          });
-          if (pngSubs && pngSubs.length) {
-            if (postV.length) {
-              filterParts.push(`[${currentV}]${postV.join(',')}[vlook]`);
-              currentV = 'vlook';
-              postV.length = 0;
-            }
-            for (let k = 0; k < pngSubs.length; k++) {
-              const s = pngSubs[k];
-              const subIn = addInput(s.pngPath);
-              const nextV = `vsub_${k}`;
-              filterParts.push(`[${currentV}][${subIn}:v]overlay=0:0:enable='between(t,${s.start.toFixed(3)},${s.end.toFixed(3)})'[${nextV}]`);
-              currentV = nextV;
-            }
-            subtitleBurnEngine = 'chrome_png_overlay';
-          } else {
-            warnings.push('当前 FFmpeg 未编译 libass 且本机无 Chrome，字幕已回退为外挂 SRT（.srt）');
-            subtitleBurnEngine = 'soft_srt_fallback';
-          }
-        }
-      }
-      if (postV.length) {
-        filterParts.push(`[${currentV}]${postV.join(',')}[vfinal]`);
-        currentV = 'vfinal';
-      }
-
-      // Audio timeline assembly (supports J-Cut / L-Cut via explicit adelay mix or fast sequential concat)
-      const hasJLCut = resolvedClips.some(c => c.jCutSec > 0 || c.lCutSec > 0) || hasDissolve;
-      let dialogueBus;
-      if (resolvedClips.length === 1) {
-        dialogueBus = clipAudioLabels[0];
-      } else if (!hasJLCut) {
-        filterParts.push(`${clipAudioLabels.map(l => `[${l}]`).join('')}concat=n=${resolvedClips.length}:v=0:a=1[adlg]`);
-        dialogueBus = 'adlg';
-      } else {
-        const delayed = [];
-        for (let i = 0; i < resolvedClips.length; i++) {
-          const c = resolvedClips[i];
-          const delayMs = Math.max(0, Math.round((c.timelineStart - c.jCutSec) * 1000));
-          const lbl = `adel_${i}`;
-          filterParts.push(`[${clipAudioLabels[i]}]adelay=${delayMs}|${delayMs}[${lbl}]`);
-          delayed.push(`[${lbl}]`);
-        }
-        filterParts.push(`${delayed.join('')}amix=inputs=${delayed.length}:duration=longest:dropout_transition=0:normalize=0[adlg]`);
-        dialogueBus = 'adlg';
-      }
-
-      // Optional roomTone, BGM (with ducking), and SFX
-      const mixTracks = [`[${dialogueBus}]`];
-      if (tl.audio?.roomTone && tl.audio.roomTone !== 'none') {
-        const amp = tl.audio.roomTone === 'night_wind' ? 0.008 : 0.003;
-        filterParts.push(`anoisesrc=color=brown:a=${amp}:r=48000:d=${totalDuration.toFixed(3)},lowpass=f=900[aroom]`);
-        mixTracks.push('[aroom]');
-      }
-
-      if (bgmSpec) {
-        const bIn = addInput(bgmSpec.absSrc, ['-stream_loop', '-1']);
-        filterParts.push(`[${bIn}:a]atrim=duration=${totalDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${bgmSpec.volume.toFixed(3)}[abgm_raw]`);
-        if (bgmSpec.ducking) {
-          filterParts.push(`[${dialogueBus}]asplit=2[adlg_keep][adlg_sc]`);
-          mixTracks[0] = '[adlg_keep]';
-          filterParts.push('[abgm_raw][adlg_sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=260[abgm]');
-        } else {
-          filterParts.push('[abgm_raw]anull[abgm]');
-        }
-        mixTracks.push('[abgm]');
-      }
-
-      for (let i = 0; i < sfxList.length; i++) {
-        const s = sfxList[i];
-        const sIn = addInput(s.absSrc);
-        const ms = Math.round(s.at * 1000);
-        filterParts.push(`[${sIn}:a]aresample=48000,aformat=channel_layouts=stereo,volume=${s.volume.toFixed(3)},adelay=${ms}|${ms}[asfx_${i}]`);
-        mixTracks.push(`[asfx_${i}]`);
-      }
-
-      let masterAudio = dialogueBus;
-      if (mixTracks.length > 1) {
-        filterParts.push(`${mixTracks.join('')}amix=inputs=${mixTracks.length}:duration=first:dropout_transition=0:normalize=0[amix_out]`);
-        masterAudio = 'amix_out';
-      }
-
-      const targetLufs = tl.audio?.loudnorm !== false ? Number(tl.audio?.loudnorm ?? -16) : null;
-      if (targetLufs != null && Number.isFinite(targetLufs)) {
-        filterParts.push(`[${masterAudio}]loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[afinal]`);
-        masterAudio = 'afinal';
-      }
-
-      const buildArgs = codec => {
-        const args = ['-nostdin', '-v', 'error', '-y'];
-        for (const inp of inputs) {
-          if (inp.extraArgs?.length) args.push(...inp.extraArgs);
-          args.push('-i', inp.file);
-        }
-        args.push(
-          '-filter_complex', filterParts.join(';'),
-          '-map', `[${currentV}]`,
-          '-map', `[${masterAudio}]`,
-          ...codec,
-          '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
-          '-t', totalDuration.toFixed(3),
-          '-movflags', '+faststart',
-          tmpOut
-        );
-        return args;
-      };
-
-      const res = await runFfmpegWithCodecFallback(buildArgs, {
-        hwAccel: outSpec.hwAccel ?? 'auto',
-        step: 'ob_render',
-        cwd: workDir,
-        timeoutMs: 20 * 60_000
-      });
-      usedEncoder = res.encoder;
-    });
-
-    commitTempOutput(tmpOut, outPath);
-
-    // Optional NLE export
-    const nlePath = outSpec.exportNle
-      ? exportNle({ format: outSpec.exportNle, baseOutputPath: outPath, clips: resolvedClips, width, height, fps, totalDuration, bgm: bgmSpec })
-      : null;
-
-    // Post-flight verification
-    const finalInfo = await probeMedia(outPath);
-    const qcWarnings = [...warnings];
-    if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
-    if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
-      qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
+    const listFile = path.join(renderDir, `.concat-${process.pid}.txt`);
+    fs.writeFileSync(listFile, segFiles.map(concatListLine).join('\n') + '\n', 'utf8');
+    try {
+      await runFfmpeg([
+        '-nostdin', '-v', 'error', '-y',
+        '-f', 'concat', '-safe', '0', '-i', listFile,
+        '-i', audioFile,
+        '-map', '0:v:0', '-map', '1:a:0',
+        '-c', 'copy',
+        '-t', totalDuration.toFixed(3),
+        '-movflags', '+faststart',
+        tmpOut
+      ], { step: 'ob_render_mux', timeoutMs: 10 * 60_000 });
+    } finally {
+      fs.rmSync(listFile, { force: true });
     }
-
-    return {
-      ok: Boolean(finalInfo.video && finalInfo.audio && finalInfo.duration > 0),
-      outputPath: outPath,
-      srtPath,
-      nlePath,
-      duration: Number((finalInfo.duration || 0).toFixed(3)),
-      res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
-      fps: finalInfo.video?.fps ?? fps,
-      sizeBytes: finalInfo.sizeBytes,
-      encoder: usedEncoder,
-      subtitleEngine: subtitleBurnEngine,
-      cueCount: allCues.length,
-      verified: Boolean(finalInfo.video && finalInfo.audio),
-      qcWarnings
-    };
+    commitTempOutput(tmpOut, outPath);
   } catch (err) {
     try { fs.rmSync(tmpOut, { force: true }); } catch {}
     throw err;
   }
+
+  // Keep only what the current timeline uses, so the cache stays bounded per output.
+  const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)));
+  for (const name of fs.readdirSync(renderDir)) {
+    if (!keep.has(name)) {
+      try { fs.rmSync(path.join(renderDir, name), { force: true }); } catch {}
+    }
+  }
+
+  let srtPath = null;
+  if (allCues.length && subMode !== 'none') {
+    srtPath = `${outPath.slice(0, outPath.length - path.extname(outPath).length)}.srt`;
+    atomicWriteFile(srtPath, formatSrt(allCues, { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }));
+  }
+  const nlePath = outSpec.exportNle && !preview
+    ? exportNle({ format: outSpec.exportNle, baseOutputPath: outPath, clips: resolvedClips, width, height, fps, totalDuration, bgm: bgmSpec })
+    : null;
+
+  // Post-flight verification
+  const finalInfo = await probeMedia(outPath);
+  const qcWarnings = [...warnings];
+  if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
+  if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
+    qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
+  }
+
+  return {
+    done: true,
+    ok: Boolean(finalInfo.video && finalInfo.audio && finalInfo.duration > 0),
+    preview,
+    outputPath: outPath,
+    srtPath,
+    nlePath,
+    duration: Number((finalInfo.duration || 0).toFixed(3)),
+    res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
+    fps: finalInfo.video?.fps ?? fps,
+    sizeBytes: finalInfo.sizeBytes,
+    encoder,
+    subtitleEngine,
+    cueCount: allCues.length,
+    segments: { total: segFiles.length, renderedThisCall: rendered, reused: segFiles.length - rendered },
+    verified: Boolean(finalInfo.video && finalInfo.audio),
+    qcWarnings
+  };
 }

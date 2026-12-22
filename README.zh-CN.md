@@ -23,7 +23,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡、Animatic、离线 TTS、程序化配乐与音效 |
-| `ob_render` | 声明式 `timeline.json` 单遍硬件加速渲染（J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
+| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；J/L-Cut、转场、电影调色、-16 LUFS + BGM 压低、VAD 对齐字幕 SRT/ASS、剪映/FCPXML/OTIO 导出）+ 渲染后自动验收 |
 
 ## 快速开始
 

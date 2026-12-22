@@ -154,13 +154,14 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_render',
-    description: 'Declarative timeline.json single-pass hardware-accelerated render (J/L-cut, transitions, film look, -16 LUFS + BGM ducking, VAD SRT/ASS, FCPXML/OTIO/Jianying) + post-flight verify.',
+    description: 'Render timeline.json in cached, resumable segments (done:false = call again with same args). preview=true: fast 540p. J/L-cut, dissolve, look, -16 LUFS + BGM ducking, VAD SRT/ASS, NLE export, post-flight verify.',
     inputSchema: {
       type: 'object',
       properties: {
         timelinePath: { type: 'string' },
         timeline: { type: 'object' },
-        dryRun: { type: 'boolean' }
+        dryRun: { type: 'boolean' },
+        preview: { type: 'boolean' }
       }
     }
   }

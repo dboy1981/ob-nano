@@ -29,6 +29,7 @@ __pycache__/
 .dsh/
 .ob-nano/
 .ob-wiki/
+.ob-cache/
 /wiki/
 /user-wiki/
 system-wiki/preferences/

@@ -1,0 +1,53 @@
+// Disposable, content-keyed local cache under <projectDir>/.ob-cache/ (never a database, never shipped).
+// Every entry can be deleted at any time; it is only recomputed on the next call.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { atomicWriteFile, resolveSafePath } from './security.js';
+
+export const CACHE_DIR_NAME = '.ob-cache';
+
+export function cacheDir(baseDir, ...parts) {
+  const dir = resolveSafePath(path.join(baseDir, CACHE_DIR_NAME, ...parts));
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// Cheap identity for large media: path + size + mtime (content hashing multi-GB footage would be too slow).
+export function fileFingerprint(absPath) {
+  const st = fs.statSync(absPath);
+  return `${path.resolve(absPath)}|${st.size}|${Math.round(st.mtimeMs)}`;
+}
+
+export function hashKey(value, length = 20) {
+  return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, length);
+}
+
+export function readJsonCache(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function writeJsonCache(file, value) {
+  atomicWriteFile(file, JSON.stringify(value) + '\n');
+  return file;
+}
+
+// Memoize an async analysis result as JSON keyed by `key` inside <baseDir>/.ob-cache/<bucket>/.
+export async function cachedJson(baseDir, bucket, key, compute) {
+  if (!baseDir) return compute();
+  let file;
+  try {
+    file = path.join(cacheDir(baseDir, bucket), `${hashKey(key)}.json`);
+  } catch {
+    return compute();
+  }
+  const hit = readJsonCache(file);
+  if (hit && Object.hasOwn(hit, 'value')) return hit.value;
+  const value = await compute();
+  try { writeJsonCache(file, { value }); } catch {}
+  return value;
+}

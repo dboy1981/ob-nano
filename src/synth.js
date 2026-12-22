@@ -5,7 +5,7 @@ import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallba
 import { NanoError, assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
-  const shortSide = resolution === '720p' ? 720 : 1080;
+  const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
   if (aspect === '16:9') return { width: Math.round(shortSide * 16 / 9), height: shortSide };
   if (aspect === '21:9') return { width: Math.round(shortSide * 21 / 9 / 2) * 2, height: shortSide };
   if (aspect === '1:1') return { width: shortSide, height: shortSide };

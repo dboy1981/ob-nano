@@ -27,7 +27,7 @@ def check_paths(paths):
         path = PurePosixPath(name.replace("\\", "/"))
         parts = {part.casefold() for part in path.parts}
         if path.is_absolute() or parts & {
-            "..", "doc", "docs", "交付", ".openbacklot", ".ob-nano", ".ob-wiki",
+            "..", "doc", "docs", "交付", ".openbacklot", ".ob-nano", ".ob-wiki", ".ob-cache",
             "user-wiki", "wiki", ".dsh", "node_modules"
         }:
             raise SystemExit(f"Private, user-wiki, or unsafe path in distribution: {name!r}")

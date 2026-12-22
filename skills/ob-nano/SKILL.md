@@ -15,11 +15,12 @@ OB-Nano has **no web console, no database, and no state machine**. Keep all crea
 5. `ob_frame` — Extract tail PNG, timed/cropped frames, 24kHz voice samples, slice 2x2/3x3 grids, or generate A/B pair / cut seam checks.
 6. `ob_fix` — Zero-cost FFmpeg micro-surgery (speech-safe `autoTrim`, `trim`, `cuts`, `splice` with `audioMaster`, `speed`, `zoomEnd`, `colorRef`). Never overwrites `src`.
 7. `ob_synth` — Zero-video-API synthesis (`25d`, `html`, `animatic`, `tts`, `score`, `sfx`).
-8. `ob_render` — Single-pass hardware-accelerated render from declarative `timeline.json` (+ VAD SRT/ASS, -16 LUFS, BGM ducking, optional FCPXML/OTIO/Jianying export) + post-flight verification.
+8. `ob_render` — Hardware-accelerated render from declarative `timeline.json` in cached, resumable segments (`done:false` → call again with the same arguments; `preview=true` → fast 540p draft) (+ VAD SRT/ASS, -16 LUFS, BGM ducking, optional FCPXML/OTIO/Jianying export) + post-flight verification.
 
 ## Token-Saving Iron Laws
 - Start sessions with `ob_wiki(action="index")` (1 tiny call) to recall user defaults instead of re-asking.
 - Never write raw FFmpeg filter commands by hand when `ob_frame`, `ob_fix`, `ob_synth`, or `ob_render` handles it.
 - Batch `ob_inspect` per wave and review **1 contact sheet JPEG** instead of opening dozens of separate frames.
 - Trust `hard_fail` (0-token immediate retake) and `auto_trim` (1-step `ob_fix` rescue) before visual review.
+- Render drafts with `ob_render(preview=true)` before the final pass. When `ob_render` returns `done:false`, call it again with the same arguments until `done:true`; unchanged segments are reused from `.ob-cache/`, so re-renders after small edits are fast.
 - Never store API keys, tokens, or private keys in `ob_wiki` or project files.
