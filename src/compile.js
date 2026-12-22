@@ -1,5 +1,5 @@
 // ob_compile: Pure-function storyboard linter, multi-model prompt compiler, cost-tier router, and DAG wave scheduler.
-import fs from 'node:fs';
+import path from 'node:path';
 import { NanoError, need, readJsonFile, resolveSafePath } from './security.js';
 
 const MODELS = new Set(['seedance', 'kling', 'veo', 'hailuo', 'vidu', 'generic']);
@@ -238,6 +238,24 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
   return { firstFramePrompt, videoPrompt: parts.join('。') };
 }
 
+const MISSING_FILES_SHOWN = 8;
+
+// Pictures and voices named in cast.json / scenes.json that are not on disk. Paths are relative to that
+// file; the working directory also counts. Links and platform asset ids (no extension) are not files.
+function fileMissing(ref, baseDir) {
+  if (typeof ref !== 'string' || !path.extname(ref) || /^[a-z][a-z\d+.-]+:/i.test(ref)) return false;
+  const lookup = cwd => {
+    try {
+      resolveSafePath(ref, { cwd, mustExist: true });
+      return 'FOUND';
+    } catch (err) {
+      return err.code;
+    }
+  };
+  // FORBIDDEN (outside OB_ROOTS) stays silent, so a reply never tells whether such a file exists.
+  return lookup(baseDir) === 'NOT_FOUND' && lookup(process.cwd()) !== 'FOUND';
+}
+
 export function compileStoryboard(input = {}) {
   const rawShots = readJsonInput(input.shots, input.shotsPath, 'shots');
   const rawCast = readJsonInput(input.cast, input.castPath, 'cast') || {};
@@ -294,6 +312,15 @@ export function compileStoryboard(input = {}) {
   const castDict = rawCast.characters && typeof rawCast.characters === 'object' ? rawCast.characters : rawCast;
   const sceneDict = Object.keys(rawScenes).length ? rawScenes : (rawCast.scenes && typeof rawCast.scenes === 'object' ? rawCast.scenes : {});
 
+  // Only files are checked: inline cast and scenes have no folder to resolve paths against.
+  const folderOf = (inline, file) => (inline == null && file ? path.dirname(resolveSafePath(file)) : null);
+  const castDir = folderOf(input.cast, input.castPath);
+  const sceneDir = sceneDict === rawScenes ? folderOf(input.scenes, input.scenesPath) : castDir;
+  const missingFiles = new Map();
+  const checkFile = (ref, dir, label, id) => {
+    if (dir && !missingFiles.has(ref) && fileMissing(ref, dir)) missingFiles.set(ref, { label, id });
+  };
+
   const usage = new Map();
   const compiled = normalized.map(shot => {
     const tier = classifyTier(shot);
@@ -311,6 +338,7 @@ export function compileStoryboard(input = {}) {
       warnings.push({ id: shot.id, code: 'SPEAKER_NOT_IN_SHOT', msg: `说话人「${speaker.name}」不在镜头 ${shot.id} 的 characters 中，已按画外音处理；若应出镜请加入 characters` });
     }
     const voiceRef = (speaker?.name && castDict[speaker.name]?.voice) || null;
+    checkFile(voiceRef, castDir, `「${speaker?.name}」音色`, shot.id);
 
     for (const name of chars) {
       const info = castDict[name];
@@ -322,7 +350,10 @@ export function compileStoryboard(input = {}) {
       const wanted = String(wear[name] || '').trim();
       const dressed = dressCharacter(info, wanted);
       castEntries.push([name, dressed]);
-      for (const ref of dressed.refs) addRef(ref, name);
+      for (const ref of dressed.refs) {
+        addRef(ref, name);
+        checkFile(ref, castDir, `「${name}」参考图`, shot.id);
+      }
       if (dressed.unknown) {
         warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 里「${name}」的服装「${wanted}」不在 cast 的 outfits 中${dressed.names.length ? `（可选：${dressed.names.join('、')}）` : ''}，已按基础造型编译` });
       }
@@ -339,6 +370,7 @@ export function compileStoryboard(input = {}) {
 
     const sceneEntry = shot.scene ? sceneDict[shot.scene] : null;
     addRef(sceneEntry?.ref, `场景「${shot.scene}」`);
+    checkFile(sceneEntry?.ref, sceneDir, `场景「${shot.scene}」`, shot.id);
     const uniqueRefs = [...refOwners.keys()];
     const deps = depsMap.get(shot.id) || [];
 
@@ -366,6 +398,17 @@ export function compileStoryboard(input = {}) {
       const { id, outfits } = use.noRef;
       warnings.push({ id, code: 'MISSING_REF', msg: `角色「${name}」在镜头 ${id} 没有参考图，跨镜头容易变脸，请在 cast 补 ref${outfits.length ? `，或在镜头 wear 指定服装（可选：${outfits.join('、')}）` : ''}` });
     }
+  }
+
+  // One warning for all files; while writing the script they may simply not exist yet.
+  if (missingFiles.size) {
+    const all = [...missingFiles];
+    const shown = all.slice(0, MISSING_FILES_SHOWN).map(([ref, { label }]) => `${label} ${ref}`).join('、');
+    warnings.push({
+      id: all[0][1].id,
+      code: 'MISSING_FILE',
+      msg: `找不到 ${all.length} 个参考文件：${shown}${all.length > MISSING_FILES_SHOWN ? ' 等' : ''}。相对路径以所在 JSON 的文件夹为准，出片前请补齐`
+    });
   }
 
   const tierSummary = { i2v: 0, static_25d: 0, html_motion: 0 };
