@@ -155,7 +155,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `mode` | `soft_srt` (default, writes .srt), `burn_in`, `ass_karaoke`, `none` |
 | `source` | `auto` (default: `dialogue`, else transcript), `dialogue`, `transcript` |
 | `fontSize` | Pixels; default scales with the frame |
-| `vadAlign` | `false` to spread `dialogue` evenly instead of over detected speech |
+| `vadAlign` | Default `true`: `dialogue` follows the detected speech, and a pause of 0.5 s or more at punctuation starts a new cue when the speaker resumes, so no manual split is needed. `false` spreads it evenly |
 | `avoidEdgePunctuation` | `false` to allow punctuation at line starts |
 
 ## Edit ops (no render)
