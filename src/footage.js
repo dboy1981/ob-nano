@@ -32,7 +32,7 @@ async function writeSheet(items, out, tileWidth = 240) {
   await withTempDir('sheet', async dir => {
     for (const [k, it] of items.entries()) {
       await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-ss', Math.max(0, it.at).toFixed(3), '-i', it.file, '-frames:v', '1',
-        '-vf', `scale=${tileWidth}:-2,pad=iw:ih:0:0`, path.join(dir, `${String(k).padStart(3, '0')}.png`)], { step: 'sheet_frame', timeoutMs: 30_000 });
+        '-vf', `scale=${tileWidth}:-2,pad=iw:ih:0:0,format=rgb24`, '-pix_fmt', 'rgb24', path.join(dir, `${String(k).padStart(3, '0')}.png`)], { step: 'sheet_frame', timeoutMs: 30_000 });
     }
     const cols = Math.min(4, items.length);
     const rows = Math.ceil(items.length / cols);

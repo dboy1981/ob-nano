@@ -396,6 +396,7 @@ export async function buildCastSheet(input = {}) {
       const makeBlankTile = async dest => {
         await runFfmpeg([
           '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${tw}x${th}`,
+          '-vf', 'setsar=1,format=yuvj420p', '-pix_fmt', 'yuvj420p',
           '-frames:v', '1', '-q:v', '4', dest
         ], { step: 'cast_blank', timeoutMs: 20_000 });
       };
@@ -404,8 +405,8 @@ export async function buildCastSheet(input = {}) {
         const args = ['-nostdin', '-v', 'error', '-y'];
         if (seekSec > 0) args.push('-ss', seekSec.toFixed(3));
         args.push('-i', srcFile,
-          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:0x18181b`,
-          '-frames:v', '1', '-q:v', '4', dest);
+          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:0x18181b,setsar=1,format=yuvj420p`,
+          '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', dest);
         await runFfmpeg(args, { step: 'cast_cell', timeoutMs: 30_000 });
       };
 
