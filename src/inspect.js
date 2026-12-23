@@ -338,6 +338,7 @@ export async function inspectBatch(input = {}) {
       expectedLine: item.expectedLine ? String(item.expectedLine) : null,
       smallFace: item.smallFace === true,
       titleCard: item.titleCard === true,
+      hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine),
       full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
       prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null
@@ -434,7 +435,8 @@ export async function inspectBatch(input = {}) {
           file: item.absPath,
           duration: signals.duration,
           refPath: item.refPath,
-          prevTakePath: item.prevTakePath
+          prevTakePath: item.prevTakePath,
+          hasPerson: item.hasPerson
         })
       : { identity: null, issues: [] };
     if (idCheck.issues.length) issues.push(...idCheck.issues);
