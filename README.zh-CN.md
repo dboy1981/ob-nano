@@ -35,7 +35,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | 工具 | 职责 |
 |---|---|
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
-| `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint`），支持正则/标签/工作区同步检索与密钥拦截 |
+| `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint \| productions`），支持拍摄记录自动落档与跨会话作品查询、正则/标签/工作区检索与密钥拦截 |
 | `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁，按 `wear` 逐镜切换角色服装，缺外貌、参考图或文件不存在时提醒）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度）→ `ok \| auto_trim \| hard_fail` + 单张多镜联系表 JPEG；传 `inputs:[{shotsPath}]` 可按镜头编号自动找素材，并核对念出的台词与剧本；可选本地 whisper.cpp 转写，带句级与词级时间戳（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图与切点微切片；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
@@ -156,10 +156,13 @@ node bin/ob-nano.js host setup claude-code
 
 `ob_synth` 的 TTS 会在找到装有 `kokoro` 与 `misaki[zh]` 的 Python 时使用 [Kokoro](https://github.com/hexgrad/kokoro)：默认找 `~/.ob-nano/kokoro` 虚拟环境，也可用 `OB_NANO_KOKORO_PYTHON` 指定任一 Python。OB-Nano 不会自动安装它。Kokoro 依赖 PyTorch（约 1–2 GB）和 Python 3.10–3.12，首次使用会从 Hugging Face 下载模型（可用 `HF_ENDPOINT` 设置镜像）。音色按名称选择（`zf_xiaobei`、`zm_yunxi`、`af_heart` 等）。不装 Kokoro 时 edge-tts 与 macOS `say` 照常可用。具体命令见 `ob-nano-setup` Skill。
 
-### 直接用 CLI 维护本地 Wiki 记忆
+### 直接用 CLI 维护本地 Wiki 与拍摄记录
+
+`ob_compile` 与 `ob_render` 会在非临时目录编译/出片/生成交接时，自动将作品路径、集数进度与成片信息增量落档到 `~/.ob-nano/wiki/productions/`（保留手动备注；可用 `OB_AUTO_LOG=0` 关闭，或通过 `OB_PROJECTS_DIR` 扫描存量作品目录）：
 
 ```sh
 node bin/ob-nano.js wiki write --category preferences --slug video-style --title "默认短剧口径" --tags video,aspect --body "默认 9:16 竖屏，Seedance 2.5，沿用原声不加额外配乐。"
+node bin/ob-nano.js wiki productions --query "剧名" --scan ~/Movies
 node bin/ob-nano.js wiki index
 node bin/ob-nano.js wiki search "Seedance"
 node bin/ob-nano.js wiki lint

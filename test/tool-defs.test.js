@@ -102,6 +102,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_wiki', { action: 'write', ...page, body: 'Fast cuts. See [[entities/nobody]].', tags: ['edit'] });
   await call('ob_wiki', { action: 'write', ...page, body: 'More.', mode: 'append' });
   await call('ob_wiki', { action: 'index' });
+  await call('ob_wiki', { action: 'productions' });
   await call('ob_wiki', { action: 'search', query: 'cuts' });
   await call('ob_wiki', { action: 'read', ...page });
   await call('ob_wiki', { action: 'lint' });

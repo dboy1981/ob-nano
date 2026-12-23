@@ -35,7 +35,7 @@
     },
     {
       "name": "ob_wiki",
-      "description": "Search, read and edit long-term notes kept as local Markdown pages: preferences, settings, production logs, skills and entities. Use search or index to recall earlier decisions and write to keep a lasting one; keep shots, timelines and other project data in project files instead. read, write and forget need category + slug (read also accepts key), and write needs body. write replaces the whole page unless mode=append, and forget deletes it with no undo. On reads, project pages override user pages, which override the read-only system pages. Text that looks like an API key or token is rejected.",
+      "description": "Search, read and edit local Markdown notes (preferences, config, productions, skills, entities). Use productions to list/find recorded or local projects across sessions (compile/render log automatically); use index/search for notes and write to save lasting ones. read/write/forget need category + slug (read also accepts key); write needs body (mode=append keeps existing text), forget deletes permanently. Reads merge project > user > read-only system. Secret-like text is blocked.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -50,9 +50,10 @@
               "read",
               "write",
               "forget",
-              "lint"
+              "lint",
+              "productions"
             ],
-            "description": "index lists pages; lint reports broken links and stale pages and rebuilds INDEX.md"
+            "description": "index lists pages; productions lists projects; lint checks links & rebuilds INDEX.md"
           },
           "category": {
             "enum": [
@@ -100,6 +101,13 @@
           "projectDir": {
             "type": "string",
             "description": "Project folder that holds .ob-wiki"
+          },
+          "scanDirs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "productions: extra folders to scan (depth 2)"
           },
           "includeWorkspace": {
             "type": "boolean",

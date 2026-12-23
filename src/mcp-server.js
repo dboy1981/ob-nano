@@ -17,7 +17,7 @@ import { reviewCut } from './cut-review.js';
 import { NanoError, need } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { TOOLS } from './tool-defs.js';
-import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from './wiki.js';
+import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, runWiki } from './wiki.js';
 
 export const PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
@@ -89,7 +89,10 @@ export async function callTool(name, args = {}) {
     reply = await execute(name, input, fn => { getSummary = fn; });
     const reasons = budget.check(requestBytes, reply);
     if (reasons.length) {
-      if (candidate) reply = saveHandoff(candidate, getSummary ? getSummary() : reply);
+      if (candidate) {
+        reply = saveHandoff(candidate, getSummary ? getSummary() : reply);
+        if (reply.handoffPath) recordProductionFromTool(name, input, reply, reply);
+      }
       const budgetHint = { reasons, action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary' };
       reply = { ...reply, budget: budgetHint };
       if (input.detail === 'compact') {
@@ -131,9 +134,15 @@ async function execute(name, args, capture) {
     need(args.timelinePath, '摘要编辑须提供 timelinePath，内联编辑请使用 full');
   }
   const result = await fn(args);
-  if (args.detail === 'compact') return compactResult(name, args, result, capture);
+  if (args.detail === 'compact') {
+    const compacted = compactResult(name, args, result, capture);
+    recordProductionFromTool(name, args, result, compacted);
+    return compacted;
+  }
   const reply = reportResult(name, args, result);
-  return snapshot ? saveHandoff(snapshot, reply) : reply;
+  const finalReply = snapshot ? saveHandoff(snapshot, reply) : reply;
+  recordProductionFromTool(name, args, result, finalReply);
+  return finalReply;
 }
 
 export async function handleRpcMessage(msg) {

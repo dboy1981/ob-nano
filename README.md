@@ -35,7 +35,7 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 | Tool | Purpose |
 |---|---|
 | `ob_env` | Probe FFmpeg/ffprobe, verified hardware encoder (`h264_videotoolbox` / `h264_nvenc` / `libx264`), `wikiDir`, optional Whisper / Chrome / TTS |
-| `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint`) for preferences, non-sensitive config, production logs, skills, and entities |
+| `ob_wiki` | Lightweight local `grep + LLM wiki` (`index \| search \| read \| write \| forget \| lint \| productions`) for preferences, non-sensitive config, auto-logged & scannable production records, skills, and entities |
 | `ob_compile` | Pure-function storyboard lint, multi-model prompt compiler (`seedance`, `kling`, `veo`, `vidu`, `hailuo`) that names who speaks (`speaker`) and, for Seedance, what each reference image shows, switches character outfits per shot (`wear`), flags characters without a look or reference image and files missing on disk, zero-API tiering, and DAG concurrent `waves`; with `timelinePath` it reviews the cut instead (score, cuts inside words, long pauses, fillers, stutters, restarted sentences, flash frames, repeated takes), returns the spoken `script` in output time and `suggestedOps` for `ob_render` |
 | `ob_inspect` | Batch L1 deterministic QC (`-xerror`, black/flicker/freeze/LUFS) → `ok \| auto_trim \| hard_fail` + 1 multi-clip JPEG contact sheet; optional local whisper.cpp transcript with sentence and word timestamps (cached in `.ob-cache/`); `inputs:[{shotsPath}]` finds takes by shot id and checks the spoken lines against the script |
 | `ob_frame` | Extract tail PNG, timed/cropped frames, 24kHz voice samples, 2×2/3×3 grid slicing, A/B comparison pairs, and cut seam micro-clips; analyse footage: shot changes, find similar shots across a folder, sync cameras and audio recorders by sound; analyse music: BPM, beats, bar starts and sections |
@@ -158,8 +158,11 @@ Results are cached in `.ob-cache/` next to the media (render segments next to `t
 
 ### Direct CLI Access to Local Wiki Memory
 
+`ob_compile` and `ob_render` automatically log non-temporary project progress, episode paths, outputs, and handoffs to `~/.ob-nano/wiki/productions/` (preserving manual notes; set `OB_AUTO_LOG=0` to disable, or `OB_PROJECTS_DIR` to scan extra folders for unlogged projects):
+
 ```sh
 node bin/ob-nano.js wiki write --category preferences --slug video-style --title "Default Video Style" --tags video,aspect --body "Default to 9:16 portrait, Seedance 2.5, original audio without extra BGM."
+node bin/ob-nano.js wiki productions --query "my-drama" --scan ~/Movies
 node bin/ob-nano.js wiki index
 node bin/ob-nano.js wiki search "Seedance"
 node bin/ob-nano.js wiki lint

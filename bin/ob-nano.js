@@ -65,7 +65,7 @@ Usage:
   ob-nano host config <client>                   Print MCP client config
   ob-nano host setup <client> [--file <path>]    Merge MCP config safely with backup
   ob-nano host doctor                            Verify runtime, tools, wiki & schema budget
-  ob-nano wiki <index|search|read|write|forget|lint> [--category ...] [--slug ...] [--query ...] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
+  ob-nano wiki <index|search|read|write|forget|lint|productions> [--category ...] [--slug ...] [--query ...] [--scan <dir>] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
   ob-nano --version                              Print version`);
 }
 
@@ -150,16 +150,20 @@ async function main() {
     const action = argv[1] || 'index';
     const { pos, flags } = parseFlags(argv.slice(2));
     const tags = typeof flags.tags === 'string' ? flags.tags.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+    const scanDirs = typeof flags.scan === 'string'
+      ? flags.scan.split(path.delimiter).map(s => s.trim()).filter(Boolean)
+      : undefined;
     const res = runWiki({
       action,
       category: flags.category,
       slug: flags.slug,
       key: flags.key || (action === 'read' ? pos[0] : undefined),
-      query: flags.query || (action === 'search' ? pos.join(' ') : undefined),
+      query: flags.query || ((action === 'search' || action === 'productions') ? pos.join(' ') : undefined),
       regex: Boolean(flags.regex),
       tags,
       scope: flags.scope,
       projectDir: flags.project || flags['project-dir'],
+      scanDirs,
       includeWorkspace: Boolean(flags['include-workspace']),
       section: flags.section,
       title: flags.title,
