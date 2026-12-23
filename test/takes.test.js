@@ -248,3 +248,51 @@ test('黑底白字的片尾卡不算黑屏；普通镜头黑屏仍判重拍', as
   const { items } = rpc('ob_inspect', { inputs: [{ shotsPath }], transcribe: 'false' });
   assert.deepEqual(items.map(i => i.verdict === 'hard_fail'), [true, false], JSON.stringify(items));
 });
+
+test('标准 MCP：成片回执带出没处理的质检提醒，每条素材只报一次，不挡渲染', async t => {
+  const { ep, write, rpc } = project(t);
+  const takes = path.join(ep, 'takes');
+  // A still picture with a voice: the lips never move.
+  await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x446688:s=160x284:r=24:d=2.4',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(takes, 's1.mp4')]);
+  await makeClip(path.join(takes, 's2.mp4'));
+  await makeClip(path.join(takes, 's3.mp4'), { silent: true });
+  await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=160x284:r=24:d=2',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path.join(takes, 's4.mp4')]);
+  const shotsPath = write('shots.json', { shots: [
+    { id: 's1', duration: 2.4, action: '抬头', line: '你好世界' }, { id: 's2', duration: 1.5, action: '转身' },
+    { id: 's3', duration: 1.5, action: '回头', line: '签了它。' }, { id: 's4', duration: 2, action: '离开' }] });
+  let n = 0;
+  const render = (clips, extra) => {
+    const timelinePath = write(`cut${++n}.json`, { output: { path: `out${n}.mp4`, aspect: '9:16', resolution: '540p' }, audio: { loudnorm: false }, clips });
+    return rpc('ob_render', { timelinePath, finish: true, ...extra });
+  };
+  const s1 = { src: 'takes/s1.mp4', dialogue: '你好世界' };
+  const s2 = { src: 'takes/s2.mp4', dialogue: '' };
+  assert.deepEqual(render([s1, s2]).qcWarnings, [], '没质检过的素材不编造提醒');
+
+  rpc('ob_inspect', { inputs: [{ shotsPath }], transcribe: 'false' });
+  // One take in two pieces is one reminder; the clean take adds none.
+  const split = [{ ...s1, trim: [0, 1.2] }, s2, { ...s1, trim: [1.2, 2.4], dialogue: undefined }];
+  const full = render(split);
+  assert.equal(full.qcWarnings.length, 1, JSON.stringify(full.qcWarnings));
+  assert.match(full.qcWarnings[0], /第 1、3 段 s1\.mp4.*LIP_STATIC/);
+  assert.equal(full.ok, true);
+  assert.equal(full.verified, true, 'verified 仍只表示文件完整');
+  const brief = render(split, { detail: 'summary' });
+  assert.equal(brief.qcWarnings, 1);
+  assert.deepEqual(rpc('ob_compile', { reportPath: brief.reportPath, section: 'qcWarnings' }).items, full.qcWarnings);
+
+  // A missing line matters only where the take's own sound is used; a rejected take is named either way.
+  const rest = render([{ src: 'takes/s3.mp4', dialogue: '签了它。' }, { src: 'takes/s4.mp4', dialogue: '', trim: [0.5, 2] }]).qcWarnings;
+  assert.equal(rest.length, 2, JSON.stringify(rest));
+  assert.match(rest[0], /s3\.mp4.*LINE_UNHEARD/);
+  assert.match(rest[1], /s4\.mp4.*需重拍.*BLACK_FRAME.*坏段/);
+  assert.deepEqual(render([{ src: 'takes/s3.mp4', dialogue: '签了它。', audio: { mode: 'mute' } }]).qcWarnings, []);
+
+  // With a transcript the words decide, as in the cut review.
+  cacheTranscript(path.join(takes, 's2.mp4'), [[0.2, 1.3, '今天晚上去吃火锅吧']]);
+  const wrong = render([{ ...s2, dialogue: '你不该查这件事。' }]).qcWarnings;
+  assert.equal(wrong.length, 1, JSON.stringify(wrong));
+  assert.match(wrong[0], /第 1 段 s2\.mp4/);
+});

@@ -15,6 +15,7 @@ import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
+import { unresolvedTakeWarnings } from './take-findings.js';
 
 function htmlEscape(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -904,6 +905,10 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
   }
+  // The file can be intact while a take in it still waits for a look: say so, without blocking.
+  qcWarnings.push(...unresolvedTakeWarnings(resolvedClips.map((c, i) => ({
+    clip: tl.clips[i], absSrc: c.absSrc, a: c.trimStart, b: c.trimEnd, sourceDuration: c.sourceDuration
+  }))));
 
   return {
     done: true,
