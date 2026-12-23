@@ -23,7 +23,7 @@
 OB-Nano 与 OpenBacklot（OB）采用**存量不动、增量共享**的并行开发策略：
 
 - **增量原子能力先落 OB-Nano**：新增的无状态、无 UI、无数据库、零 npm 运行时依赖的纯媒体/纯导出/纯算法能力（输入文件或 JSON → 输出文件或 JSON，如多轨 NLE/剪映草稿包、透明动效合成、质检、抽帧、节拍与纯函数提示词编译），优先在 OB-Nano 实现。
-- **通过稳定契约单向复用**：可被 OB 复用的独立模块应保持解耦，不绑定 `mcp-server.js` 内部状态，并通过 `package.json` 的 `exports` 子路径导出或 CLI JSON 契约对外提供；由 OB 按 release tag 锁定版本按需引入，避免复制源码。
+- **通过独立纯模块 + 锁版本自动同步单向复用**：可被 OB 复用的增量能力应拆为独立、零副作用的纯模块文件（仅依赖 Node 内置模块，不绑定 `mcp-server.js` 内部状态，如 `src/jianying-draft.js`），并在 `package.json` 的 `exports` 暴露；由 OB 通过 `npm run sync:nano` 按 Tag/Commit 锁版本自动同步并校验 SHA256（保持两边均零 `npm install`），避免手工复制或双边漂移。
 - **严守边界，不吸收 OB 重业务**：工作台 UI、项目数据库、审批与版本状态机、多集资产管理、重第三方依赖工具链、模型路由及多平台发行包均留在 OB，绝不引入 OB-Nano。
 - **知识回流**：OB 实战沉淀的编剧、分镜、剪辑与审片方法论，可提炼为纯 Markdown 同步进 `skills/` 或脱敏后的 `system-wiki/skills/`。
 - **跨仓库协作节奏**：并行前先对齐输入/输出 JSON 与路径契约；双仓库各自开独立分支/worktree 并行（OB 侧可先按契约 mock）；OB-Nano 通过三系统 CI 合并并打 Tag 后，再由 OB 按需升级联调。

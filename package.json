@@ -20,6 +20,7 @@
     ".": "./src/mcp-server.js",
     "./wiki": "./src/wiki.js",
     "./nle-export": "./src/nle-export.js",
+    "./jianying-draft": "./src/jianying-draft.js",
     "./html-motion": "./src/html-motion.js"
   },
   "files": [
