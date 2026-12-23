@@ -248,3 +248,88 @@ test('标准 MCP stdio：ob_inspect 自动带入定妆照联系表 + ob_frame(ca
   const direct = await buildCastSheet({ src: epDir, out: path.join(epDir, 'cast_sheet2.jpg'), width: 160 });
   assert.equal(direct.characters[0].shots.length, 2);
 });
+
+test('联系表混合 RGB PNG 定妆照与 YUV420P MP4 抽帧时不因像素格式切换丢失行', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-sheet-pixfmt-'));
+  const epDir = path.join(dir, 'ep01');
+  const takesDir = path.join(epDir, 'takes');
+  fs.mkdirSync(takesDir, { recursive: true });
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // Generate RGB24 PNG ref portraits (encodes to yuvj444p in JPEG unless normalized)
+  const refA = path.join(dir, 'ref_a.png');
+  const refB = path.join(dir, 'ref_b.png');
+  await runFfmpeg([
+    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xee3333:s=180x320:d=0.1',
+    '-vf', 'format=rgb24', '-frames:v', '1', refA
+  ]);
+  await runFfmpeg([
+    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xeeaa22:s=180x320:d=0.1',
+    '-vf', 'format=rgb24', '-frames:v', '1', refB
+  ]);
+
+  // Generate YUV420P MP4 takes in distinct colors so every cell is verifiable
+  const s01 = path.join(takesDir, 's01.mp4');
+  const s02 = path.join(takesDir, 's02.mp4');
+  await runFfmpeg([
+    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x22cc44:s=180x320:r=24:d=1.2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', s01
+  ]);
+  await runFfmpeg([
+    '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x3366ee:s=180x320:r=24:d=1.2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.2',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', s02
+  ]);
+
+  const castPath = path.join(dir, 'cast.json');
+  fs.writeFileSync(castPath, JSON.stringify({
+    甲: { look: '红衣', ref: 'ref_a.png' },
+    乙: { look: '黄衣', ref: 'ref_b.png' }
+  }));
+  const shotsPath = path.join(epDir, 'shots.json');
+  fs.writeFileSync(shotsPath, JSON.stringify([
+    { id: 's01', duration: 1.2, characters: ['甲'], visual: '镜一' },
+    { id: 's02', duration: 1.2, characters: ['乙'], visual: '镜二' }
+  ]));
+
+  // Helper to sample RGB pixel at normalized (fx, fy) in a contact sheet
+  const sampleCellRgb = async (imgPath, cols, rows, col, row) => {
+    const info = await probeMedia(imgPath);
+    const w = info.video.width;
+    const h = info.video.height;
+    const cx = Math.floor(((col + 0.5) / cols) * w);
+    const cy = Math.floor(((row + 0.5) / rows) * h);
+    const { stdout: raw } = await runFfmpeg([
+      '-nostdin', '-v', 'error', '-i', imgPath,
+      '-vf', `format=rgb24,crop=1:1:${cx}:${cy}`,
+      '-f', 'rawvideo', '-frames:v', '1', 'pipe:1'
+    ]);
+    return [raw[0], raw[1], raw[2]];
+  };
+
+  // 1) ob_inspect multi-row contactSheet with mixed PNG ref + MP4 frames
+  const expanded = expandShotInputs({ inputs: [{ shotsPath }], transcribe: 'false' });
+  const waveSheet = path.join(epDir, 'wave_mixed.jpg');
+  await inspectBatch({ ...expanded, contactSheetOut: waveSheet, framesPerClip: 2, tileWidth: 120, transcribe: 'false' });
+  const r0c0 = await sampleCellRgb(waveSheet, 3, 2, 0, 0); // refA (red)
+  const r0c1 = await sampleCellRgb(waveSheet, 3, 2, 1, 0); // s01 (green)
+  const r1c0 = await sampleCellRgb(waveSheet, 3, 2, 0, 1); // refB (amber)
+  const r1c1 = await sampleCellRgb(waveSheet, 3, 2, 1, 1); // s02 (blue)
+  assert.ok(r0c0[0] > 160 && r0c0[1] < 90, `row 0 ref cell should be red, got rgb=${r0c0}`);
+  assert.ok(r0c1[1] > 150 && r0c1[0] < 90, `row 0 frame cell should be green, got rgb=${r0c1}`);
+  assert.ok(r1c0[0] > 160 && r1c0[1] > 110 && r1c0[2] < 90, `row 1 ref cell should be amber, got rgb=${r1c0}`);
+  assert.ok(r1c1[2] > 160 && r1c1[0] < 90, `row 1 frame cell should be blue, got rgb=${r1c1}`);
+
+  // 2) ob_frame(mode="cast_sheet") multi-character sheet with mixed PNG ref + MP4 frames
+  const castSheet = path.join(epDir, 'cast_mixed.jpg');
+  await buildCastSheet({ src: shotsPath, out: castSheet, width: 120 });
+  const c00 = await sampleCellRgb(castSheet, 2, 2, 0, 0); // refA (red)
+  const c01 = await sampleCellRgb(castSheet, 2, 2, 1, 0); // s01 (green)
+  const c10 = await sampleCellRgb(castSheet, 2, 2, 0, 1); // refB (amber)
+  const c11 = await sampleCellRgb(castSheet, 2, 2, 1, 1); // s02 (blue)
+  assert.ok(c00[0] > 160 && c00[1] < 90, `cast_sheet row 0 ref should be red, got rgb=${c00}`);
+  assert.ok(c01[1] > 150 && c01[0] < 90, `cast_sheet row 0 shot should be green, got rgb=${c01}`);
+  assert.ok(c10[0] > 160 && c10[1] > 110 && c10[2] < 90, `cast_sheet row 1 ref should be amber, got rgb=${c10}`);
+  assert.ok(c11[2] > 160 && c11[0] < 90, `cast_sheet row 1 shot should be blue, got rgb=${c11}`);
+});

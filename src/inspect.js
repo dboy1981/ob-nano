@@ -233,8 +233,8 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
           const tile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-i', entry.absPath,
-            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease`,
-            '-frames:v', '1', '-q:v', '4', tile
+            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
+            '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', tile
           ], { step: 'sheet_img', timeoutMs: 30_000 });
           tilePaths.push(tile);
           continue;
@@ -244,12 +244,15 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
           if (entry.refPath && fs.existsSync(entry.refPath)) {
             await runFfmpeg([
               '-nostdin', '-v', 'error', '-y', '-i', entry.refPath,
-              '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease`,
-              '-frames:v', '1', '-q:v', '4', refTile
+              '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
+              '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', refTile
             ], { step: 'sheet_ref', timeoutMs: 30_000 });
           } else {
+            const blankW = Math.max(2, Math.floor(tileWidth / 2) * 2);
+            const blankH = Math.max(2, Math.floor((tileWidth * 9 / 16) / 2) * 2);
             await runFfmpeg([
-              '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${tileWidth}x${Math.round(tileWidth * 9 / 16)}`,
+              '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${blankW}x${blankH}`,
+              '-vf', 'setsar=1,format=yuvj420p', '-pix_fmt', 'yuvj420p',
               '-frames:v', '1', '-q:v', '4', refTile
             ], { step: 'sheet_ref_blank', timeoutMs: 20_000 });
           }
@@ -261,8 +264,8 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
           const tile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-ss', ts.toFixed(3), '-i', entry.absPath,
-            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease`,
-            '-frames:v', '1', '-q:v', '4', tile
+            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
+            '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', tile
           ], { step: 'sheet_frame', timeoutMs: 30_000 });
           if (fs.existsSync(tile)) tilePaths.push(tile);
         }
@@ -273,22 +276,22 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
       const cols = Math.min(tilePaths.length, Math.max(1, Math.min(includeRef ? 9 : 6, baseCols)));
       const rows = Math.ceil(tilePaths.length / cols);
 
-      // Uniform pad to tileWidth x tileHeight from first video tile (or first tile) so mixed aspect ratios never fail.
+      // Uniform pad to even tw x th, SAR 1:1, yuvj420p so tile never reinits on mixed PNG/MP4 inputs.
       const refSampleIdx = includeRef && tilePaths.length > 1 ? 1 : 0;
       const firstInfo = await probeMedia(tilePaths[refSampleIdx]);
-      const tw = firstInfo.video?.width || tileWidth;
-      const th = firstInfo.video?.height || Math.round(tileWidth * 9 / 16);
+      const tw = Math.max(2, Math.floor((firstInfo.video?.width || tileWidth) / 2) * 2);
+      const th = Math.max(2, Math.floor((firstInfo.video?.height || Math.round(tileWidth * 9 / 16)) / 2) * 2);
       const pattern = path.join(dir, 'norm_%04d.jpg');
       for (let i = 0; i < tilePaths.length; i++) {
         const norm = path.join(dir, `norm_${String(i + 1).padStart(4, '0')}.jpg`);
         await runFfmpeg([
           '-nostdin', '-v', 'error', '-y', '-i', tilePaths[i],
-          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:black`,
-          '-frames:v', '1', '-q:v', '4', norm
+          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuvj420p`,
+          '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', norm
         ], { step: 'sheet_norm', timeoutMs: 20_000 });
       }
       await runFfmpeg([
-        '-nostdin', '-v', 'error', '-y', '-i', pattern,
+        '-nostdin', '-v', 'error', '-y', '-framerate', '1', '-i', pattern,
         '-vf', `tile=${cols}x${rows}:padding=6:margin=6:color=0x18181b`,
         '-frames:v', '1', '-q:v', '4', tmpOut
       ], { step: 'sheet_tile', timeoutMs: 45_000 });
