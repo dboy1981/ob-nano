@@ -97,9 +97,9 @@ echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call
 
 ### 自动判断交接时机
 
-在项目目录保存 `budget.json`，例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。8 个工具都接受 `budgetPath`。例如给 ob_compile 传 `{"shotsPath":"shots.json","budgetPath":"budget.json","brief":"保留结尾对白，下一步审镜头"}`。未启用时沿用原行为。
+在项目根目录保存 `.ob-budget.json`（或通过 `budgetPath` 传任意预算文件），例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。文件型调用会在 `OB_ROOTS` 范围内向上最多 3 层自动发现 `.ob-budget.json`（设 `OB_AUTO_BUDGET=0` 可关闭），无需每步手传 `budgetPath`。未放预算文件时沿用原行为（也可设 `OB_AUTO_SUMMARY_BYTES` 在回执超阈值时自动降级为摘要）。
 
-- 显式传预算路径时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
+- 显式传 `budgetPath` 或自动发现 `.ob-budget.json` 时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。当全部参考文件齐备且存在 2 个及以上 `i2v` 镜头时，`ob_compile` 摘要还会返回 `nextHint:"ready_for_wave_handoff"` 提醒切入独立 Sub Agent/新会话执行波次。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
 - 用 `ob_compile({"budgetPath":"budget.json"})` 或 `node bin/ob-nano.js budget budget.json` 只读查询。默认阈值为 12 次调用或 32 KiB 参数与回执合计，按紧凑 JSON 的 UTF-8 字节数计，回执只计一份。门槛是交接提醒，不中断制作。并发调用可能在下一次检查才触发提醒。
 - 可选 `maxContextTokens` 对照宿主提供的当前 `contextTokens`，`maxInputTokens` 对照本轮 `usage` 数组的累计输入。数组每项是一条最终请求用量，如 `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}`（示例数据，总输入包含读写）。只填本轮的真实记录，每个请求一次。无数据返回 null，不能用字节数或账号日总量推算项目账单。
 - 统计保存在预算文件旁的 `.ob-cache/usage/`。按目录和 run 分组，单轮最多记录 4096 次，达到容量就换 run。统计文件只含工具名、失败标记和字节数。出现 budgetError 时核对已完成的工作，避免重复提交。

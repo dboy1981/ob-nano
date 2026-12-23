@@ -3,14 +3,74 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashKey, writeJsonCache } from './cache.js';
-import { need, readJsonFile, resolveSafePath } from './security.js';
+import { configuredRoots, isWithin, need, readJsonFile, resolveSafePath } from './security.js';
 
 const MAX_SAMPLES = 4096;
+export const AUTO_BUDGET_FILENAME = '.ob-budget.json';
 const FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'];
 const LIMITS = ['maxCalls', 'maxToolBytes', 'maxInputTokens', 'maxContextTokens'];
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const count = n => Number.isSafeInteger(n) && n >= 0;
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
+
+function pathHintFromArgs(args) {
+  if (!args || typeof args !== 'object') return null;
+  const firstInput = Array.isArray(args.inputs) ? args.inputs[0] : null;
+  const candidates = [
+    args.shotsPath, args.timelinePath, args.castPath, args.scenesPath,
+    firstInput?.path, firstInput?.shotsPath,
+    args.path, args.src, args.out, args.projectDir, args.reportPath, args.handoffPath
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim();
+  }
+  return null;
+}
+
+// Discover a project-local .ob-budget.json up to maxDepth ancestors from any file argument.
+// Strictly stays inside OB_ROOTS, skips symlinks and wiki folders, and returns null on any miss.
+export function discoverBudgetPath(args, { maxDepth = 3, roots = configuredRoots(), env = process.env, pathApi = path } = {}) {
+  if (env.OB_AUTO_BUDGET === '0') return null;
+  const raw = pathHintFromArgs(args);
+  if (!raw) return null;
+  let resolved;
+  try {
+    resolved = resolveSafePath(raw, { roots });
+  } catch {
+    return null;
+  }
+  let dir;
+  try {
+    dir = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory() ? resolved : pathApi.dirname(resolved);
+  } catch {
+    dir = pathApi.dirname(resolved);
+  }
+  const realRoots = roots && roots.length
+    ? roots.map(r => { try { return fs.realpathSync(r); } catch { return pathApi.resolve(r); } })
+    : null;
+  for (let depth = 0; depth <= maxDepth; depth++) {
+    if (realRoots) {
+      let realDir;
+      try { realDir = fs.realpathSync(dir); } catch { realDir = pathApi.resolve(dir); }
+      if (!realRoots.some(r => isWithin(realDir, r))) return null;
+    }
+    const parts = dir.split(pathApi.sep).map(p => p.toLowerCase());
+    if (!parts.includes('system-wiki') && !parts.includes('.ob-wiki')) {
+      const candidate = pathApi.join(dir, AUTO_BUDGET_FILENAME);
+      try {
+        const safe = resolveSafePath(candidate, { roots });
+        if (fs.existsSync(safe) && fs.lstatSync(safe).isFile()) return safe;
+      } catch {
+        // Reached outside OB_ROOTS — stop ascending.
+        return null;
+      }
+    }
+    const parent = pathApi.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
 
 // Only final, per-request usage objects. OpenAI/DeepSeek totals already include cached input.
 // Anthropic reports cache reads/writes separately from ordinary input.

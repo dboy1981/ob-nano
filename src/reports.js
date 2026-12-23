@@ -68,7 +68,14 @@ function summarize(data, tool) {
   }
   if (data.compiled) {
     const { ok, shotCount, tierSummary, targetModel, aspect, errors, warnings, waves } = data;
-    return { ok, shotCount, tierSummary, targetModel, aspect, errors: errors.length, warnings: warnings.length, waveCount: waves.length };
+    const readyForWaveHandoff = ok && errors.length === 0 &&
+      !warnings.some(w => w.code === 'MISSING_FILE') &&
+      (tierSummary?.i2v || 0) >= 2;
+    return {
+      ok, shotCount, tierSummary, targetModel, aspect,
+      errors: errors.length, warnings: warnings.length, waveCount: waves.length,
+      ...(readyForWaveHandoff ? { nextHint: 'ready_for_wave_handoff' } : {})
+    };
   }
   if (data.mode === 'cut_review') {
     const { mode, score, duration, clipCount, counts, suggestedOps, transcriptsMissing } = data;

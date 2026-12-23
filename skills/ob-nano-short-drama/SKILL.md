@@ -32,7 +32,7 @@ A long conversation re-sends its entire history on every request, and video gene
 ## 5 Steps
 No script yet, or weak characters or hooks? Read `ob-nano-screenwriting` (`ob-nano://skills/ob-nano-screenwriting`) first. Skip it when `shots.json` is already approved.
 Use detail=compact for specific compiled rows, QC exceptions and file-backed edits. Read truncated reports by section. Treat delta as a receipt, never another edit command.
-With a production budget, pass budgetPath per call. On use_handoff, transfer the returned path at a safe boundary and start a new run in the fresh session or isolated subagent. Do not replay a finished operation.
+Place `.ob-budget.json` (e.g. `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`) in the project root so file-backed tools auto-meter, default to `detail:"summary"`, and trigger `use_handoff` at thresholds without repeating `budgetPath` on every call (or pass `budgetPath` explicitly). When `ob_compile` summary returns `nextHint:"ready_for_wave_handoff"` or `budget.action:"use_handoff"`, hand off via `handoffPath` to a fresh-context subagent or new session. Do not replay a finished operation.
 For a fresh session or isolated subagent, call `ob_compile({handoffPath})` once before reading any production history. Stop on stale and recheck the changed files. At a phase boundary (script, assets, first frames, video, edit) use `detail:"handoff"` and a short brief on the file-backed tool call. Never replay an edit from a handoff.
 Prefer `detail:"summary"` for compilation, inspection and file-based rendering. Read needed pages with `ob_compile(reportPath, section, offset, limit)` (compiled, waves, errors, items or clips). Use `finish:true` only on hosts with enough time for an entire render.
 
