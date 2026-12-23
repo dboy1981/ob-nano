@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findAppearanceShift, SHIFT_FPS, SHIFT_SIDE } from './appearance-shift.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import {
   PATCH_SIDE,
@@ -27,6 +28,18 @@ async function sampleRgbFrame(file, seconds = 0, side = PATCH_SIDE) {
     const { stdout } = await runFfmpeg(args, { step: 'identity_patch', timeoutMs: 25_000 });
     const expected = side * side * 3;
     return stdout.length >= expected ? stdout.subarray(0, expected) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whole take (first 30 s) as small frames in one decode.
+async function sampleShift(file) {
+  try {
+    const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-threads', '1', '-t', '30', '-i', file, '-an', '-map', '0:v:0',
+      '-vf', `fps=${SHIFT_FPS},scale=${SHIFT_SIDE}:${SHIFT_SIDE}:flags=area,format=rgb24`, '-f', 'rawvideo', '-'], { step: 'identity_shift', timeoutMs: 45_000 });
+    const size = SHIFT_SIDE * SHIFT_SIDE * 3;
+    return findAppearanceShift(Array.from({ length: Math.floor(stdout.length / size) }, (_, i) => stdout.subarray(i * size, (i + 1) * size)));
   } catch {
     return null;
   }
@@ -131,6 +144,7 @@ export async function measureIdentity({
   refPath = null,
   prevTakePath = null,
   prevDuration = null,
+  hasPerson = Boolean(refPath),
   bridge = findFaceBridge()
 } = {}) {
   const dur = Math.max(0, Number(duration) || 0);
@@ -138,11 +152,12 @@ export async function measureIdentity({
   const tMid = dur * 0.5;
   const tTail = Math.max(t0, dur - 0.12);
 
-  const [rgb0, rgbMid, rgbTail, rgbRef] = await Promise.all([
+  const [rgb0, rgbMid, rgbTail, rgbRef, appearanceShift] = await Promise.all([
     sampleRgbFrame(file, t0),
     dur > 0.4 ? sampleRgbFrame(file, tMid) : Promise.resolve(null),
     dur > 0.8 ? sampleRgbFrame(file, tTail) : Promise.resolve(null),
-    refPath ? sampleRgbFrame(refPath, 0) : Promise.resolve(null)
+    refPath ? sampleRgbFrame(refPath, 0) : Promise.resolve(null),
+    hasPerson ? sampleShift(file) : Promise.resolve(null)
   ]);
 
   const p0 = computeVisualPatch(rgb0);
@@ -182,7 +197,8 @@ export async function measureIdentity({
     refPatch: pRef,
     prevTailPatch,
     refName: refPath ? path.basename(refPath) : null,
-    faceSim
+    faceSim,
+    appearanceShift
   });
 }
 
@@ -245,6 +261,7 @@ export async function buildCastSheet(input = {}) {
       const makeBlankTile = async dest => {
         await runFfmpeg([
           '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${tw}x${th}`,
+          '-vf', 'setsar=1,format=yuvj420p', '-pix_fmt', 'yuvj420p',
           '-frames:v', '1', '-q:v', '4', dest
         ], { step: 'cast_blank', timeoutMs: 20_000 });
       };
@@ -253,8 +270,8 @@ export async function buildCastSheet(input = {}) {
         const args = ['-nostdin', '-v', 'error', '-y'];
         if (seekSec > 0) args.push('-ss', seekSec.toFixed(3));
         args.push('-i', srcFile,
-          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:0x18181b`,
-          '-frames:v', '1', '-q:v', '4', dest);
+          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:0x18181b,setsar=1,format=yuvj420p`,
+          '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', dest);
         await runFfmpeg(args, { step: 'cast_cell', timeoutMs: 30_000 });
       };
 

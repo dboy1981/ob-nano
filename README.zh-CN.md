@@ -37,7 +37,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
 | `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint \| productions`），支持拍摄记录自动落档与跨会话作品查询、正则/标签/工作区检索与密钥拦截 |
 | `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁，按 `wear` 逐镜切换角色服装，缺外貌、参考图或文件不存在时提醒）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
-| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
+| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/闪烁/冻帧/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图、切点微切片与整集角色比脸总检图 `cast_sheet`；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`）、Animatic、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音）、程序化配乐与音效 |
@@ -97,9 +97,9 @@ echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call
 
 ### 自动判断交接时机
 
-在项目目录保存 `budget.json`，例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。8 个工具都接受 `budgetPath`。例如给 ob_compile 传 `{"shotsPath":"shots.json","budgetPath":"budget.json","brief":"保留结尾对白，下一步审镜头"}`。未启用时沿用原行为。
+在项目根目录保存 `.ob-budget.json`（或通过 `budgetPath` 传任意预算文件），例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。文件型调用会在 `OB_ROOTS` 范围内向上最多 3 层自动发现 `.ob-budget.json`（设 `OB_AUTO_BUDGET=0` 可关闭），无需每步手传 `budgetPath`。未放预算文件时沿用原行为（也可设 `OB_AUTO_SUMMARY_BYTES` 在回执超阈值时自动降级为摘要）。
 
-- 显式传预算路径时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
+- 显式传 `budgetPath` 或自动发现 `.ob-budget.json` 时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。当全部参考文件齐备且存在 2 个及以上 `i2v` 镜头时，`ob_compile` 摘要还会返回 `nextHint:"ready_for_wave_handoff"` 提醒切入独立 Sub Agent/新会话执行波次。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
 - 用 `ob_compile({"budgetPath":"budget.json"})` 或 `node bin/ob-nano.js budget budget.json` 只读查询。默认阈值为 12 次调用或 32 KiB 参数与回执合计，按紧凑 JSON 的 UTF-8 字节数计，回执只计一份。门槛是交接提醒，不中断制作。并发调用可能在下一次检查才触发提醒。
 - 可选 `maxContextTokens` 对照宿主提供的当前 `contextTokens`，`maxInputTokens` 对照本轮 `usage` 数组的累计输入。数组每项是一条最终请求用量，如 `{"id":"req-1","inputTokens":100,"outputTokens":10,"cacheReadTokens":60,"cacheWriteTokens":5}`（示例数据，总输入包含读写）。只填本轮的真实记录，每个请求一次。无数据返回 null，不能用字节数或账号日总量推算项目账单。
 - 统计保存在预算文件旁的 `.ob-cache/usage/`。按目录和 run 分组，单轮最多记录 4096 次，达到容量就换 run。统计文件只含工具名、失败标记和字节数。出现 budgetError 时核对已完成的工作，避免重复提交。

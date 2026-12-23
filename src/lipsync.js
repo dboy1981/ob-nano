@@ -49,14 +49,14 @@ export async function extractFaceMotionEnvelope(file, { rate = LIPSYNC_ENV_RATE 
   return computeFaceMotionEnvelopeFromGray(stdout, { side: LIPSYNC_ROI_SIDE });
 }
 
-export async function analyzeLipSync(file, { hasAudio = true } = {}) {
+export async function analyzeLipSync(file, { hasAudio = true, smallFace = false } = {}) {
   if (!hasAudio) return { lipSync: null, issues: [] };
   try {
     const [audioEnv, motionEnv] = await Promise.all([
       extractAudioEnvelope(file),
       extractFaceMotionEnvelope(file)
     ]);
-    return evaluateLipSyncEnvelopes(audioEnv, motionEnv);
+    return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace });
   } catch {
     return { lipSync: null, issues: [] };
   }

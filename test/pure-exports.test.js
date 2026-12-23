@@ -13,7 +13,8 @@ test('pure export modules have zero relative imports for standalone lock-version
   const pureExports = [
     ['./jianying-draft', 'src/jianying-draft.js'],
     ['./identity-core', 'src/identity-core.js'],
-    ['./lipsync-core', 'src/lipsync-core.js']
+    ['./lipsync-core', 'src/lipsync-core.js'],
+    ['./appearance-shift', 'src/appearance-shift.js']
   ];
   for (const [key, relPath] of pureExports) {
     assert.equal(pkg.exports[key], `./${relPath}`, `package.json exports should expose ${key}`);
@@ -57,6 +58,14 @@ test('identity-core pure evaluator produces consistent drift metrics and verdict
     prevTailPatch: blue,
     faceSim: 0.35
   });
+  // A swap found by appearance-shift replaces the whole-frame message and is reported once, with its time.
+  const swapped = identityCore.evaluateIdentityPatches({
+    headPatch: red, midPatch: blue, tailPatch: blue, appearanceShift: { changed: true, at: 1.5, head: 0.3, body: 0.8 }
+  });
+  assert.deepEqual(swapped.issues.map(i => i.code), ['IDENTITY_DRIFT']);
+  assert.match(swapped.issues[0].msg, /1\.5s/);
+  assert.equal(swapped.identity.shiftAt, 1.5);
+
   const codes = drifted.issues.map(i => i.code);
   assert.ok(codes.includes('IDENTITY_DRIFT'));
   assert.ok(codes.includes('SEAM_MISMATCH'));
@@ -81,4 +90,10 @@ test('lipsync-core pure helpers support custom fixHint and buffer envelope decod
   assert.ok(av);
   assert.match(av.msg, /localRepair audioShift=/);
   assert.ok(res.lipSync.suggestedAudioShift < 0);
+  // The lag is real but its size is not certain: no value is suggested, and the caller's hint is still used.
+  const voice = [0, 0, 0, .29, .18, .17, .2, .16, .27, .22, .18, .05, .19, .12, .14, .14, .28, .08, .23, .1, .21, .09, .16, .08, .15, .04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const face = [0, .5, .4, .4, .2, .5, .5, .6, .8, 1.7, .7, .6, 1.2, 1.7, .7, 2.4, 3, 1.8, 4.4, 5.7, 3.3, .9, 3, 3.1, 3.1, 5.3, 4.2, 1.9, .9, 3.3, 2, .8, 1, 1.3, .8, 1.1, .7, .6, .7, .4];
+  const unsure = lipsyncCore.evaluateLipSyncEnvelopes(voice, face, { fixHint: 'localRepair' });
+  assert.equal(unsure.lipSync.suggestedAudioShift, undefined);
+  assert.match(unsure.issues.find(i => i.code === 'AV_OFFSET').msg, /不确定.*localRepair audioShift/);
 });

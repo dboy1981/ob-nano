@@ -192,7 +192,8 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       cwd,
       ...(env ? { env } : {}),
       stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      timeout: timeoutMs
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL' // a stuck ffmpeg ignores SIGTERM
     });
     const out = [];
     const err = [];
@@ -210,6 +211,9 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     child.on('close', code => {
       const stderr = Buffer.concat(err).toString('utf8');
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
+      if (child.killed) {
+        return reject(new NanoError('TOOL_FAILED', `${step} 超过 ${Math.round(timeoutMs / 1000)} 秒未完成，已终止`, { step, timeoutMs }));
+      }
       const tail = stderr.trim().split(/\r?\n/).slice(-4).join(' ').slice(0, 600);
       const diskFull = /No space left on device|ENOSPC/i.test(stderr);
       reject(new NanoError(

@@ -139,7 +139,8 @@ export function pickCharacterRefSpec(charInfo, { wear = '' } = {}) {
   return null;
 }
 
-// Pure deterministic evaluator for head/mid/tail/ref/prevTail visual patches + optional face similarity.
+// Pure deterministic evaluator for head/mid/tail/ref/prevTail visual patches + optional face similarity
+// and optional appearanceShift (the result of findAppearanceShift in appearance-shift.js).
 export function evaluateIdentityPatches({
   headPatch = null,
   midPatch = null,
@@ -148,6 +149,7 @@ export function evaluateIdentityPatches({
   prevTailPatch = null,
   refName = null,
   faceSim = null,
+  appearanceShift = null,
   thresholds = {}
 } = {}) {
   const intraWarn = Number.isFinite(Number(thresholds.intraDriftWarn)) ? Number(thresholds.intraDriftWarn) : INTRA_DRIFT_WARN;
@@ -166,7 +168,12 @@ export function evaluateIdentityPatches({
   const seamDrift = prevTailPatch && headPatch ? visualDrift(prevTailPatch, headPatch) : null;
 
   const issues = [];
-  if (intraDrift != null && intraDrift >= intraWarn) {
+  if (appearanceShift?.changed) {
+    issues.push({
+      code: 'IDENTITY_DRIFT',
+      msg: `约 ${appearanceShift.at.toFixed(1)}s 处人物外观突变（头部 ${appearanceShift.head}，身体 ${appearanceShift.body}），可能中途换了人、发型或服装，请看联系表`
+    });
+  } else if (intraDrift != null && intraDrift >= intraWarn) {
     issues.push({
       code: 'IDENTITY_DRIFT',
       msg: `镜内主体变化过大（intraDrift=${intraDrift}），可能存在中途变脸或换装，请检查联系表`
@@ -193,6 +200,7 @@ export function evaluateIdentityPatches({
 
   const identity = {};
   if (intraDrift != null) identity.intraDrift = intraDrift;
+  if (appearanceShift?.changed) identity.shiftAt = appearanceShift.at;
   if (refDrift != null) identity.refDrift = refDrift;
   if (seamDrift != null) identity.seamDrift = seamDrift;
   if (faceSim != null) identity.faceSim = faceSim;

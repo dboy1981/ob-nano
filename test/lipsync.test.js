@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findLipSyncBridge, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
+import { findLipSyncBridge, probeMedia, runBinary, runFfmpeg } from '../src/ffmpeg.js';
 import { fixClip } from '../src/fix.js';
 import { inspectBatch } from '../src/inspect.js';
+import { hasSmallFace } from '../src/takes.js';
 import {
   computeDubFit,
   evaluateLipSyncEnvelopes,
@@ -234,4 +235,51 @@ test('标准 MCP stdio：ob_synth(mode=tts, shotsPath+castPath) 按角色音色�
   assert.equal(sc.clips[1].voice, 'zm_yunxi');
   assert.ok(fs.existsSync(sc.clips[0].path));
   assert.ok(fs.existsSync(sc.clips[1].path));
+});
+
+test('lipsync: 双人或远景里脸小动作弱不报闭嘴；单凭响度对上的偏移不报错拍', () => {
+  const audio = Array.from({ length: 40 }, (_, i) => (i >= 8 && i < 22 ? 0.3 : 0.001));
+  const faint = Array.from({ length: 40 }, (_, i) => (i >= 8 && i < 22 ? 1.4 : 1));
+  const codes = (a, m, o) => evaluateLipSyncEnvelopes(a, m, o).issues.map(i => i.code);
+  assert.deepEqual(codes(audio, faint), ['LIP_STATIC'], 'a close-up should move more than this');
+  assert.deepEqual(codes(audio, faint, { smallFace: true }), []);
+  assert.deepEqual(codes(audio, audio.map(() => 0.1), { smallFace: true }), ['LIP_STATIC'], 'a frozen picture is still caught');
+
+  assert.equal(hasSmallFace({ characters: ['甲', '乙'], framing: '近景' }), true);
+  for (const framing of ['中景', '全景', '大远景', 'wide shot', 'Medium shot']) assert.equal(hasSmallFace({ characters: ['甲'], framing }), true, framing);
+  for (const framing of ['特写', '近景', '中近景', 'medium close-up', undefined]) assert.equal(hasSmallFace({ characters: ['甲'], framing }), false, String(framing));
+
+  // Measured on a synced close-up whose first words barely move the face: loudness alone says -0.5 s.
+  const voice = [0, 0, 0, 0, 0, 0, 0, 0, .29, .18, .17, .2, .16, .27, .22, .18, .05, .19, .12, .14, .14, .28, .08, .23, .1, .21, .09, .16, .08, .15, .04, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const face = [0, .5, .4, .4, .2, .5, .5, .6, .8, 1.7, .7, .6, 1.2, 1.7, .7, 2.4, 3, 1.8, 4.4, 5.7, 3.3, .9, 3, 3.1, 3.1, 5.3, 4.2, 1.9, .9, 3.3, 2, .8, 1, 1.3, .8, 1.1, .7, .6, .7, .4];
+  const synced = evaluateLipSyncEnvelopes(voice, face);
+  assert.deepEqual(synced.issues, []);
+  assert.equal(synced.lipSync.suggestedAudioShift, undefined);
+});
+
+test('ob_fix 配音：配音开头有静音且要延后开始时能正常完成（FFmpeg 9 曾卡死）', { timeout: 60_000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 配音 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, 's01.mp4');
+  await runFfmpeg(['-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=0x446688:s=180x320:r=24:d=4',
+    '-f', 'lavfi', '-i', "aevalsrc='between(t,0.8,2.4)*0.4*sin(2*PI*440*t)':s=48000:d=4",
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', src]);
+  const dub = path.join(dir, 'dub.wav');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', "aevalsrc='between(t,0.4,1.8)*0.4*sin(2*PI*520*t)':s=24000:d=2.2", dub]);
+  const out = path.join(dir, 'dubbed.mp4');
+  const r = await fixClip({ src, dub, out });
+  assert.ok(r.dubFit.offsetSec >= 0.7, JSON.stringify(r.dubFit));
+  assert.ok(Math.abs(r.duration - 4) < 0.1);
+  const span = findActiveSpan(await extractAudioEnvelope(out));
+  assert.ok(Math.abs(span.start - 0.8) <= 0.2, JSON.stringify(span));
+});
+
+test('外部程序超时会被强制结束，并说明是超时', async () => {
+  const started = Date.now();
+  await assert.rejects(
+    runBinary(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { step: 'stuck', timeoutMs: 1500 }),
+    /stuck 超过 2 秒未完成/
+  );
+  assert.ok(Date.now() - started < 15_000);
 });

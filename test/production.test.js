@@ -562,3 +562,76 @@ test('CLI：call - 从标准输入读参数，与文件方式结果一致，错�
   assert.match(run(['ob_compile', '-', '--finish'], '{}').stderr, /用法/);
   assert.doesNotMatch(run(['ob_render', '-', '--finish'], '{"timelinePath":"none.json"}').stderr, /用法/);
 });
+
+test('标准 MCP：自动发现项目 .ob-budget.json、默认摘要、波次交接提示与 OB_AUTO_SUMMARY_BYTES', async t => {
+  const { dir, write, rpc, options } = project(t);
+  const { discoverBudgetPath } = await import('../src/budget.js');
+  const epDir = path.join(dir, 'ep01');
+  const assetsDir = path.join(dir, 'assets');
+  fs.mkdirSync(epDir, { recursive: true });
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, 'hero.png'), 'x');
+  fs.writeFileSync(path.join(assetsDir, 'hero.wav'), 'x');
+  const castPath = write('cast.json', {
+    characters: { 主角: { look: '蓝风衣', ref: 'assets/hero.png', voice: 'assets/hero.wav' } }
+  });
+  const shotsPath = write(path.join('ep01', 'shots.json'), [
+    { id: 's1', duration: 4, characters: ['主角'], action: '推门进入', line: '我来了。' },
+    { id: 's2', duration: 4, characters: ['主角'], action: '转身对视', line: '东西呢？' }
+  ]);
+
+  // 1) Auto-discover .ob-budget.json from nested ep01/ without passing budgetPath or detail
+  const autoBudget = write('.ob-budget.json', { run: 'auto-ep01', maxCalls: 2, maxToolBytes: 32768 });
+  const first = rpc('ob_compile', { shotsPath, castPath });
+  assert.equal(first.shotCount, 2);
+  assert.ok(first.reportPath, '自动发现预算时默认返回 summary + reportPath');
+  assert.equal(first.compiled, undefined, '未显式传 full 时不返回全量 compiled');
+  assert.equal(first.nextHint, 'ready_for_wave_handoff');
+  assert.equal(first.budget, undefined);
+
+  // Explicit detail:"full" still works even when .ob-budget.json is active, and still counts toward budget
+  const second = rpc('ob_compile', { shotsPath, castPath, detail: 'full' });
+  assert.equal(second.compiled.length, 2);
+  assert.equal(second.budget.action, 'handoff_at_boundary');
+  assert.equal(second.budget.budgetPath, autoBudget);
+
+  // Next summary call hits threshold and automatically writes handoffPath + use_handoff
+  const third = rpc('ob_compile', { shotsPath, castPath });
+  assert.equal(third.budget.action, 'use_handoff');
+  assert.equal(third.budget.budgetPath, autoBudget);
+  assert.ok(third.handoffPath && fs.existsSync(third.handoffPath));
+
+  // Verify counters recorded under project root .ob-cache/usage
+  const totals = rpc('ob_compile', { budgetPath: autoBudget });
+  assert.equal(totals.calls, 3);
+
+  // 2) OB_AUTO_BUDGET=0 disables auto discovery
+  assert.equal(discoverBudgetPath({ shotsPath }, { roots: [dir], env: { OB_AUTO_BUDGET: '0' } }), null);
+
+  // 3) OB_ROOTS boundary prevents ascending outside allowed root; wiki paths & Windows separators stay safe
+  assert.equal(discoverBudgetPath({ shotsPath }, { roots: [epDir], env: {} }), null);
+  assert.equal(discoverBudgetPath({ shotsPath: 'C:\\drama\\system-wiki\\shots.json' }, { roots: null, env: {}, pathApi: path.win32 }), null);
+
+  // 4) Symlink .ob-budget.json is ignored; corrupt .ob-budget.json does not block execution
+  fs.unlinkSync(autoBudget);
+  const decoy = write('decoy.json', { run: 'decoy', maxCalls: 1 });
+  fs.symlinkSync(decoy, autoBudget);
+  assert.equal(discoverBudgetPath({ shotsPath }, { roots: [dir], env: {} }), null);
+  fs.unlinkSync(autoBudget);
+
+  fs.writeFileSync(autoBudget, '{corrupt json');
+  const degraded = rpc('ob_compile', { shotsPath, castPath });
+  assert.equal(degraded.budgetError, 'INVALID_AUTO_BUDGET');
+  assert.equal(degraded.compiled.length, 2, '损坏的自动预算不阻断主流程');
+  fs.unlinkSync(autoBudget);
+
+  // 5) OB_AUTO_SUMMARY_BYTES spills oversized default reply to summary without a budget file
+  options.env.OB_AUTO_SUMMARY_BYTES = '512';
+  const spilled = rpc('ob_compile', { shotsPath, castPath });
+  assert.ok(spilled.reportPath, '超过 OB_AUTO_SUMMARY_BYTES 自动降级 summary');
+  assert.equal(spilled.compiled, undefined);
+  assert.equal(spilled.nextHint, 'ready_for_wave_handoff');
+  const explicitFull = rpc('ob_compile', { shotsPath, castPath, detail: 'full' });
+  assert.equal(explicitFull.compiled.length, 2, '显式 detail:full 仍保留全量');
+  delete options.env.OB_AUTO_SUMMARY_BYTES;
+});
