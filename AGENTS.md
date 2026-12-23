@@ -18,6 +18,10 @@
    - 不依赖换行符（读文本按 `/\r?\n/` 拆分）、文件权限位、符号链接、信号种类（Windows 上 `kill` 只有终止）或文件名大小写；文件名中的空格、中文、`#`、`%`、`'` 必须能正常工作。
    - 新增或修改的平台相关逻辑必须有离线测试覆盖（对 Windows 分支用可注入的 `platform` / 环境参数做单元测试），CI（`.github/workflows/ci.yml`）在 macOS、Ubuntu、Windows 三个系统上全量构建、校验并测试，三者都通过才算通过，发版也要等三者全部通过。
 
+4. **工具最小集与“方法论进 Skills、确定性留内核”**
+   - 严守 8 个原子 MCP 工具边界，严控工具 Schema 体积与返回字段噪声；新增创作流程、编排策略或审片经验优先沉淀到 `skills/`，新增确定性本地能力优先收口到现有工具内，避免用代码脚手架替代宿主模型推理。
+   - 通用 CLI（`ob-nano call`）与 stdio MCP 保持能力及精简回执等价，确保“无 MCP、纯 Skills + CLI”的零 Schema 上下文税路径始终可用。
+
 ## 与 OpenBacklot (OB) 并行开发边界
 
 OB-Nano 与 OpenBacklot（OB）采用**存量不动、增量共享**的并行开发策略：
@@ -63,7 +67,7 @@ OB-Nano 与 OpenBacklot（OB）采用**存量不动、增量共享**的并行开
 
 ## 按改动路径检查
 
-- `bin/` 与 `src/stdio.js`、`src/mcp-server.js`、`src/host-cli.js`：核对双帧 stdio JSON-RPC 2.0 兼容性、工具 Schema 精简度（严控上下文税）、错误结构与跨平台配置合并安全性。
+- `bin/` 与 `src/stdio.js`、`src/mcp-server.js`、`src/tool-defs.js`、`src/host-cli.js`：核对双帧 stdio JSON-RPC 2.0 兼容性、工具数量与 Schema 精简度（严控上下文税）、返回字段噪声、`ob-nano call` CLI 与 MCP 等价性、错误结构与跨平台配置合并安全性。
 - `src/security.js` 与 `src/wiki.js`：核对 `OB_ROOTS` 沙箱边界、防路径穿越、防覆写原片、原子写入、密钥/Token 写入拦截、`INDEX.md`/`LOG.md` 一致性与 `forget`/`lint` 行为。
 - `src/ffmpeg.js`、`src/compile.js`、`src/inspect.js`、`src/frame.js`、`src/fix.js`、`src/synth.js`、`src/subtitles.js`、`src/nle-export.js`、`src/render.js` 及其他媒体模块：子进程严格使用参数数组；原片保护；音画与字幕同步；含空格/中文路径兼容；滤镜图内不出现 Windows 绝对路径；硬件编码器失败时无感回退 `libx264`；临时目录彻底清理。
 - 任何改动：按「所有代码必须跨操作系统」逐条核对 macOS / Windows / Linux 行为。
