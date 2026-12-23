@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
+import { measureIdentity } from './identity.js';
 import { analyzeLipSync } from './lipsync.js';
 import { transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
@@ -220,6 +221,8 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
   const eligible = entries.filter(e => e.verdict !== 'hard_fail' && e.kind !== 'audio');
   if (!eligible.length) return null;
   const tmpOut = tempOutputSibling(outPath, '.jpg');
+  const includeRef = eligible.some(e => e.kind === 'video' && e.refPath && fs.existsSync(e.refPath));
+  const count = Math.max(1, Math.min(8, Number(framesPerClip) || 4));
 
   try {
     await withTempDir('sheet', async dir => {
@@ -236,8 +239,23 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
           tilePaths.push(tile);
           continue;
         }
+        if (includeRef) {
+          const refTile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
+          if (entry.refPath && fs.existsSync(entry.refPath)) {
+            await runFfmpeg([
+              '-nostdin', '-v', 'error', '-y', '-i', entry.refPath,
+              '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease`,
+              '-frames:v', '1', '-q:v', '4', refTile
+            ], { step: 'sheet_ref', timeoutMs: 30_000 });
+          } else {
+            await runFfmpeg([
+              '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${tileWidth}x${Math.round(tileWidth * 9 / 16)}`,
+              '-frames:v', '1', '-q:v', '4', refTile
+            ], { step: 'sheet_ref_blank', timeoutMs: 20_000 });
+          }
+          if (fs.existsSync(refTile)) tilePaths.push(refTile);
+        }
         const dur = Math.max(0.2, entry.duration || 1);
-        const count = Math.max(1, Math.min(8, Number(framesPerClip) || 4));
         for (let k = 0; k < count; k++) {
           const ts = count === 1 ? dur * 0.5 : (dur * (k + 0.5)) / count;
           const tile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
@@ -251,11 +269,13 @@ async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, til
       }
 
       if (!tilePaths.length) return;
-      const cols = Math.min(tilePaths.length, Math.max(1, Math.min(6, eligible.every(e => e.kind === 'image') ? 4 : Number(framesPerClip) || 4)));
+      const baseCols = eligible.every(e => e.kind === 'image') ? 4 : (includeRef ? count + 1 : count);
+      const cols = Math.min(tilePaths.length, Math.max(1, Math.min(includeRef ? 9 : 6, baseCols)));
       const rows = Math.ceil(tilePaths.length / cols);
 
-      // Uniform pad to tileWidth x tileHeight from first tile so xstack/tile never fails on mixed aspect ratios.
-      const firstInfo = await probeMedia(tilePaths[0]);
+      // Uniform pad to tileWidth x tileHeight from first video tile (or first tile) so mixed aspect ratios never fail.
+      const refSampleIdx = includeRef && tilePaths.length > 1 ? 1 : 0;
+      const firstInfo = await probeMedia(tilePaths[refSampleIdx]);
       const tw = firstInfo.video?.width || tileWidth;
       const th = firstInfo.video?.height || Math.round(tileWidth * 9 / 16);
       const pattern = path.join(dir, 'norm_%04d.jpg');
@@ -306,7 +326,9 @@ export async function inspectBatch(input = {}) {
       rawPath: item.path,
       absPath: resolveSafePath(item.path, { mustExist: true }),
       expectedDuration: item.expectedDuration != null ? Number(item.expectedDuration) : null,
-      expectedLine: item.expectedLine ? String(item.expectedLine) : null
+      expectedLine: item.expectedLine ? String(item.expectedLine) : null,
+      refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
+      prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null
     };
   });
 
@@ -394,6 +416,16 @@ export async function inspectBatch(input = {}) {
       issues.push(ASR_UNAVAILABLE);
     }
 
+    const idCheck = verdict !== 'hard_fail'
+      ? await measureIdentity({
+          file: item.absPath,
+          duration: signals.duration,
+          refPath: item.refPath,
+          prevTakePath: item.prevTakePath
+        })
+      : { identity: null, issues: [] };
+    if (idCheck.issues.length) issues.push(...idCheck.issues);
+
     const lsCheck = verdict !== 'hard_fail' && info.audio && (item.expectedLine || input.lipSync === true)
       ? await analyzeLipSync(item.absPath, { hasAudio: true })
       : { lipSync: null, issues: [] };
@@ -406,6 +438,7 @@ export async function inspectBatch(input = {}) {
       id: item.id,
       kind: info.kind,
       absPath: item.absPath,
+      refPath: item.refPath,
       verdict,
       duration: signals.duration,
       res: info.video ? `${info.video.width}x${info.video.height}` : null,
@@ -413,6 +446,7 @@ export async function inspectBatch(input = {}) {
       hasAudio: Boolean(info.audio),
       lufs: signals.lufs,
       maxLumaJump: signals.maxLumaJump,
+      ...(idCheck.identity ? { identity: idCheck.identity } : {}),
       ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
       ...asrFields(asr),
       ...(lineMatch != null ? { lineMatch } : {}),
@@ -442,6 +476,6 @@ export async function inspectBatch(input = {}) {
     summary,
     ...(inspected.some(x => x.line) ? { lineCheck: lines } : {}),
     ...(input.shotTakes || {}),
-    items: inspected.map(({ absPath: _omit, line: _line, ...rest }) => rest)
+    items: inspected.map(({ absPath: _omit, refPath: _ref, line: _line, ...rest }) => rest)
   };
 }

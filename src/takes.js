@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { classifyTier, shotIdOf } from './compile.js';
+import { loadCastNearShots, resolveShotPrimaryRef } from './identity.js';
 import { NanoError, need, readJsonFile, resolveSafePath } from './security.js';
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
@@ -91,6 +92,8 @@ export function expandShotInputs(args) {
     }
     const wanted = item.ids === undefined ? board.shots : board.shots.filter(s => item.ids.includes(s.id));
     const found = findTakes(board, item.takes);
+    const { castDict, castDir } = loadCastNearShots(board.dir, item.castPath || null);
+    const indexById = new Map(board.shots.map((s, idx) => [s.id, idx]));
     for (const shot of wanted) {
       const file = found.files.get(shot.id);
       if (!file) {
@@ -99,7 +102,22 @@ export function expandShotInputs(args) {
       }
       // Stills and title cards are silent by design; their lines are dubbed later.
       const line = classifyTier(shot) === 'i2v' ? String(shot.line || '').trim() : '';
-      inputs.push({ id: shot.id, path: file, expectedDuration: shot.duration, ...(line ? { expectedLine: line } : {}) });
+      const { refPath } = resolveShotPrimaryRef(shot, { castDict, castDir });
+      let prevTake = null;
+      if (shot.firstFrameSource === 'previous_tail') {
+        const idx = indexById.get(shot.id);
+        if (idx > 0) prevTake = found.files.get(board.shots[idx - 1].id) || null;
+      } else if (typeof shot.dependsOn === 'string' && shot.dependsOn.trim()) {
+        prevTake = found.files.get(shot.dependsOn.trim()) || null;
+      }
+      inputs.push({
+        id: shot.id,
+        path: file,
+        expectedDuration: shot.duration,
+        ...(line ? { expectedLine: line } : {}),
+        ...(refPath ? { ref: refPath } : {}),
+        ...(prevTake ? { prevTake } : {})
+      });
     }
     picked.push(...found.picked.filter(note => wanted.some(s => note.startsWith(`${s.id}: `))));
   }

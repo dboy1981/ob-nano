@@ -46,7 +46,7 @@ export const TOOLS = Object.freeze([
       ffprobe: any('ffprobe path, or null'),
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
-      optional: obj('whisper, whisperModel, chrome, tts, lipSync'),
+      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync'),
       missingHint: any('How to install FFmpeg, or null')
     }),
     annotations: hints(false, true)
@@ -150,17 +150,17 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, speech lines and lip-sync/AV offset. ' +
-      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for one review JPEG. ' +
+    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. ' +
+      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for one review JPEG (+ ref portraits). ' +
       'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration, expectedLine}], or [{shotsPath, takes, ids}] to find takes beside shots.json and check lines/lip-sync', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines & lip-sync', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
-        contactSheetOut: str('JPEG with sample frames of non-hard_fail clips'),
+        contactSheetOut: str('JPEG with sample frames (+ ref portraits) of non-hard_fail clips'),
         framesPerClip: int('Frames per clip on the sheet, 1-8 (default 4)'),
         tileWidth: int('Tile width in pixels (default 320)'),
         lipSync: bool('Force L1 lip-sync / AV-offset check even without expectedLine'),
@@ -169,7 +169,7 @@ export const TOOLS = Object.freeze([
     },
     outputSchema: reply({
       summary: obj('Number of files per verdict'),
-      items: any('Per file: id, verdict, issues, duration, res, lufs, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
+      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
       missing: list('Shot ids without a file', 'string'),
       picked: list('Shots with several takes, and the one used', 'string'),
@@ -190,6 +190,7 @@ export const TOOLS = Object.freeze([
       '- slice_grid: split a grid image into panels\n' +
       '- pair: src and compareSrc side by side\n' +
       '- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n' +
+      '- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\n' +
       'Modes that return data:\n' +
       '- scenes: shot changes (contact sheet if out is set)\n' +
       '- similar: shots in compareSrc that look like src (contact sheet if out is set)\n' +
@@ -201,17 +202,17 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
-        src: str('Source file; for sync, the reference recording'),
+        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
+        src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times: [x, y, width, height] in source pixels', 'number'),
         range: list('scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
-        compareSrc: str('Second file for pair and seam; file or folder for similar and sync'),
+        compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
         window: list('seam without compareSrc: [start, end] seconds of src', 'number'),
-        width: int('tail/times/pair: output width in pixels, keeps proportions')
+        width: int('tail/times/pair/cast_sheet: output width in pixels, keeps proportions')
       },
       required: ['mode', 'src']
     },
@@ -222,6 +223,7 @@ export const TOOLS = Object.freeze([
       panels: any('slice_grid: row, col and path per panel'),
       warnings: any('slice_grid: panels do not have the shape in grid.aspect'),
       seamMetric: any('seam: meanAbsDiff (0-255) and seamless'),
+      characters: any('cast_sheet: per-character ref and shot drift metrics'),
       scenes: any('scenes: start and end per shot'),
       matches: any('similar: src, at, from, to and score (0-1), best first'),
       results: any('sync: src, offset (s after the reference started), confidence, ok'),
