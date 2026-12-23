@@ -121,6 +121,7 @@ export function expandShotInputs(args) {
         expectedDuration: shot.duration,
         ...(line ? { expectedLine: line } : {}),
         ...(hasSmallFace(shot) ? { smallFace: true } : {}),
+        ...(Array.isArray(shot.characters) && shot.characters.some(Boolean) ? { hasPerson: true } : {}),
         ...(classifyTier(shot) === 'html_motion' ? { titleCard: true } : {}),
         ...(refPath ? { ref: refPath } : {}),
         ...(prevTake ? { prevTake } : {})

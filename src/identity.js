@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findAppearanceShift, SHIFT_FPS, SHIFT_SIDE } from './appearance-shift.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import { assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { findTakes, loadShots } from './takes.js';
@@ -142,6 +143,18 @@ async function sampleRgbFrame(file, seconds = 0, side = PATCH_SIDE) {
   }
 }
 
+// Whole take (first 30 s) as small frames in one decode.
+async function sampleShift(file) {
+  try {
+    const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-threads', '1', '-t', '30', '-i', file, '-an', '-map', '0:v:0',
+      '-vf', `fps=${SHIFT_FPS},scale=${SHIFT_SIDE}:${SHIFT_SIDE}:flags=area,format=rgb24`, '-f', 'rawvideo', '-'], { step: 'identity_shift', timeoutMs: 45_000 });
+    const size = SHIFT_SIDE * SHIFT_SIDE * 3;
+    return findAppearanceShift(Array.from({ length: Math.floor(stdout.length / size) }, (_, i) => stdout.subarray(i * size, (i + 1) * size)));
+  } catch {
+    return null;
+  }
+}
+
 // Optional zero-dependency local face-check bridge (same pattern as Kokoro / Whisper; never auto-installed).
 export function findFaceBridge({ env = process.env, platform = process.platform, homeDir = os.homedir() } = {}) {
   const rawCmd = String(env.OB_NANO_FACE_CMD || '').trim();
@@ -248,6 +261,7 @@ export async function measureIdentity({
   refPath = null,
   prevTakePath = null,
   prevDuration = null,
+  hasPerson = Boolean(refPath),
   bridge = findFaceBridge()
 } = {}) {
   const dur = Math.max(0, Number(duration) || 0);
@@ -255,11 +269,12 @@ export async function measureIdentity({
   const tMid = dur * 0.5;
   const tTail = Math.max(t0, dur - 0.12);
 
-  const [rgb0, rgbMid, rgbTail, rgbRef] = await Promise.all([
+  const [rgb0, rgbMid, rgbTail, rgbRef, swap] = await Promise.all([
     sampleRgbFrame(file, t0),
     dur > 0.4 ? sampleRgbFrame(file, tMid) : Promise.resolve(null),
     dur > 0.8 ? sampleRgbFrame(file, tTail) : Promise.resolve(null),
-    refPath ? sampleRgbFrame(refPath, 0) : Promise.resolve(null)
+    refPath ? sampleRgbFrame(refPath, 0) : Promise.resolve(null),
+    hasPerson ? sampleShift(file) : Promise.resolve(null)
   ]);
 
   const p0 = computeVisualPatch(rgb0);
@@ -299,7 +314,12 @@ export async function measureIdentity({
   }
 
   const issues = [];
-  if (intraDrift != null && intraDrift >= INTRA_DRIFT_WARN) {
+  if (swap?.changed) {
+    issues.push({
+      code: 'IDENTITY_DRIFT',
+      msg: `约 ${swap.at.toFixed(1)}s 处人物外观突变（头部 ${swap.head}，身体 ${swap.body}），可能中途换了人、发型或服装，请看联系表`
+    });
+  } else if (intraDrift != null && intraDrift >= INTRA_DRIFT_WARN) {
     issues.push({
       code: 'IDENTITY_DRIFT',
       msg: `镜内主体变化过大（intraDrift=${intraDrift}），可能存在中途变脸或换装，请检查联系表`
@@ -326,6 +346,7 @@ export async function measureIdentity({
 
   const identity = {};
   if (intraDrift != null) identity.intraDrift = intraDrift;
+  if (swap?.changed) identity.shiftAt = swap.at;
   if (refDrift != null) identity.refDrift = refDrift;
   if (seamDrift != null) identity.seamDrift = seamDrift;
   if (faceSim != null) identity.faceSim = faceSim;
