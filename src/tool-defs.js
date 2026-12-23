@@ -271,7 +271,7 @@ export const TOOLS = Object.freeze([
     title: 'Create clips, voice and sound',
     description: 'Create a new clip or sound on this computer without a paid video model. Choose a mode:\n' +
       '- 25d: camera move over one image (needs image). animatic: slideshow of storyboard images (needs slides).\n' +
-      '- html: title card from a web page, held as a still with fades; page animation is not played (needs html or htmlPath, and Chrome).\n' +
+      '- html: web card or CDP motion overlay (needs html/htmlPath and Chrome). animate=true or window.__obSeek plays CSS/JS motion.\n' +
       '- tts: speech from text (needs text). score: simple background music. sfx: one sound effect.\n' +
       'Use it for static shots, cards, narration and placeholder sound; it cannot create acting or new footage. To repair existing footage use ob_fix; to assemble the film use ob_render. ' +
       'Without voice, tts uses the first engine installed: Kokoro (offline), edge-tts (sends the text to an online service), then macOS say (offline). An existing file at out is replaced.',
@@ -280,16 +280,18 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         mode: oneOf(['25d', 'html', 'animatic', 'tts', 'score', 'sfx'], 'What to create'),
-        out: str('Output file: .mp4 for video (.mov if transparent), .wav or .m4a for sound; tts also .mp3'),
+        out: str('Output: .mp4 (.mov/.webm if transparent), .wav/.m4a (tts also .mp3)'),
         image: str('25d: source image'),
         audio: str('25d: sound to add'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
         duration: num('Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)'),
+        fps: int('25d/html: 12-60 fps (default 24)'),
         aspect: oneOf(['9:16', '16:9', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16)'),
         resolution: oneOf(['720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
         html: str('html: page source'),
         htmlPath: str('html: page file, instead of html'),
-        transparent: bool('html: keep transparency, as ProRes 4444'),
+        transparent: bool('html: alpha channel (.mov ProRes 4444 or .webm VP9)'),
+        animate: bool('html: CDP frame-by-frame motion (auto on with __obSeek)'),
         slides: list('animatic: [{image, audio, duration (0.5-20 s, default 3)}]', 'object'),
         text: str('tts: text to speak, one sentence per line for per-line timings (max 200 lines)'),
         voice: str('tts: voice name, which also picks the engine, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),

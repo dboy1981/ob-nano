@@ -19,7 +19,8 @@
   "exports": {
     ".": "./src/mcp-server.js",
     "./wiki": "./src/wiki.js",
-    "./nle-export": "./src/nle-export.js"
+    "./nle-export": "./src/nle-export.js",
+    "./html-motion": "./src/html-motion.js"
   },
   "files": [
     "assets/logo.svg",

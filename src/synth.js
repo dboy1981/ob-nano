@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -228,9 +229,27 @@ export async function synthesizeLocal(input = {}) {
     const fps = Math.max(12, Math.min(60, Number(input.fps) || 24));
     const { width, height } = resolveCanvasSize(input.aspect || '9:16', input.resolution || '1080p');
     const transparent = Boolean(input.transparent);
-    const tmp = tempOutputSibling(out, transparent ? '.mov' : '.mp4');
+    const outExt = path.extname(out).toLowerCase();
+    const tmpExt = transparent ? (outExt === '.webm' ? '.webm' : '.mov') : '.mp4';
+    const tmp = tempOutputSibling(out, tmpExt);
+    const animated = shouldAnimateHtml(htmlContent, input.animate);
 
     try {
+      if (animated) {
+        const res = await renderHtmlMotion({
+          htmlContent,
+          outPath: tmp,
+          width,
+          height,
+          fps,
+          duration,
+          transparent,
+          ext: tmpExt
+        });
+        commitTempOutput(tmp, out);
+        return { mode: 'html', out, duration, transparent, animated: true, frames: res.frames, res: `${width}x${height}` };
+      }
+
       await withTempDir('html', async dir => {
         const htmlFile = path.join(dir, 'card.html');
         const pngFile = path.join(dir, 'card.png');
@@ -246,7 +265,13 @@ export async function synthesizeLocal(input = {}) {
         ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
         need(fs.existsSync(pngFile), 'Chrome 未生成截图');
 
-        if (transparent) {
+        if (transparent && tmpExt === '.webm') {
+          await runFfmpeg([
+            '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
+            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1`,
+            '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', tmp
+          ], { step: 'html_alpha_webm', timeoutMs: 60_000 });
+        } else if (transparent) {
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
             '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1`,
@@ -262,7 +287,7 @@ export async function synthesizeLocal(input = {}) {
         }
       });
       commitTempOutput(tmp, out);
-      return { mode: 'html', out, duration, transparent, res: `${width}x${height}` };
+      return { mode: 'html', out, duration, transparent, animated: false, res: `${width}x${height}` };
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {}
       throw err;

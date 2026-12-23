@@ -76,3 +76,9 @@ Follow `ob-nano-short-drama` (shot list → waves → QC → render). For the mu
 ## 9. Remake a reference video (复刻视频)
 
 Follow `ob-nano-remake`: break the reference down, keep its structure or adapt its idea, then check the cut against it.
+
+## 10. Transparent motion overlays & Jianying handoff (透明动效图层 + 剪映精修)
+
+1. Generate a zero-dependency animated transparent overlay with `ob_synth`: pass `mode:"html"`, `transparent:true`, `animate:true` (or define `window.__obSeek(t, frame, total, fps)` in the page; CSS `@keyframes` also sync automatically), and save to `.mov` (ProRes 4444) or `.webm` (VP9 alpha).
+2. External Remotion transparent renders (ProRes 4444 `.mov` / VP9 `yuva420p` `.webm`) work the exact same way.
+3. Attach the transparent video to any clip's `overlays` array in `timeline.json`, and set `output.exportNle:"jianying"` (`nleCopyMedia:true` for portable macOS sandbox drafts). `ob_render` composites it in the MP4 and places it on an editable PiP overlay track in the Jianying draft package.

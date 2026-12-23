@@ -496,7 +496,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create a new clip or sound on this computer without a paid video model. Choose a mode:\n- 25d: camera move over one image (needs image). animatic: slideshow of storyboard images (needs slides).\n- html: title card from a web page, held as a still with fades; page animation is not played (needs html or htmlPath, and Chrome).\n- tts: speech from text (needs text). score: simple background music. sfx: one sound effect.\nUse it for static shots, cards, narration and placeholder sound; it cannot create acting or new footage. To repair existing footage use ob_fix; to assemble the film use ob_render. Without voice, tts uses the first engine installed: Kokoro (offline), edge-tts (sends the text to an online service), then macOS say (offline). An existing file at out is replaced.",
+      "description": "Create a new clip or sound on this computer without a paid video model. Choose a mode:\n- 25d: camera move over one image (needs image). animatic: slideshow of storyboard images (needs slides).\n- html: web card or CDP motion overlay (needs html/htmlPath and Chrome). animate=true or window.__obSeek plays CSS/JS motion.\n- tts: speech from text (needs text). score: simple background music. sfx: one sound effect.\nUse it for static shots, cards, narration and placeholder sound; it cannot create acting or new footage. To repair existing footage use ob_fix; to assemble the film use ob_render. Without voice, tts uses the first engine installed: Kokoro (offline), edge-tts (sends the text to an online service), then macOS say (offline). An existing file at out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -517,7 +517,7 @@
           },
           "out": {
             "type": "string",
-            "description": "Output file: .mp4 for video (.mov if transparent), .wav or .m4a for sound; tts also .mp3"
+            "description": "Output: .mp4 (.mov/.webm if transparent), .wav/.m4a (tts also .mp3)"
           },
           "image": {
             "type": "string",
@@ -541,6 +541,10 @@
           "duration": {
             "type": "number",
             "description": "Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)"
+          },
+          "fps": {
+            "type": "integer",
+            "description": "25d/html: 12-60 fps (default 24)"
           },
           "aspect": {
             "enum": [
@@ -569,7 +573,11 @@
           },
           "transparent": {
             "type": "boolean",
-            "description": "html: keep transparency, as ProRes 4444"
+            "description": "html: alpha channel (.mov ProRes 4444 or .webm VP9)"
+          },
+          "animate": {
+            "type": "boolean",
+            "description": "html: CDP frame-by-frame motion (auto on with __obSeek)"
           },
           "slides": {
             "type": "array",
