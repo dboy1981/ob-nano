@@ -18,7 +18,8 @@
   },
   "exports": {
     ".": "./src/mcp-server.js",
-    "./wiki": "./src/wiki.js"
+    "./wiki": "./src/wiki.js",
+    "./nle-export": "./src/nle-export.js"
   },
   "files": [
     "assets/logo.svg",

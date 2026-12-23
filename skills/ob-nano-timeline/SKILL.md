@@ -34,7 +34,8 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | `fps` | 12–60, default 24 |
 | `fit` | Default framing for every clip: `contain`, `cover`, `blur` (see Framing) |
 | `hwAccel` | `auto` (default), `none`/`cpu` for libx264 |
-| `exportNle` | `fcpxml`, `otio` or `jianying`: also writes an editable project (not for previews) |
+| `exportNle` | `fcpxml`, `otio` or `jianying`: also writes an editable project (not for previews). `jianying` writes a ready-to-open `<stem>_jianying_draft/` multi-track package (main video, overlays/PiP, dub, SFX, BGM, rich text/花字, subtitles, transitions, `draft_info.json`, `draft_content.json`, `draft_meta_info.json`, `Resources/`, `subtitles.srt`) |
+| `nleCopyMedia` | `true` copies referenced media into `Resources/` with portable draft path placeholders (recommended for macOS Jianying sandbox or sharing); default `false` references local paths |
 
 ## clips[]
 

@@ -72,6 +72,19 @@ export function prepareHandoff(tool, args) {
     ...(args.pipeline && tool === 'ob_render' ? { pipeline: true } : {}) };
 }
 
+function outputStamp(entry) {
+  const location = resolveSafePath(entry, { mustExist: true });
+  const stat = fs.statSync(location);
+  if (stat.isFile()) return [stat.size, stat.mtimeMs];
+  need(stat.isDirectory(), '交接产物须为普通文件或目录');
+  const names = fs.readdirSync(location).sort();
+  return names.map(name => {
+    const p = path.join(location, name);
+    const st = fs.statSync(p);
+    return st.isFile() ? [name, st.size, st.mtimeMs] : [name, 'dir'];
+  });
+}
+
 function outputStamps(summary) {
   const outputs = [summary.contactSheet];
   if (summary.done) outputs.push(summary.outputPath, summary.srtPath, summary.nlePath);
@@ -79,7 +92,7 @@ function outputStamps(summary) {
     const out = resolveSafePath(summary.outputPath);
     if (fs.existsSync(out)) outputs.push(out);
   }
-  return outputs.filter(Boolean).map(file => stamp(file));
+  return outputs.filter(Boolean).map(file => outputStamp(file));
 }
 
 export function saveHandoff(snapshot, summary) {

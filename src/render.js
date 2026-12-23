@@ -554,9 +554,14 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       if (!ov?.src) continue;
       const absOv = resolveRel(ov.src, true);
       allInputPaths.push(absOv);
+      const ovInfo = await probeMedia(absOv);
       overlays.push({
         absSrc: absOv,
-        still: (await probeMedia(absOv)).kind === 'image',
+        still: ovInfo.kind === 'image',
+        width: ovInfo.video?.width ?? null,
+        height: ovInfo.video?.height ?? null,
+        duration: ovInfo.video?.duration ?? ovInfo.duration ?? null,
+        hasAudio: Boolean(ovInfo.audio),
         start: Number(ov.start ?? 0),
         end: Number(ov.end ?? clipDuration),
         x: ov.x ?? '(W-w)/2',
@@ -567,6 +572,8 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     resolvedClips.push({
       id: String(c.id || `c${i + 1}`),
       absSrc,
+      width: info.video?.width ?? width,
+      height: info.video?.height ?? height,
       hasAudio: Boolean(info.audio),
       sourceDuration: srcDur,
       trimStart,
@@ -843,13 +850,52 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   }
 
   let srtPath = null;
+  let srtText = '';
   if (allCues.length && subMode !== 'none') {
     srtPath = `${outPath.slice(0, outPath.length - path.extname(outPath).length)}.srt`;
-    atomicWriteFile(srtPath, formatSrt(allCues, { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }));
+    srtText = formatSrt(allCues, { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars });
+    atomicWriteFile(srtPath, srtText);
   }
-  const nlePath = outSpec.exportNle && !preview
-    ? exportNle({ format: outSpec.exportNle, baseOutputPath: outPath, clips: resolvedClips, width, height, fps, totalDuration, bgm: bgmSpec })
-    : null;
+  let nlePath = null;
+  if (outSpec.exportNle && !preview) {
+    const isJianying = String(outSpec.exportNle).toLowerCase() === 'jianying';
+    let nleClips = resolvedClips;
+    let nleBgm = bgmSpec;
+    let nleSfx = sfxList;
+    let nleTexts = texts;
+    if (isJianying) {
+      const probeDur = async file => {
+        try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
+      };
+      nleClips = await Promise.all(resolvedClips.map(async c => (
+        c.absDub ? { ...c, dubDuration: await probeDur(c.absDub) } : c
+      )));
+      if (bgmSpec?.absSrc) nleBgm = { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) };
+      if (sfxList.length) {
+        nleSfx = await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })));
+      }
+      if (texts.some(t => t.text == null && t.html != null)) {
+        nleTexts = await Promise.all(texts.map(async t => (
+          t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
+        )));
+      }
+    }
+    nlePath = exportNle({
+      format: outSpec.exportNle,
+      baseOutputPath: outPath,
+      clips: nleClips,
+      width,
+      height,
+      fps,
+      totalDuration,
+      bgm: nleBgm,
+      sfx: nleSfx,
+      texts: nleTexts,
+      cues: subMode !== 'none' ? allCues : [],
+      srtText,
+      copyMedia: Boolean(outSpec.nleCopyMedia)
+    });
+  }
 
   // Post-flight verification
   const finalInfo = await probeMedia(outPath);
