@@ -46,7 +46,8 @@ Prefer `detail:"summary"` for compilation, inspection and file-based rendering. 
    - `static_25d` / `html_motion` shots: render locally at zero API cost via `ob_synth`.
    - Wave 2+ `previous_tail` shots: extract predecessor tail PNG with `ob_frame(mode="tail")`, then generate I2V.
 4. **Batch L1 Triage + Single-Sheet Review**:
-   - Name takes after the shot id (`s01.mp4`, `s01_2.mp4`…; the highest version wins, `fixed/` before `takes/`). Call `ob_inspect({inputs:[{shotsPath, ids:[...]}], contactSheetOut})` once per wave (at most 24 shots); it finds the files and compares each spoken line with the script.
+   - Name takes after the shot id (`s01.mp4`, `s01_2.mp4`…; the highest version wins, `fixed/` before `takes/`). Call `ob_inspect({inputs:[{shotsPath, castPath, ids:[...]}], contactSheetOut})` once per wave (at most 24 shots); it finds takes, resolves character refs (including `wear`), checks lines, flags `IDENTITY_DRIFT` / `REF_DRIFT` / `SEAM_MISMATCH` (plus `FACE_MISMATCH` when an optional local face bridge is configured), and places each character's reference portrait beside the shot's frames on the contact sheet.
+   - To audit one character's consistency across an entire episode at a glance, run `ob_frame({mode:"cast_sheet", src:"epXX/shots.json", compareSrc:"cast.json", out:"epXX/qc/cast_sheet.jpg"})`.
    - `LINE_MISMATCH` / `LINE_UNHEARD` → compare the two texts by meaning or listen, then retake or dub. ASR mishears names and may write Traditional characters, so this never changes the verdict. `lineCheck.unchecked` lines were not transcribed; `missing` shots have no file yet.
    - `hard_fail` → retake immediately (0 vision tokens).
    - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.

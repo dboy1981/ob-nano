@@ -46,7 +46,7 @@ export const TOOLS = Object.freeze([
       ffprobe: any('ffprobe path, or null'),
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
-      optional: obj('whisper, whisperModel, chrome, and tts engine names'),
+      optional: obj('whisper, whisperModel, chrome, tts, faceCheck'),
       missingHint: any('How to install FFmpeg, or null')
     }),
     annotations: hints(false, true)
@@ -150,27 +150,25 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check one file (path) or up to 24 (inputs) for technical faults in video, images or audio: decode errors, black frames, flicker, frozen heads or tails, very low sound and unexpected length. ' +
-      'Each file gets a verdict: ok, auto_trim (repair with ob_fix) or hard_fail (generate or shoot again). ' +
-      'Use it on new footage before editing, or to get a transcript. It does not judge content: set contactSheetOut and look at the sheet, or watch the clip. ' +
-      'To review an edited timeline use ob_compile; to pull frames or find shot changes use ob_frame. ' +
-      'Sources are never changed. Transcripts are cached in .ob-cache, and an existing file at contactSheetOut is replaced.',
+    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift and lines. ' +
+      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for a single review JPEG (includes ref portraits when given). ' +
+      'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration (s), expectedLine (script to compare with the speech)}], or [{shotsPath, takes (folder), ids:[shot id]}] to find takes named after their shot id beside shots.json and check their lines', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams & lines', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
-        contactSheetOut: str('JPEG to write with sample frames of every clip that did not hard_fail'),
+        contactSheetOut: str('JPEG with sample frames (+ ref portraits) of non-hard_fail clips'),
         framesPerClip: int('Frames per clip on the sheet, 1-8 (default 4)'),
-        tileWidth: int('Width of each sheet frame in pixels (default 320)'),
-        transcribe: oneOf(['auto', 'true', 'false'], 'auto (default) transcribes when Whisper is set up; true also adds an issue if Whisper is missing; false skips it')
+        tileWidth: int('Tile width in pixels (default 320)'),
+        transcribe: oneOf(['auto', 'true', 'false'], 'auto (default) runs Whisper if set up; true flags if missing; false skips')
       }
     },
     outputSchema: reply({
       summary: obj('Number of files per verdict'),
-      items: any('Per file: id, verdict, issues, duration, res, lufs, suggestedFix, transcript, segments, lineMatch (0-1). compact may omit healthy files'),
+      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
       missing: list('Shot ids without a file', 'string'),
       picked: list('Shots with several takes, and the one used', 'string'),
@@ -191,6 +189,7 @@ export const TOOLS = Object.freeze([
       '- slice_grid: split a grid image into panels\n' +
       '- pair: src and compareSrc side by side\n' +
       '- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n' +
+      '- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\n' +
       'Modes that return data:\n' +
       '- scenes: shot changes (contact sheet if out is set)\n' +
       '- similar: shots in compareSrc that look like src (contact sheet if out is set)\n' +
@@ -202,17 +201,17 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
-        src: str('Source file; for sync, the reference recording'),
+        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
+        src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times: [x, y, width, height] in source pixels', 'number'),
         range: list('scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
-        compareSrc: str('Second file for pair and seam; file or folder for similar and sync'),
+        compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
         window: list('seam without compareSrc: [start, end] seconds of src', 'number'),
-        width: int('tail/times/pair: output width in pixels, keeps proportions')
+        width: int('tail/times/pair/cast_sheet: output width in pixels, keeps proportions')
       },
       required: ['mode', 'src']
     },
@@ -223,6 +222,7 @@ export const TOOLS = Object.freeze([
       panels: any('slice_grid: row, col and path per panel'),
       warnings: any('slice_grid: panels do not have the shape in grid.aspect'),
       seamMetric: any('seam: meanAbsDiff (0-255) and seamless'),
+      characters: any('cast_sheet: per-character ref and shot drift metrics'),
       scenes: any('scenes: start and end per shot'),
       matches: any('similar: src, at, from, to and score (0-1), best first'),
       results: any('sync: src, offset (s after the reference started), confidence, ok'),

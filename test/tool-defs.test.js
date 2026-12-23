@@ -147,6 +147,9 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   assert.equal(odd.warnings.length, 1);
   await call('ob_frame', { mode: 'pair', src: clip, compareSrc: clip, out: file('pair.jpg') });
   await call('ob_frame', { mode: 'seam', src: clip, compareSrc: clip, out: file('seam.mp4') });
+  const castBoardPath = writeJson('cast_shots.json', [{ id: 's1', duration: 2, characters: ['Lead'], action: 'walk' }]);
+  const castFilePath = writeJson('cast.json', { Lead: { look: 'short hair', ref: 'tail.png' } });
+  await call('ob_frame', { mode: 'cast_sheet', src: castBoardPath, compareSrc: castFilePath, out: file('cast_sheet.jpg') });
   await call('ob_frame', { mode: 'scenes', src: clip, out: file('scenes.jpg') });
   await call('ob_frame', { mode: 'scenes', src: clip, detail: 'compact' });
   await call('ob_frame', { mode: 'similar', src: file('tail.png'), compareSrc: clip });
