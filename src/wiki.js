@@ -7,6 +7,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildProductionList,
+  inferProjectLayout,
+  inspectProjectDir,
+  makeProductionSlug,
+  mergeProductionRecord,
+  parseProductionBody,
+  sameNormalizedPath,
+  shouldAutoLog
+} from './productions.js';
 import { NanoError, atomicWriteFile, detectSecrets, need, readTextFile, resolveSafePath } from './security.js';
 
 export const WIKI_CATEGORIES = Object.freeze(['preferences', 'config', 'productions', 'skills', 'entities']);
@@ -114,7 +124,7 @@ function normalizeCategory(category) {
 function yamlEscape(value) {
   const s = String(value ?? '').replace(/\r?\n/g, ' ').trim();
   if (!s) return '""';
-  if (/[:#\[\]{},&*!?|<>=%@`"']/.test(s) || /^\s|\s$/.test(s)) {
+  if (/[:#\[\]{},&*!?|<>=%@`"'\\]/.test(s) || /^\s|\s$/.test(s)) {
     return JSON.stringify(s);
   }
   return s;
@@ -141,20 +151,22 @@ export function parseFrontmatter(raw) {
   return { meta, body: match[2] };
 }
 
-export function formatWikiPage({ title, category, tags = [], summary = '', updated, body = '' }) {
+export function formatWikiPage({ title, category, tags = [], summary = '', updated, body = '', extraMeta = {} }) {
   const cleanTags = [...new Set((Array.isArray(tags) ? tags : []).map(t => String(t).trim().toLowerCase()).filter(Boolean))];
+  const reserved = new Set(['title', 'category', 'tags', 'summary', 'updated']);
   const lines = [
     '---',
     `title: ${yamlEscape(title)}`,
     `category: ${category}`,
     `tags: [${cleanTags.map(yamlEscape).join(', ')}]`,
     `summary: ${yamlEscape(summary)}`,
-    `updated: ${updated}`,
-    '---',
-    '',
-    String(body || '').trim(),
-    ''
+    `updated: ${updated}`
   ];
+  for (const [k, v] of Object.entries(extraMeta || {})) {
+    if (reserved.has(k) || !/^[a-zA-Z0-9_-]+$/.test(k) || v == null || v === '') continue;
+    lines.push(`${k}: ${yamlEscape(v)}`);
+  }
+  lines.push('---', '', String(body || '').trim(), '');
   return lines.join('\n');
 }
 
@@ -199,6 +211,7 @@ export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGOR
           sizeBytes: Buffer.byteLength(raw, 'utf8'),
           links: extractWikiLinks(body),
           hasFrontmatter: Object.keys(meta).length > 0,
+          meta,
           raw,
           body
         });
@@ -340,7 +353,7 @@ function grepLines(text, matcher, maxSnippets = 4) {
 
 export function runWiki(input = {}, { env = process.env, systemWikiDir = defaultSystemWikiDir() } = {}) {
   const action = String(input.action || 'index').trim().toLowerCase();
-  const validActions = ['index', 'search', 'read', 'write', 'forget', 'lint'];
+  const validActions = ['index', 'search', 'read', 'write', 'forget', 'lint', 'productions'];
   need(validActions.includes(action), `action 须为 ${validActions.join(' / ')}`);
 
   const defaultScope = (action === 'write' || action === 'forget' || action === 'lint') ? 'user' : 'all';
@@ -392,6 +405,29 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
         updated: p.updated,
         ...(p.links.length ? { links: p.links } : {})
       }))
+    };
+  }
+
+  if (action === 'productions') {
+    const matcher = compileMatcher(input.query, Boolean(input.regex));
+    const userDir = defaultUserWikiDir(env);
+    const { scannedDirs, total, productions } = buildProductionList({
+      wikiPages: loadMergedPages(),
+      scanDirs: input.scanDirs,
+      projectDir: input.projectDir,
+      matcher,
+      maxResults: input.maxResults,
+      env,
+      extraAllowedRoots: [userDir, path.resolve(systemWikiDir)]
+    });
+    return {
+      action: 'productions',
+      scope,
+      query: input.query || '',
+      count: productions.length,
+      total,
+      scannedDirs,
+      productions
     };
   }
 
@@ -464,6 +500,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     let finalTitle = title;
     let finalSummary = summary;
     let finalTags = Array.isArray(input.tags) ? input.tags : [];
+    let extraMeta = {};
 
     if (mode === 'append' && fs.existsSync(filePath)) {
       const existing = parseFrontmatter(readTextFile(filePath));
@@ -471,6 +508,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       finalSummary = input.summary ? summary : String(existing.meta.summary || summary);
       finalTags = [...new Set([...(Array.isArray(existing.meta.tags) ? existing.meta.tags : []), ...finalTags])];
       finalBody = `${existing.body.trim()}\n\n${bodyText}`.trim();
+      extraMeta = { ...existing.meta };
     }
 
     const updated = new Date().toISOString().slice(0, 10);
@@ -480,7 +518,8 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       tags: finalTags,
       summary: finalSummary,
       updated,
-      body: finalBody
+      body: finalBody,
+      extraMeta
     });
     const bytes = Buffer.byteLength(markdown, 'utf8');
     need(bytes <= MAX_PAGE_BYTES, `单页 Wiki 超出 ${MAX_PAGE_BYTES} 字节上限，请拆分页面以保持轻量检索`);
@@ -669,4 +708,161 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     oversized,
     stale
   };
+}
+
+// Auto-log a production milestone into the user's writable wiki (productions/<slug>.md).
+// Best-effort & safe: never touches system-wiki, skips os.tmpdir() unless OB_AUTO_LOG=1, blocks secrets.
+export function recordProductionEvent(event = {}, {
+  env = process.env,
+  systemWikiDir = defaultSystemWikiDir(),
+  platform = process.platform,
+  tmpDir = os.tmpdir()
+} = {}) {
+  const layout = event.filePath ? inferProjectLayout(event.filePath, { platform }) : null;
+  const projectDir = event.projectDir || layout?.projectDir || null;
+  if (!projectDir) return { logged: false, skipped: true, reason: 'NO_PROJECT_DIR' };
+
+  const userDir = defaultUserWikiDir(env);
+  const sysDir = path.resolve(systemWikiDir);
+  if (!shouldAutoLog(projectDir, { env, platform, tmpDir, userWikiDir: userDir, systemWikiDir: sysDir })) {
+    return { logged: false, skipped: true, reason: 'AUTO_LOG_SKIPPED' };
+  }
+
+  const existingPages = listWikiPages(userDir, 'user', { allowedCategories: ['productions'] });
+  const matchedPage = existingPages.find(p => {
+    const dir = p.meta?.projectDir || parseProductionBody(p.body, null, { platform }).projectDir;
+    return dir && sameNormalizedPath(dir, projectDir, { platform });
+  });
+
+  const existingParsed = matchedPage
+    ? {
+        ...parseProductionBody(matchedPage.body, matchedPage.meta?.projectDir || projectDir, { platform }),
+        title: matchedPage.title,
+        tags: matchedPage.tags
+      }
+    : null;
+
+  const disk = inspectProjectDir(projectDir, { env });
+  const mergedInput = {
+    ...event,
+    projectDir,
+    episode: event.episode || layout?.episode || 'main',
+    title: event.title || existingParsed?.title || disk?.title,
+    storyPath: event.storyPath || existingParsed?.storyPath || disk?.storyPath,
+    castPath: event.castPath || existingParsed?.castPath || disk?.castPath,
+    characters: [...new Set([...(disk?.characters || []), ...(event.characters || [])])]
+  };
+
+  const merged = mergeProductionRecord(existingParsed, mergedInput, { platform });
+  if (merged.skipped) return { logged: false, skipped: true, reason: merged.reason };
+
+  const slug = matchedPage ? matchedPage.slug : makeProductionSlug(projectDir, merged.title, { platform });
+  const filePath = path.join(userDir, 'productions', `${slug}.md`);
+  const markdown = formatWikiPage({
+    title: merged.title,
+    category: 'productions',
+    tags: merged.tags,
+    summary: merged.summary,
+    updated: merged.record.updated,
+    body: merged.body,
+    extraMeta: merged.extraMeta
+  });
+  const bytes = Buffer.byteLength(markdown, 'utf8');
+  if (bytes > MAX_PAGE_BYTES) return { logged: false, skipped: true, reason: 'PAGE_TOO_LARGE' };
+
+  assertNotSystemDir(userDir, sysDir);
+  atomicWriteFile(filePath, markdown);
+  rebuildIndex(userDir);
+  appendLog(userDir, matchedPage ? 'auto-update' : 'auto-log', `productions/${slug}`, `${merged.title} (${merged.record.latestEpisode}:${merged.record.status})`);
+  return {
+    logged: true,
+    key: `productions/${slug}`,
+    path: filePath,
+    projectDir,
+    episode: merged.record.latestEpisode,
+    status: merged.record.status
+  };
+}
+
+// Extract safe production milestones from ob_compile / ob_render completions without ever failing the tool.
+export function recordProductionFromTool(toolName, args = {}, result = null, reply = null, opts = {}) {
+  try {
+    if (!result || result.error) return { logged: false, skipped: true };
+    const handoffPath = reply?.handoffPath || null;
+
+    if (toolName === 'ob_compile') {
+      if (args.reportPath || args.handoffPath) return { logged: false, skipped: true };
+      if (args.shotsPath && result.ok !== false) {
+        const shotsPath = resolveSafePath(args.shotsPath);
+        const castPath = args.castPath ? resolveSafePath(args.castPath) : null;
+        const inlineChars = args.cast && typeof args.cast === 'object' && !Array.isArray(args.cast)
+          ? Object.keys(args.cast)
+          : [];
+        return recordProductionEvent({
+          filePath: shotsPath,
+          status: 'compiled',
+          shots: result.shotCount ?? result.compiled?.length ?? null,
+          targetModel: result.targetModel || args.targetModel || null,
+          aspect: result.aspect || args.aspect || null,
+          shotsPath,
+          castPath,
+          characters: inlineChars,
+          handoffPath
+        }, opts);
+      }
+      if (args.timelinePath) {
+        const timelinePath = resolveSafePath(args.timelinePath);
+        return recordProductionEvent({
+          filePath: timelinePath,
+          status: 'reviewed',
+          timelinePath,
+          handoffPath
+        }, opts);
+      }
+      return { logged: false, skipped: true };
+    }
+
+    if (toolName === 'ob_render') {
+      if (args.dryRun) return { logged: false, skipped: true };
+      if (args.ops !== undefined) {
+        if (!Array.isArray(args.ops) || !args.ops.length || !args.timelinePath || !result.rev) {
+          return { logged: false, skipped: true };
+        }
+        const timelinePath = resolveSafePath(args.timelinePath);
+        return recordProductionEvent({
+          filePath: timelinePath,
+          status: 'edited',
+          timelinePath,
+          handoffPath
+        }, opts);
+      }
+      if (result.done === true && result.ok === true) {
+        const timelinePath = args.timelinePath ? resolveSafePath(args.timelinePath) : null;
+        const anchor = timelinePath || result.outputPath;
+        if (!anchor) return { logged: false, skipped: true };
+        return recordProductionEvent({
+          filePath: anchor,
+          status: result.preview ? 'previewed' : 'rendered',
+          timelinePath,
+          outputPath: result.outputPath || null,
+          srtPath: result.srtPath || null,
+          nlePath: result.nlePath || null,
+          duration: result.duration ?? null,
+          res: result.res || null,
+          handoffPath
+        }, opts);
+      }
+      if (handoffPath && args.timelinePath) {
+        const timelinePath = resolveSafePath(args.timelinePath);
+        return recordProductionEvent({
+          filePath: timelinePath,
+          timelinePath,
+          handoffPath
+        }, opts);
+      }
+    }
+  } catch {
+    return { logged: false, skipped: true, reason: 'AUTO_LOG_ERROR' };
+  }
+  return { logged: false, skipped: true };
 }

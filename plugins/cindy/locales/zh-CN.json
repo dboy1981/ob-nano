@@ -6,7 +6,7 @@
       "description": "探测本机 FFmpeg/ffprobe、硬件编码器、wikiDir 及可选 whisper/Chrome/TTS。"
     },
     "ob_wiki": {
-      "description": "轻型本地 grep + LLM wiki 辅助记忆（偏好、非敏感配置、制作记录、Skill、实体），纯 Markdown，拦截凭据。"
+      "description": "轻型本地 grep + LLM wiki 辅助记忆（偏好、非敏感配置、自动落档与查询的拍摄记录 productions、Skill、实体），纯 Markdown，拦截凭据。"
     },
     "ob_compile": {
       "description": "分镜编译、排期与剪辑审核。compact 按列去重，maxBytes 限制回执。detail=summary 保存报告，handoff 另存阶段交接。只传 handoffPath 恢复，或只传 budgetPath 查询用量。用 reportPath、section 和 id 或 offset/limit 分页读任一报告。"

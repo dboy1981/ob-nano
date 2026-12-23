@@ -20,8 +20,10 @@ On `index` / `search` / `read` with `scope="all"`, priority is **`project` > `us
 - `entities`: Cross-episode character bibles, locations, and voice references linked via `[[category/slug]]`.
 
 ## Best Practices
-1. Call `ob_wiki(action="index")` at task start for a compact overview without reading full files.
-2. Use `ob_wiki(action="search", query="...", includeWorkspace=true)` for fast line-numbered grep snippets across both wiki and project files.
-3. Use `ob_wiki(action="read", key="category/slug", section="...")` to pull only the section needed.
-4. When the user says "remember X" or corrects a reusable default, save via `ob_wiki(action="write", ...)` with a crisp one-line `summary`.
-5. When the user says "forget X" or a note is superseded, remove it via `ob_wiki(action="forget", ...)` and periodically run `ob_wiki(action="lint")` to fix broken `[[wikilink]]`s and sync `INDEX.md`.
+1. Call `ob_wiki(action="productions", query="...")` first when resuming a series or checking recent shoots: it returns recorded productions sorted by most recent update with `projectDir`, live `exists` check, `storyPath`/`castPath`, per-episode progress, and latest `handoffPath`. Pass `scanDirs` (or set `OB_PROJECTS_DIR`) to discover older local projects not yet logged in the wiki.
+2. `ob_compile` (file-backed `shotsPath` / `timelinePath`), `ob_render` (committed edits, previews, and final renders), and `detail="handoff"` automatically update the user's `productions/<slug>.md` page (preserving any manual `## 制作备注` notes, skipping system temp directories, and respecting `OB_AUTO_LOG=0`).
+3. Call `ob_wiki(action="index")` at task start for a compact overview without reading full files.
+4. Use `ob_wiki(action="search", query="...", includeWorkspace=true)` for fast line-numbered grep snippets across both wiki and project files.
+5. Use `ob_wiki(action="read", key="category/slug", section="...")` to pull only the section needed.
+6. When the user says "remember X" or corrects a reusable default, save via `ob_wiki(action="write", ...)` with a crisp one-line `summary`.
+7. When the user says "forget X" or a note is superseded, remove it via `ob_wiki(action="forget", ...)` and periodically run `ob_wiki(action="lint")` to fix broken `[[wikilink]]`s and sync `INDEX.md`.

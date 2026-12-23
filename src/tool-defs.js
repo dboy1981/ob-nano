@@ -54,16 +54,15 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_wiki',
     title: 'Search and edit local notes',
-    description: 'Search, read and edit long-term notes kept as local Markdown pages: preferences, settings, production logs, skills and entities. ' +
-      'Use search or index to recall earlier decisions and write to keep a lasting one; keep shots, timelines and other project data in project files instead. ' +
-      'read, write and forget need category + slug (read also accepts key), and write needs body. ' +
-      'write replaces the whole page unless mode=append, and forget deletes it with no undo. ' +
-      'On reads, project pages override user pages, which override the read-only system pages. Text that looks like an API key or token is rejected.',
+    description: 'Search, read and edit local Markdown notes (preferences, config, productions, skills, entities). ' +
+      'Use productions to list/find recorded or local projects across sessions (compile/render log automatically); use index/search for notes and write to save lasting ones. ' +
+      'read/write/forget need category + slug (read also accepts key); write needs body (mode=append keeps existing text), forget deletes permanently. ' +
+      'Reads merge project > user > read-only system. Secret-like text is blocked.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
-        action: oneOf(['index', 'search', 'read', 'write', 'forget', 'lint'], 'index lists pages; lint reports broken links and stale pages and rebuilds INDEX.md'),
+        action: oneOf(['index', 'search', 'read', 'write', 'forget', 'lint', 'productions'], 'index lists pages; productions lists projects; lint checks links & rebuilds INDEX.md'),
         category: oneOf([...WIKI_CATEGORIES], 'Page category; a filter for index and search'),
         slug: str('Page name: lowercase letters, digits, - or _ (max 64)'),
         key: str('For read: "category/slug" instead of both fields'),
@@ -72,6 +71,7 @@ export const TOOLS = Object.freeze([
         tags: list('Tags to store, or tags a search result must all have', 'string'),
         scope: oneOf(['all', 'user', 'global', 'project', 'system'], 'Layer. Default all for reading, user for write/forget/lint; project needs projectDir; global is an old name for user'),
         projectDir: str('Project folder that holds .ob-wiki'),
+        scanDirs: list('productions: extra folders to scan (depth 2)', 'string'),
         includeWorkspace: bool('Also search text files in projectDir'),
         section: str('For read: return only this heading'),
         title: str('Page title (default: slug)'),
@@ -86,6 +86,7 @@ export const TOOLS = Object.freeze([
     outputSchema: reply({
       action: str('Action performed'),
       pages: list('index: key, scope, title, tags and summary per page'),
+      productions: list('productions: projects with projectDir, exists, status, episodes'),
       results: list('search: best first, with key or path, score and matching lines'),
       totalMatches: int('search: hits before maxResults'),
       body: str('read: page text'),
