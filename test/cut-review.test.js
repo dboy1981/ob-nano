@@ -123,3 +123,42 @@ test('ob_compile 剪辑复查：skip 碎片时直接跳到下一句，不留静�
   assert.deepEqual(after.issues, []);
   assert.equal(after.score, 100);
 });
+
+test('ob_compile 剪辑复查：台词与剧本不符、质检没过的镜头会扣分，不再给满分', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 坏片 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = name => path.join(dir, name);
+  for (const name of ['s01.mp4', 's02.mp4', 's03.mp4']) await makeTalk(file(name), 3, [[0.4, 2.4]]);
+  cacheTranscript(file('s01.mp4'), [[[0.4, 1.4, '签了它，'], [1.4, 2.4, '你就自由了。']]]);
+  cacheTranscript(file('s02.mp4'), [[[0.4, 1.4, '今天晚上'], [1.4, 2.4, '去吃火锅吧。']]]);
+  cacheTranscript(file('s03.mp4'), [[[0.4, 2.4, '你不该查这件事。']]]);
+  const flash = file('s04.mp4');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=160x284:r=24:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', flash]);
+  const shots = file('shots.json');
+  fs.writeFileSync(shots, JSON.stringify({ shots: [
+    { id: 's01', duration: 3, visual: '甲', line: '签了它，你就自由了。' },
+    { id: 's02', duration: 3, visual: '乙', line: '我爸当年，也签过这份合同？' },
+    { id: 's03', duration: 3, visual: '丙', line: '你不该查这件事。' },
+    { id: 's04', duration: 2, visual: '丁' }
+  ] }));
+  const review = clips => callTool('ob_compile', { timeline: { output: { path: file('o.mp4') }, clips } });
+  const clip = (name, dialogue, extra) => ({ src: file(name), dialogue, ...extra });
+
+  const wrong = [clip('s01.mp4', '签了它，你就自由了。'), clip('s02.mp4', '我爸当年，也签过这份合同？')];
+  const before = await review(wrong);
+  assert.deepEqual(before.issues.map(i => `${i.code}@${i.clip}:${i.severity}`), ['LINE_MISMATCH@2:error']);
+  assert.ok(before.score < 100);
+
+  // A take split into pieces still says one line; a translated subtitle is not a mismatch.
+  const fine = await review([
+    clip('s01.mp4', '签了它，你就自由了。', { trim: [0, 1.4] }), clip('s01.mp4', '签了它，你就自由了。', { trim: [1.4, 3] }),
+    clip('s03.mp4', 'You should not look into this.')
+  ]);
+  assert.ok(!fine.issues.some(i => i.code.startsWith('LINE_')), JSON.stringify(fine.issues));
+
+  const qc = await callTool('ob_inspect', { inputs: [{ shotsPath: shots, takes: dir }], transcribe: 'false' });
+  assert.equal(qc.items.find(i => i.id === 's04').verdict, 'hard_fail');
+  const after = await review([...wrong, clip('s04.mp4', '')]);
+  assert.ok(after.issues.some(i => i.code === 'TAKE_REJECTED' && i.clip === 3 && i.severity === 'error'), JSON.stringify(after.issues));
+  assert.ok(after.score < before.score);
+});

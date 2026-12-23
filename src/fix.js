@@ -271,6 +271,8 @@ export async function fixClip(input = {}) {
     filterParts.push(`[vcat]${vChain.length ? vChain.join(',') : 'null'}[vout]`);
 
     let dubFitResult = null;
+    // Bounded on purpose: an endless apad after atrim + adelay + loudnorm never finishes on FFmpeg 9.
+    const padToOutDur = [`apad=whole_dur=${expectedOutDur.toFixed(3)}`, `atrim=0:${expectedOutDur.toFixed(3)}`];
     const hasOutAudio = Boolean(useOriginalAudio || dubPath);
     if (dubPath) {
       const doFit = input.dubFit !== false;
@@ -304,7 +306,7 @@ export async function fixClip(input = {}) {
       const aSteps = [`atrim=start=${plan.dubTrimStart.toFixed(3)}:end=${plan.dubTrimEnd.toFixed(3)}`, 'asetpts=PTS-STARTPTS'];
       if (doFit && Math.abs(plan.tempo - 1) > 0.005) aSteps.push(buildAtempoChain(plan.tempo));
       if (finalOffset > 0.005) aSteps.push(`adelay=${Math.round(finalOffset * 1000)}:all=1`);
-      aSteps.push('loudnorm=I=-16:TP=-1.5:LRA=11', 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+      aSteps.push('loudnorm=I=-16:TP=-1.5:LRA=11', ...padToOutDur);
       filterParts.push(`[1:a]${aSteps.join(',')}[aout]`);
       appliedOps.push(doFit ? `dub_fit(offset=${finalOffset.toFixed(2)}s,tempo=${plan.tempo}x)` : 'dub_replace');
       dubFitResult = {
@@ -317,9 +319,9 @@ export async function fixClip(input = {}) {
       const aSteps = [];
       if (Math.abs(speed - 1) > 0.005) aSteps.push(buildAtempoChain(speed));
       if (audioShift > 0.005) {
-        aSteps.push(`adelay=${Math.round(audioShift * 1000)}:all=1`, 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+        aSteps.push(`adelay=${Math.round(audioShift * 1000)}:all=1`, ...padToOutDur);
       } else if (audioShift < -0.005) {
-        aSteps.push(`atrim=start=${Math.abs(audioShift).toFixed(3)}`, 'asetpts=PTS-STARTPTS', 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+        aSteps.push(`atrim=start=${Math.abs(audioShift).toFixed(3)}`, 'asetpts=PTS-STARTPTS', ...padToOutDur);
       }
       filterParts.push(`[acat]${aSteps.length ? aSteps.join(',') : 'anull'}[aout]`);
     }

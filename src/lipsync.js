@@ -130,8 +130,22 @@ function correlateLag(audioEnv, motionEnv, maxLagSteps) {
   return { bestLag, bestCorr: round(bestCorr, 3), zeroCorr: round(zeroCorr, 3) };
 }
 
+// Is the measured lag real? Loudness alone can lock onto the wrong syllables, so either the changes
+// in loudness give the same lag, or speech and motion both start and both stop that much apart.
+function confirmLag(lagSec, audioEnv, motionEnv, speechSpan, motionSpan, maxLagSteps, rate) {
+  const changes = audioEnv.map((v, i) => (i ? Math.abs(v - audioEnv[i - 1]) : 0));
+  if (Math.abs(correlateLag(changes, motionEnv, maxLagSteps).bestLag / rate - lagSec) <= 0.15) return { real: true, exact: true };
+  if (!motionSpan) return { real: false, exact: false };
+  const edges = [speechSpan.start - motionSpan.start, speechSpan.end - motionSpan.end];
+  return {
+    real: edges.every(e => Math.sign(e) === Math.sign(lagSec) && Math.abs(e) >= 0.19),
+    exact: edges.every(e => Math.abs(e - lagSec) <= 0.31)
+  };
+}
+
 // Pure deterministic lip-sync evaluator on 10Hz audio & face-motion envelopes.
-export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = ENV_RATE } = {}) {
+// smallFace: wide or multi-person framing, where a talking mouth barely moves the measured region.
+export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = ENV_RATE, smallFace = false } = {}) {
   const speechSpan = findActiveSpan(audioEnv, { minAbs: 0.015, relPeak: 0.16, rate });
   const motionSpan = findActiveSpan(motionEnv, { minAbs: 2.2, relPeak: 0.2, rate });
   const n = Math.min(audioEnv.length, motionEnv.length);
@@ -163,7 +177,7 @@ export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = ENV_RATE 
   const meanSpeechMotion = speechFrames ? round(speechMotionSum / speechFrames, 2) : 0;
 
   // 1) LIP_STATIC: active speech but upper-center face region is virtually motionless
-  if (speechSpan.activeSec >= 0.5 && meanSpeechMotion < 1.8 && speechMotionPeak < 4.0) {
+  if (speechSpan.activeSec >= 0.5 && meanSpeechMotion < (smallFace ? 0.5 : 1.8) && speechMotionPeak < (smallFace ? 1 : 4)) {
     issues.push({
       code: 'LIP_STATIC',
       msg: `检测到明显人声（${speechSpan.activeSec}s）但画面人物面部几乎静止（motion=${meanSpeechMotion}），疑似闭嘴出声，建议重拍或使用对口型工具`
@@ -176,12 +190,15 @@ export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = ENV_RATE 
   const avOffsetSec = round(bestLag / rate, 3);
   let suggestedAudioShift = null;
   if (Math.abs(avOffsetSec) >= 0.25 && bestCorr >= 0.45 && (bestCorr - zeroCorr) >= 0.12 && meanSpeechMotion >= 1.8) {
-    suggestedAudioShift = round(-avOffsetSec, 3);
-    const dirText = avOffsetSec > 0 ? `声音滞后画面约 ${avOffsetSec.toFixed(2)}s` : `声音超前画面约 ${Math.abs(avOffsetSec).toFixed(2)}s`;
-    issues.push({
-      code: 'AV_OFFSET',
-      msg: `音画口型疑似错拍（${dirText}，r=${bestCorr}），可用 ob_fix audioShift=${suggestedAudioShift} 零重拍拉齐`
-    });
+    const { real, exact } = confirmLag(avOffsetSec, audioEnv, motionEnv, speechSpan, motionSpan, maxLagSteps, rate);
+    if (real) {
+      if (exact) suggestedAudioShift = round(-avOffsetSec, 3);
+      const dirText = avOffsetSec > 0 ? `声音滞后画面约 ${avOffsetSec.toFixed(2)}s` : `声音超前画面约 ${Math.abs(avOffsetSec).toFixed(2)}s`;
+      issues.push({
+        code: 'AV_OFFSET',
+        msg: `音画口型疑似错拍（${dirText}，r=${bestCorr}），${exact ? `可用 ob_fix audioShift=${suggestedAudioShift} 零重拍拉齐` : '偏移量不确定，请对着口型听过再用 ob_fix audioShift 校正'}`
+      });
+    }
   }
 
   // 3) GHOST_LIP: speech ended clearly early, audio is quiet, yet face motion keeps flapping in tail
@@ -218,14 +235,14 @@ export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = ENV_RATE 
   };
 }
 
-export async function analyzeLipSync(file, { hasAudio = true } = {}) {
+export async function analyzeLipSync(file, { hasAudio = true, smallFace = false } = {}) {
   if (!hasAudio) return { lipSync: null, issues: [] };
   try {
     const [audioEnv, motionEnv] = await Promise.all([
       extractAudioEnvelope(file),
       extractFaceMotionEnvelope(file)
     ]);
-    return evaluateLipSyncEnvelopes(audioEnv, motionEnv);
+    return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace });
   } catch {
     return { lipSync: null, issues: [] };
   }

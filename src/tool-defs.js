@@ -151,7 +151,7 @@ export const TOOLS = Object.freeze([
     name: 'ob_inspect',
     title: 'Check media quality',
     description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. ' +
-      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for one review JPEG (+ ref portraits). ' +
+      'Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
       'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',

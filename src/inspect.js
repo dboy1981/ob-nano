@@ -1,6 +1,7 @@
 // ob_inspect: Zero-LLM-Token batch L1 deterministic video/image QC + 1-image multi-clip contact sheet.
 import fs from 'node:fs';
 import path from 'node:path';
+import { saveTakeQc } from './cache.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
 import { analyzeLipSync } from './lipsync.js';
@@ -185,7 +186,7 @@ export function lineSimilarity(expected, actual) {
 const lineMatchMin = line => (speechTokens(line).length <= 4 ? 0.25 : 0.5);
 const LINE_SILENT_LUFS = -55;
 
-// Script vs. what is heard. Only a reminder to listen, never a verdict, because ASR makes mistakes too.
+// Script vs. what is heard. Asks for a look (review), never a retake, because ASR makes mistakes too.
 export function checkLine(item, { asr, hasAudio, lufs = null }) {
   if (!item.expectedLine) return {};
   if (!hasAudio || (lufs != null && lufs < LINE_SILENT_LUFS) || (asr && !speechTokens(asr.text).length)) {
@@ -196,6 +197,11 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
   if (lineMatch == null || lineMatch >= lineMatchMin(item.expectedLine)) return { line: 'checked', lineMatch };
   return { line: 'flagged', lineMatch, issue: { code: 'LINE_MISMATCH', msg: `台词可能念错，请听一下：剧本「${item.expectedLine}」，听到「${asr.text.slice(0, 80)}」` } };
 }
+
+// The file itself is fine, but someone has to look or listen before it goes into the cut.
+export const REVIEW_CODES = new Set(['LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT']);
+const withReview = (verdict, issues) => (verdict === 'ok' && issues.some(i => REVIEW_CODES.has(i.code)) ? 'review' : verdict);
 
 const INLINE_SEGMENTS = 40;
 const ASR_UNAVAILABLE = Object.freeze({ code: 'ASR_UNAVAILABLE', msg: '未转写：需要 whisper-cli，并把 ggml 模型放进 ~/.ob-nano/models/（或设置 OB_NANO_WHISPER_MODEL）' });
@@ -330,6 +336,9 @@ export async function inspectBatch(input = {}) {
       absPath: resolveSafePath(item.path, { mustExist: true }),
       expectedDuration: item.expectedDuration != null ? Number(item.expectedDuration) : null,
       expectedLine: item.expectedLine ? String(item.expectedLine) : null,
+      smallFace: item.smallFace === true,
+      titleCard: item.titleCard === true,
+      full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
       prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null
     };
@@ -366,7 +375,7 @@ export async function inspectBatch(input = {}) {
         id: item.id,
         kind: 'audio',
         absPath: item.absPath,
-        verdict: 'ok',
+        verdict: withReview('ok', issues),
         duration: Number(Number(info.duration).toFixed(3)),
         hasAudio: true,
         ...asrFields(asr),
@@ -385,7 +394,8 @@ export async function inspectBatch(input = {}) {
       verdict = 'hard_fail';
       issues.push({ code: 'DECODE_ERROR', msg: signals.decodeError || '视频解码失败或缺少视频轨' });
     } else {
-      if (signals.blackShare >= 0.5) {
+      // White text on black is a normal title or end card.
+      if (signals.blackShare >= 0.5 && !item.titleCard) {
         verdict = 'hard_fail';
         issues.push({ code: 'BLACK_FRAME', msg: `黑场占比 ${Math.round(signals.blackShare * 100)}%，直接重拍勿送审` });
       }
@@ -430,13 +440,15 @@ export async function inspectBatch(input = {}) {
     if (idCheck.issues.length) issues.push(...idCheck.issues);
 
     const lsCheck = verdict !== 'hard_fail' && info.audio && (item.expectedLine || input.lipSync === true)
-      ? await analyzeLipSync(item.absPath, { hasAudio: true })
+      ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace })
       : { lipSync: null, issues: [] };
     if (lsCheck.issues.length) issues.push(...lsCheck.issues);
     if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
       suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
     }
 
+    verdict = withReview(verdict, issues);
+    saveTakeQc(item.absPath, { verdict, codes: issues.map(i => i.code) }, { full: item.full });
     return {
       id: item.id,
       kind: info.kind,
@@ -467,7 +479,7 @@ export async function inspectBatch(input = {}) {
     });
   }
 
-  const summary = { ok: 0, auto_trim: 0, hard_fail: 0 };
+  const summary = { ok: 0, review: 0, auto_trim: 0, hard_fail: 0 };
   for (const x of inspected) summary[x.verdict] = (summary[x.verdict] || 0) + 1;
 
   // Say how many scripted lines were really compared, so a missing whisper setup is not mistaken for a pass.

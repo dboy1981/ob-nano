@@ -129,7 +129,8 @@ test('ob_inspect 转写：时间戳分句、写入 .ob-cache 并复用、模型�
 
   const first = await callTool('ob_inspect', { inputs: [{ path: clip, expectedLine: '你好' }, { path: voice }], transcribe: 'true' });
   const [video, audio] = first.items;
-  assert.equal(video.verdict, 'ok');
+  assert.equal(video.verdict, 'review', '听到的比剧本多出几句，要人听一下');
+  assert.ok(video.issues.some(i => i.code === 'LINE_MISMATCH'));
   assert.equal(video.language, 'zh');
   assert.equal(video.transcript, '你好。今天拍日落，Sunset timestamps.Done');
   assert.deepEqual(video.segments[0], { start: 0.1, end: 0.75, text: '你好。' });

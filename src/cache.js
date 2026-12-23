@@ -51,3 +51,19 @@ export async function cachedJson(baseDir, bucket, key, compute) {
   try { writeJsonCache(file, { value }); } catch {}
   return value;
 }
+
+// Last ob_inspect verdict of a take, kept beside it so the cut review can tell when a flagged take was used.
+const takeQcFile = absPath => path.join(path.dirname(absPath), CACHE_DIR_NAME, 'qc', `${hashKey(fileFingerprint(absPath))}.json`);
+
+export function readTakeQc(absPath) {
+  try { return readJsonCache(takeQcFile(absPath)); } catch { return null; }
+}
+
+// A check without the script (full: false) knows less and must not replace one made with it.
+export function saveTakeQc(absPath, qc, { full }) {
+  try {
+    const file = takeQcFile(absPath);
+    cacheDir(path.dirname(absPath), 'qc');
+    if (full || !readJsonCache(file)?.full) writeJsonCache(file, { ...qc, full });
+  } catch {}
+}

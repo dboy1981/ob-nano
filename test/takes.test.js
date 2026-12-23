@@ -96,8 +96,14 @@ test('标准 MCP：ob_inspect 直接读分镜，按波次带出台词，三种�
   assert.deepEqual(full.missing, ['s4']);
   assert.deepEqual(full.lineCheck, { checked: 0, flagged: 1, unchecked: 0 });
   assert.deepEqual(full.items[0].issues.map(i => i.code), ['LINE_UNHEARD']);
-  assert.equal(full.items[0].verdict, 'ok');
+  assert.equal(full.items[0].verdict, 'review');
+  assert.deepEqual(full.summary, { ok: 2, review: 1, auto_trim: 0, hard_fail: 0 });
   assert.ok(!('line' in full.items[0]));
+  // The finding follows the take into the cut review.
+  const cutPath = write('cut.json', { output: { path: 'o.mp4' }, clips: [{ src: 'takes/s1.mp4', dialogue: '签了它。' }, { src: 'takes/s2.mp4', dialogue: '' }] });
+  const cut = rpc('ob_compile', { timelinePath: cutPath });
+  assert.deepEqual(cut.issues.map(i => `${i.code}@${i.clip}`), ['TAKE_FLAGGED@1']);
+  assert.ok(cut.score < 100);
   assert.deepEqual(full.items[2].issues, [], '本地合成的静态镜头不要求有人声');
 
   const summary = rpc('ob_inspect', { inputs, transcribe: 'false', detail: 'summary' });
@@ -230,4 +236,15 @@ test('标准 MCP：无台词镜头的环境声不进字幕、不建议剪停顿�
   const levels = write('levels.json', { output: { path: 'levels.mp4', resolution: '540p' }, subtitles: { mode: 'none' }, audio: { loudnorm: false },
     clips: [{ src: 'takes/s1.mp4', dialogue: '签了它。' }, { src: 'takes/s2.mp4' }] });
   assert.deepEqual(rpc('ob_render', { timelinePath: levels, finish: true }).qcWarnings, []);
+});
+
+test('黑底白字的片尾卡不算黑屏；普通镜头黑屏仍判重拍', async t => {
+  const { ep, write, rpc } = project(t);
+  const shotsPath = write('shots.json', { shots: [
+    { id: 's1', duration: 1.5, action: '抬头' }, { id: 's2', duration: 1.5, type: 'title', visual: '未完待续' }] });
+  const black = async (id, vf) => runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=360x640:r=24:d=1.5', '-vf', vf, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(ep, 'takes', `${id}.mp4`)]);
+  const card = 'drawbox=x=150:y=310:w=60:h=16:c=white:t=fill';
+  for (const id of ['s1', 's2']) await black(id, card);
+  const { items } = rpc('ob_inspect', { inputs: [{ shotsPath }], transcribe: 'false' });
+  assert.deepEqual(items.map(i => i.verdict === 'hard_fail'), [true, false], JSON.stringify(items));
 });

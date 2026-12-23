@@ -73,6 +73,10 @@ export function findTakes({ dir, shots }, takes) {
   return { files, missing, picked };
 }
 
+// Framings where a face is too small for the lip-motion threshold used on close shots.
+const SMALL_FACE_RE = /^中景|全景|远景|\b(wide|long|full|medium shot)\b/i;
+export const hasSmallFace = shot => (Array.isArray(shot.characters) && shot.characters.filter(Boolean).length > 1) || SMALL_FACE_RE.test(String(shot.framing || '').trim());
+
 // ob_inspect inputs:[{shotsPath, takes?, ids?}] -> one input per take with its scripted line and length.
 export function expandShotInputs(args) {
   if (!Array.isArray(args.inputs) || !args.inputs.some(item => item?.shotsPath !== undefined)) return args;
@@ -113,8 +117,11 @@ export function expandShotInputs(args) {
       inputs.push({
         id: shot.id,
         path: file,
+        fromShots: true,
         expectedDuration: shot.duration,
         ...(line ? { expectedLine: line } : {}),
+        ...(hasSmallFace(shot) ? { smallFace: true } : {}),
+        ...(classifyTier(shot) === 'html_motion' ? { titleCard: true } : {}),
         ...(refPath ? { ref: refPath } : {}),
         ...(prevTake ? { prevTake } : {})
       });

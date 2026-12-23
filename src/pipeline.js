@@ -56,7 +56,7 @@ export async function runRender(input) {
       return result.items[0];
     });
     check.recheck = retry.verdict;
-    if (retry.verdict !== 'ok') {
+    if (retry.verdict !== 'ok' && retry.verdict !== 'review') {
       check.blocked = 'RECHECK_FAILED';
       check.recheckIssues = retry.issues;
       return stopped(check);
