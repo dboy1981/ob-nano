@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openBudget } from './budget.js';
+import { discoverBudgetPath, openBudget } from './budget.js';
 import { checkCompact, compactPage, compactResult, DEFAULT_BYTES, fitReply } from './compact.js';
 import { compileStoryboard } from './compile.js';
 import { inspectEnv } from './ffmpeg.js';
@@ -66,18 +66,33 @@ export async function callTool(name, args = {}) {
   if (['ob_compile', 'ob_inspect', 'ob_render', 'ob_frame'].includes(name)) checkCompact(args);
   const request = args;
   if (name === 'ob_inspect') args = expandShotInputs(args);
-  const file = args.budgetPath === undefined ? process.env.OB_BUDGET_PATH : args.budgetPath;
+  const hasExplicitBudget = args.budgetPath !== undefined;
+  const envBudget = !hasExplicitBudget ? process.env.OB_BUDGET_PATH : undefined;
+  const autoBudget = !hasExplicitBudget && !envBudget
+    ? (discoverBudgetPath(args) || discoverBudgetPath(request))
+    : null;
+  const file = hasExplicitBudget ? args.budgetPath : (envBudget || autoBudget || undefined);
+  const budgetSource = hasExplicitBudget ? 'arg' : (envBudget ? 'env' : (autoBudget ? 'auto' : null));
   if (file === undefined) return execute(name, args);
-  const query = name === 'ob_compile' && args.budgetPath !== undefined && Object.keys(args).length === 1;
-  const budget = openBudget(file, Object.keys(HANDLERS), query);
+  const query = name === 'ob_compile' && hasExplicitBudget && Object.keys(args).length === 1;
+  let budget;
+  try {
+    budget = openBudget(file, Object.keys(HANDLERS), query);
+  } catch (err) {
+    if (budgetSource === 'auto') {
+      const reply = await execute(name, args);
+      return { ...reply, budgetError: 'INVALID_AUTO_BUDGET' };
+    }
+    throw err;
+  }
   if (query) return budget;
   const requestBytes = Buffer.byteLength(JSON.stringify(request));
   const { budgetPath: _file, ...input } = args;
   const production = ['ob_compile', 'ob_inspect', 'ob_render'].includes(name) &&
     input.reportPath === undefined && input.handoffPath === undefined;
   const backed = production && (name === 'ob_inspect' || input.timelinePath || input.shotsPath);
-  // Preserve legacy full replies for environment-only metering.
-  if (backed && input.detail === undefined && args.budgetPath !== undefined) input.detail = 'summary';
+  // Preserve legacy full replies for environment-only metering; auto-discovered .ob-budget.json defaults to summary.
+  if (backed && input.detail === undefined && (budgetSource === 'arg' || budgetSource === 'auto')) input.detail = 'summary';
   let reply;
   try {
     let candidate;
@@ -93,7 +108,11 @@ export async function callTool(name, args = {}) {
         reply = saveHandoff(candidate, getSummary ? getSummary() : reply);
         if (reply.handoffPath) recordProductionFromTool(name, input, reply, reply);
       }
-      const budgetHint = { reasons, action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary' };
+      const budgetHint = {
+        reasons,
+        action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary',
+        ...(budgetSource === 'auto' ? { budgetPath: file } : {})
+      };
       reply = { ...reply, budget: budgetHint };
       if (input.detail === 'compact') {
         if (!candidate && getSummary && Buffer.byteLength(JSON.stringify(reply)) > (input.maxBytes ?? DEFAULT_BYTES)) {
@@ -139,7 +158,14 @@ async function execute(name, args, capture) {
     recordProductionFromTool(name, args, result, compacted);
     return compacted;
   }
-  const reply = reportResult(name, args, result);
+  let reply = reportResult(name, args, result);
+  if (args.detail === undefined && !reply.pending) {
+    const cap = Number(process.env.OB_AUTO_SUMMARY_BYTES);
+    const backed = name === 'ob_inspect' || Boolean(args.timelinePath || args.shotsPath);
+    if (backed && Number.isSafeInteger(cap) && cap > 0 && Buffer.byteLength(JSON.stringify(reply)) > cap) {
+      reply = reportResult(name, { ...args, detail: 'summary' }, result);
+    }
+  }
   const finalReply = snapshot ? saveHandoff(snapshot, reply) : reply;
   recordProductionFromTool(name, args, result, finalReply);
   return finalReply;
