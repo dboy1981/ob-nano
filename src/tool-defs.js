@@ -46,7 +46,7 @@ export const TOOLS = Object.freeze([
       ffprobe: any('ffprobe path, or null'),
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
-      optional: obj('whisper, whisperModel, chrome, tts, faceCheck'),
+      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync'),
       missingHint: any('How to install FFmpeg, or null')
     }),
     annotations: hints(false, true)
@@ -150,25 +150,26 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift and lines. ' +
-      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for a single review JPEG (includes ref portraits when given). ' +
+    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. ' +
+      'Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for one review JPEG (+ ref portraits). ' +
       'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams & lines', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines & lip-sync', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
         contactSheetOut: str('JPEG with sample frames (+ ref portraits) of non-hard_fail clips'),
         framesPerClip: int('Frames per clip on the sheet, 1-8 (default 4)'),
         tileWidth: int('Tile width in pixels (default 320)'),
+        lipSync: bool('Force L1 lip-sync / AV-offset check even without expectedLine'),
         transcribe: oneOf(['auto', 'true', 'false'], 'auto (default) runs Whisper if set up; true flags if missing; false skips')
       }
     },
     outputSchema: reply({
       summary: obj('Number of files per verdict'),
-      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
+      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
       missing: list('Shot ids without a file', 'string'),
       picked: list('Shots with several takes, and the one used', 'string'),
@@ -237,11 +238,8 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_fix',
     title: 'Repair one clip',
-    description: 'Repair one video clip and save it as a new MP4: trim, remove ranges, change speed, zoom in slowly or match brightness. splice instead joins parts of several takes. ' +
-      'Use it on a clip that ob_inspect marked auto_trim, or for one known fault. ' +
-      'For a multi-clip edit, transitions, titles or music use ob_render; to make a clip from an image use ob_synth. ' +
-      'Give src and any mix of repairs; with splice, src and the other repairs are ignored. trim takes priority over autoTrim, and all times are source seconds. ' +
-      'The video is re-encoded. The source is never changed, but an existing file at out is replaced.',
+    description: 'Repair one clip into a new MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. ' +
+      'For multi-clip edits use ob_render; to synth clips/TTS use ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -251,10 +249,14 @@ export const TOOLS = Object.freeze([
         autoTrim: bool('Cut a frozen or black head and tail without cutting speech'),
         trim: list('Keep only [start, end]', 'number'),
         cuts: { ...list('Ranges to remove: [[start, end], ...]'), items: { type: 'array', items: { type: 'number' } } },
-        splice: list('Parts to join in order: [{src, start, end, audioMaster}]. audioMaster=true uses that take\'s sound throughout', 'object'),
-        speed: num('0.25-4, where 2 is twice as fast; keeps voice pitch'),
+        splice: list('Parts to join: [{src, start, end, audioMaster}]', 'object'),
+        speed: num('0.25-4, keeps voice pitch'),
         zoomEnd: num('Final zoom of a slow push-in, 1-1.6'),
         colorRef: str('Image or video whose brightness to match'),
+        audioShift: num('Shift audio by -5..5 s (+ delays audio, - advances audio)'),
+        dub: str('Local audio file to replace clip sound'),
+        dubFit: bool('Auto-align dub to speech/motion window with safe 0.88-1.15x tempo fit (default true when dub is set)'),
+        lipSync: bool('Invoke optional external OB_NANO_LIPSYNC_CMD bridge on src + dub'),
         hwAccel: oneOf(['auto', 'none', 'cpu'], 'auto (default) falls back to CPU; none and cpu force it')
       },
       required: ['out']
@@ -263,6 +265,7 @@ export const TOOLS = Object.freeze([
       out: str('File written'),
       duration: num('New length in seconds'),
       appliedOps: list('Repairs made; copy_reencode means nothing needed changing', 'string'),
+      dubFit: obj('dub: offsetSec, tempo, fittedDur, overflowSec'),
       verified: bool('The result has a readable video track')
     }),
     annotations: hints(true, true)
@@ -270,18 +273,17 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_synth',
     title: 'Create clips, voice and sound',
-    description: 'Create a new clip or sound on this computer without a paid video model. Choose a mode:\n' +
-      '- 25d: camera move over one image (needs image). animatic: slideshow of storyboard images (needs slides).\n' +
-      '- html: web card or CDP motion overlay (needs html/htmlPath and Chrome). animate=true or window.__obSeek plays CSS/JS motion.\n' +
-      '- tts: speech from text (needs text). score: simple background music. sfx: one sound effect.\n' +
-      'Use it for static shots, cards, narration and placeholder sound; it cannot create acting or new footage. To repair existing footage use ob_fix; to assemble the film use ob_render. ' +
-      'Without voice, tts uses the first engine installed: Kokoro (offline), edge-tts (sends the text to an online service), then macOS say (offline). An existing file at out is replaced.',
+    description: 'Create a clip or sound locally without a paid video model:\n' +
+      '- 25d: camera move over image. animatic: slideshow (slides).\n' +
+      '- html: web card or CDP alpha motion (html/htmlPath + Chrome; animate=true or __obSeek).\n' +
+      '- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\n' +
+      'To repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
         mode: oneOf(['25d', 'html', 'animatic', 'tts', 'score', 'sfx'], 'What to create'),
-        out: str('Output: .mp4 (.mov/.webm if transparent), .wav/.m4a (tts also .mp3)'),
+        out: str('Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts shotsPath batch'),
         image: str('25d: source image'),
         audio: str('25d: sound to add'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
@@ -295,7 +297,9 @@ export const TOOLS = Object.freeze([
         animate: bool('html: CDP frame-by-frame motion (auto on with __obSeek)'),
         slides: list('animatic: [{image, audio, duration (0.5-20 s, default 3)}]', 'object'),
         text: str('tts: text to speak, one sentence per line for per-line timings (max 200 lines)'),
-        voice: str('tts: voice name, which also picks the engine, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
+        shotsPath: str('tts: shots.json for batch per-shot dubbing using cast voices'),
+        castPath: str('tts: optional cast.json mapping speaker -> ttsVoice/voice'),
+        voice: str('tts: default voice name, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
         sfxKind: oneOf(['heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')

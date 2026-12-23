@@ -156,6 +156,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_frame', { mode: 'sync', src: clip, compareSrc: file('voice.wav') });
 
   await call('ob_fix', { src: clip, out: file('fixed.mp4'), cuts: [[0.5, 1]], speed: 1.25 });
+  await call('ob_fix', { src: clip, out: file('dubbed.mp4'), dub: file('voice.wav'), dubFit: true, audioShift: 0.05 });
   await call('ob_fix', { splice: [{ src: clip, start: 0, end: 1, audioMaster: true }, { src: clip, start: 1, end: 2 }], out: file('spliced.mp4') });
   await call('ob_fix', { src: clip, out: clip }, true);
 

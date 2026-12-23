@@ -268,7 +268,7 @@
     },
     {
       "name": "ob_inspect",
-      "description": "Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift and lines. Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for a single review JPEG (includes ref portraits when given). Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.",
+      "description": "Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. Returns ok, auto_trim (fix with ob_fix) or hard_fail (retake). Set contactSheetOut for one review JPEG (+ ref portraits). Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -299,7 +299,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams & lines"
+            "description": "Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines & lip-sync"
           },
           "path": {
             "type": "string",
@@ -320,6 +320,10 @@
           "tileWidth": {
             "type": "integer",
             "description": "Tile width in pixels (default 320)"
+          },
+          "lipSync": {
+            "type": "boolean",
+            "description": "Force L1 lip-sync / AV-offset check even without expectedLine"
           },
           "transcribe": {
             "enum": [
@@ -433,7 +437,7 @@
     },
     {
       "name": "ob_fix",
-      "description": "Repair one video clip and save it as a new MP4: trim, remove ranges, change speed, zoom in slowly or match brightness. splice instead joins parts of several takes. Use it on a clip that ob_inspect marked auto_trim, or for one known fault. For a multi-clip edit, transitions, titles or music use ob_render; to make a clip from an image use ob_synth. Give src and any mix of repairs; with splice, src and the other repairs are ignored. trim takes priority over autoTrim, and all times are source seconds. The video is re-encoded. The source is never changed, but an existing file at out is replaced.",
+      "description": "Repair one clip into a new MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. For multi-clip edits use ob_render; to synth clips/TTS use ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -475,11 +479,11 @@
             "items": {
               "type": "object"
             },
-            "description": "Parts to join in order: [{src, start, end, audioMaster}]. audioMaster=true uses that take's sound throughout"
+            "description": "Parts to join: [{src, start, end, audioMaster}]"
           },
           "speed": {
             "type": "number",
-            "description": "0.25-4, where 2 is twice as fast; keeps voice pitch"
+            "description": "0.25-4, keeps voice pitch"
           },
           "zoomEnd": {
             "type": "number",
@@ -488,6 +492,22 @@
           "colorRef": {
             "type": "string",
             "description": "Image or video whose brightness to match"
+          },
+          "audioShift": {
+            "type": "number",
+            "description": "Shift audio by -5..5 s (+ delays audio, - advances audio)"
+          },
+          "dub": {
+            "type": "string",
+            "description": "Local audio file to replace clip sound"
+          },
+          "dubFit": {
+            "type": "boolean",
+            "description": "Auto-align dub to speech/motion window with safe 0.88-1.15x tempo fit (default true when dub is set)"
+          },
+          "lipSync": {
+            "type": "boolean",
+            "description": "Invoke optional external OB_NANO_LIPSYNC_CMD bridge on src + dub"
           },
           "hwAccel": {
             "enum": [
@@ -505,7 +525,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create a new clip or sound on this computer without a paid video model. Choose a mode:\n- 25d: camera move over one image (needs image). animatic: slideshow of storyboard images (needs slides).\n- html: web card or CDP motion overlay (needs html/htmlPath and Chrome). animate=true or window.__obSeek plays CSS/JS motion.\n- tts: speech from text (needs text). score: simple background music. sfx: one sound effect.\nUse it for static shots, cards, narration and placeholder sound; it cannot create acting or new footage. To repair existing footage use ob_fix; to assemble the film use ob_render. Without voice, tts uses the first engine installed: Kokoro (offline), edge-tts (sends the text to an online service), then macOS say (offline). An existing file at out is replaced.",
+      "description": "Create a clip or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card or CDP alpha motion (html/htmlPath + Chrome; animate=true or __obSeek).\n- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\nTo repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -526,7 +546,7 @@
           },
           "out": {
             "type": "string",
-            "description": "Output: .mp4 (.mov/.webm if transparent), .wav/.m4a (tts also .mp3)"
+            "description": "Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts shotsPath batch"
           },
           "image": {
             "type": "string",
@@ -599,9 +619,17 @@
             "type": "string",
             "description": "tts: text to speak, one sentence per line for per-line timings (max 200 lines)"
           },
+          "shotsPath": {
+            "type": "string",
+            "description": "tts: shots.json for batch per-shot dubbing using cast voices"
+          },
+          "castPath": {
+            "type": "string",
+            "description": "tts: optional cast.json mapping speaker -> ttsVoice/voice"
+          },
           "voice": {
             "type": "string",
-            "description": "tts: voice name, which also picks the engine, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)"
+            "description": "tts: default voice name, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)"
           },
           "style": {
             "enum": [
