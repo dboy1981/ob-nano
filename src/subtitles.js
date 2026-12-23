@@ -86,39 +86,116 @@ export async function detectSpeechRanges(file, duration, { noiseDb = -36, minSil
   }
 }
 
+const PAUSE_SEC = 0.5;        // a silence this long separates two stretches of speech
+const NOISE_SEC = 0.6;        // only a sound shorter than this may be a prop or a breath, not speech
+const PAUSE_INSIDE_COST = 0.7;
+const RATE_WEIGHT = 4;        // characters after which a phrase stops weighing more: people never speak at one exact rate
+const MIN_CUE_SEC = 0.6;
+const MAX_ALIGN_CELLS = 4000; // phrases x blocks; longer lines keep the even spread
+
+const spokenLength = text => (text.match(/[\p{L}\p{N}]/gu) || []).length;
+
+// Every place a speaker may pause, including commas inside a short sentence. Numbers stay whole (1,000 or 10:30).
+function splitPhrases(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  const phrases = [];
+  let lead = '';
+  for (const part of clean.split(/(?<=[，,、：:；;。！？!?…—]\s*)(?<!\d[,:])(?![，,、：:；;。！？!?…—”’"'」』）)】》\s])/u)) {
+    if (spokenLength(part)) {
+      phrases.push(lead + part);
+      lead = '';
+    } else if (phrases.length) phrases[phrases.length - 1] += part;
+    else lead += part;
+  }
+  return phrases;
+}
+
+// Match phrases to the stretches of speech between pauses, in order. The best match keeps the speaking
+// rate even; a pause inside a phrase or a skipped short noise costs extra.
+function matchPhrases(phrases, blocks) {
+  const n = phrases.length;
+  const m = blocks.length;
+  const chars = [0];
+  const secs = [0];
+  for (const p of phrases) chars.push(chars.at(-1) + spokenLength(p));
+  for (const [a, b] of blocks) secs.push(secs.at(-1) + b - a);
+  const rate = chars[n] / secs[m];
+  const best = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(null));
+  best[0][0] = { cost: 0 };
+  const offer = (i, j, cost, from, group) => {
+    if (!best[i][j] || cost < best[i][j].cost) best[i][j] = { cost, from, group };
+  };
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j < m; j++) {
+      const here = best[i][j];
+      if (!here) continue;
+      const sec = secs[j + 1] - secs[j];
+      if (sec <= NOISE_SEC) offer(i, j + 1, here.cost + 0.2 + sec / 2, here, null);
+      for (let i2 = i + 1; i2 <= n; i2++) {
+        for (let j2 = j + 1; j2 <= m; j2++) {
+          const count = chars[i2] - chars[i];
+          const off = Math.log(count / (secs[j2] - secs[j]) / rate);
+          offer(i2, j2, here.cost + Math.min(count, RATE_WEIGHT) * off * off + PAUSE_INSIDE_COST * (j2 - j - 1), here, { phrases: [i, i2], blocks: [j, j2] });
+        }
+      }
+    }
+  }
+  const groups = [];
+  for (let at = best[n][m]; at?.from; at = at.from) if (at.group) groups.unshift(at.group);
+  return groups.map(g => ({ text: phrases.slice(...g.phrases).join('').trim(), blocks: blocks.slice(...g.blocks) }));
+}
+
+// Spread the clauses of one group over its speech by length, stepping over the pauses in between.
+function spreadClauses(clauses, blocks) {
+  const weights = clauses.map(c => Math.max(1, [...c.replace(/\s+/g, '')].length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const total = blocks.reduce((sum, [a, b]) => sum + b - a, 0);
+  const at = (spoken, isStart) => {
+    for (const [a, b] of blocks) {
+      if (spoken < b - a - 1e-6 || (!isStart && spoken <= b - a + 1e-6)) return a + spoken;
+      spoken -= b - a;
+    }
+    return blocks.at(-1)[1];
+  };
+  let done = 0;
+  return clauses.map((text, i) => {
+    const start = at((done / totalWeight) * total, true);
+    done += weights[i];
+    return { start, end: at((done / totalWeight) * total, false), text };
+  });
+}
+
 export function alignDialogueToRanges(text, speechRanges, clipDuration, timelineOffset = 0, { maxChars = 16 } = {}) {
   const clauses = splitDialogueClauses(text, maxChars);
   if (!clauses.length || !(clipDuration > 0)) return [];
 
-  let winStart = 0.08;
-  let winEnd = Math.max(0.2, clipDuration - 0.08);
-  if (Array.isArray(speechRanges) && speechRanges.length) {
-    winStart = Math.max(0, speechRanges[0][0]);
-    winEnd = Math.min(clipDuration, speechRanges.at(-1)[1]);
-    if (winEnd - winStart < 0.25) {
-      winStart = 0.08;
-      winEnd = Math.max(0.3, clipDuration - 0.08);
-    }
+  // Stretches of speech, joined across silences too short to be a pause.
+  let blocks = [];
+  for (const [s, e] of Array.isArray(speechRanges) ? speechRanges : []) {
+    const start = Math.max(0, s);
+    const end = Math.min(clipDuration, e);
+    if (!(end > start)) continue;
+    if (blocks.length && start - blocks.at(-1)[1] < PAUSE_SEC) blocks.at(-1)[1] = Math.max(blocks.at(-1)[1], end);
+    else blocks.push([start, end]);
   }
+  if (!blocks.length || blocks.at(-1)[1] - blocks[0][0] < 0.25) blocks = [[0.08, Math.max(0.3, clipDuration - 0.08)]];
 
-  const weights = clauses.map(c => Math.max(1, [...c.replace(/\s+/g, '')].length));
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const span = Math.max(0.25, winEnd - winStart);
+  const phrases = blocks.length > 1 ? splitPhrases(text) : [];
+  const groups = phrases.length && phrases.length * blocks.length <= MAX_ALIGN_CELLS ? matchPhrases(phrases, blocks) : [];
+  const cues = groups.length
+    ? groups.flatMap(g => spreadClauses(splitDialogueClauses(g.text, maxChars), g.blocks))
+    : spreadClauses(clauses, [[blocks[0][0], blocks.at(-1)[1]]]);
 
-  const cues = [];
-  let cursor = winStart;
-  for (let i = 0; i < clauses.length; i++) {
-    const share = (weights[i] / totalWeight) * span;
-    const start = cursor;
-    const end = i === clauses.length - 1 ? winEnd : Math.min(winEnd, start + share);
-    cues.push({
-      start: Number((timelineOffset + start).toFixed(3)),
-      end: Number((timelineOffset + Math.max(start + 0.15, end)).toFixed(3)),
-      text: clauses[i]
-    });
-    cursor = end;
-  }
-  return cues;
+  // Give short cues time to be read, without overlapping the next one.
+  return cues.map((cue, i) => {
+    const limit = cues[i + 1]?.start ?? clipDuration;
+    const end = Math.max(cue.start + 0.15, cue.end, Math.min(limit, cue.start + MIN_CUE_SEC));
+    return {
+      start: Number((timelineOffset + cue.start).toFixed(3)),
+      end: Number((timelineOffset + end).toFixed(3)),
+      text: cue.text
+    };
+  });
 }
 
 function fmtSrtTime(sec) {
