@@ -1,9 +1,10 @@
 // ob_fix: Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice, speed, zoom, colorRef).
 import fs from 'node:fs';
 import path from 'node:path';
-import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { computeSafeAutoTrim, measureVideoSignals } from './inspect.js';
-import { assertDistinctOutput, commitTempOutput, need, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
+import { NanoError, assertDistinctOutput, commitTempOutput, need, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildAtempoChain(speed) {
   const filters = [];
@@ -132,10 +133,56 @@ export async function fixClip(input = {}) {
 
   // Mode B: Single-clip surgery
   const src = resolveSafePath(input.src, { mustExist: true });
-  assertDistinctOutput(out, [src]);
+  const dubPath = input.dub ? resolveSafePath(input.dub, { mustExist: true }) : null;
+  assertDistinctOutput(out, [src, dubPath]);
   const info = await probeMedia(src);
   need(info.video, '输入文件缺少视频轨');
   const dur = info.video.duration ?? info.duration ?? 0;
+
+  // Optional external pixel-level lip-sync bridge (configured via OB_NANO_LIPSYNC_CMD / ~/.ob-nano/lipsync/run.py).
+  if (input.lipSync === true) {
+    const bridge = findLipSyncBridge();
+    if (!bridge) {
+      throw new NanoError(
+        'TOOL_MISSING',
+        '未配置本机对口型桥接（OB_NANO_LIPSYNC_CMD 或 ~/.ob-nano/lipsync/run.py）；可使用 dub + dubFit 做本地音画贴合，或交由 OpenBacklot / 外部对口型 API 处理',
+        { tool: 'lipsync' }
+      );
+    }
+    const tmp = tempOutputSibling(out, '.mp4');
+    try {
+      await withTempDir('lipsync_bridge', async dir => {
+        let audioIn = dubPath;
+        if (!audioIn) {
+          need(info.audio, 'lipSync 模式需要 dub 配音文件，或源视频包含音轨');
+          audioIn = path.join(dir, 'src_audio.wav');
+          await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', src, '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', audioIn], { step: 'lipsync_extract', timeoutMs: 45_000 });
+        }
+        await runLipSyncBridge(bridge, { src, dub: audioIn, out: tmp });
+      });
+      commitTempOutput(tmp, out);
+      const outInfo = await probeMedia(out);
+      return {
+        out,
+        duration: Number((outInfo.duration || 0).toFixed(3)),
+        appliedOps: ['lipsync_bridge'],
+        verified: Boolean(outInfo.video && outInfo.duration > 0)
+      };
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      throw err;
+    }
+  }
+
+  const audioShift = input.audioShift != null ? Number(input.audioShift) : 0;
+  need(Number.isFinite(audioShift) && audioShift >= -5 && audioShift <= 5, 'audioShift 须在 -5 到 5 秒之间');
+  if (Math.abs(audioShift) > 0.005) appliedOps.push(`audio_shift(${audioShift >= 0 ? '+' : ''}${audioShift.toFixed(3)}s)`);
+
+  let dubInfo = null;
+  if (dubPath) {
+    dubInfo = await probeMedia(dubPath);
+    need(dubInfo.audio, 'dub 文件不包含音轨');
+  }
 
   let trimRange = null;
   if (Array.isArray(input.trim) && input.trim.length === 2) {
@@ -197,12 +244,16 @@ export async function fixClip(input = {}) {
       vChain.push(`setpts=PTS/${speed.toFixed(4)}`);
     }
 
+    const keepDur = Math.max(0.1, keepSegments.reduce((acc, [a, b]) => acc + (b - a), 0));
+    const expectedOutDur = Math.max(0.1, keepDur / speed);
+
     const filterParts = [];
     const concatInputs = [];
+    const useOriginalAudio = Boolean(info.audio && !dubPath);
     for (let i = 0; i < keepSegments.length; i++) {
       const [s, e] = keepSegments[i];
       filterParts.push(`[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
-      if (info.audio) {
+      if (useOriginalAudio) {
         filterParts.push(`[0:a]atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
         concatInputs.push(`[v${i}][a${i}]`);
       } else {
@@ -211,27 +262,75 @@ export async function fixClip(input = {}) {
     }
 
     if (keepSegments.length > 1) {
-      filterParts.push(`${concatInputs.join('')}concat=n=${keepSegments.length}:v=1:a=${info.audio ? 1 : 0}[vcat]${info.audio ? '[acat]' : ''}`);
+      filterParts.push(`${concatInputs.join('')}concat=n=${keepSegments.length}:v=1:a=${useOriginalAudio ? 1 : 0}[vcat]${useOriginalAudio ? '[acat]' : ''}`);
     } else {
       filterParts.push(`[v0]null[vcat]`);
-      if (info.audio) filterParts.push(`[a0]anull[acat]`);
+      if (useOriginalAudio) filterParts.push(`[a0]anull[acat]`);
     }
 
     filterParts.push(`[vcat]${vChain.length ? vChain.join(',') : 'null'}[vout]`);
-    if (info.audio) {
-      const aFilter = Math.abs(speed - 1) > 0.005 ? buildAtempoChain(speed) : 'anull';
-      filterParts.push(`[acat]${aFilter}[aout]`);
+
+    let dubFitResult = null;
+    const hasOutAudio = Boolean(useOriginalAudio || dubPath);
+    if (dubPath) {
+      const doFit = input.dubFit !== false;
+      const [dubEnv, srcAudioEnv, srcMotionEnv] = await Promise.all([
+        extractAudioEnvelope(dubPath).catch(() => []),
+        doFit && info.audio ? extractAudioEnvelope(src).catch(() => []) : Promise.resolve([]),
+        doFit ? extractFaceMotionEnvelope(src).catch(() => []) : Promise.resolve([])
+      ]);
+      const dubSpanObj = findActiveSpan(dubEnv, { minAbs: 0.015, relPeak: 0.14 });
+      const srcSpeechObj = findActiveSpan(srcAudioEnv, { minAbs: 0.015, relPeak: 0.16 });
+      const srcMotionObj = findActiveSpan(srcMotionEnv, { minAbs: 2.2, relPeak: 0.2 });
+
+      const plan = doFit
+        ? computeDubFit({
+            videoDuration: expectedOutDur,
+            videoSpeechSpan: srcSpeechObj ? [srcSpeechObj.start, srcSpeechObj.end] : null,
+            videoMotionSpan: srcMotionObj ? [srcMotionObj.start, srcMotionObj.end] : null,
+            dubDuration: dubInfo.duration || 0.2,
+            dubSpeechSpan: dubSpanObj ? [dubSpanObj.start, dubSpanObj.end] : null
+          })
+        : {
+            dubTrimStart: 0,
+            dubTrimEnd: dubInfo.duration || expectedOutDur,
+            offsetSec: 0,
+            tempo: 1,
+            fittedDur: dubInfo.duration || expectedOutDur,
+            overflowSec: Math.max(0, (dubInfo.duration || 0) - expectedOutDur)
+          };
+
+      const finalOffset = Math.max(0, plan.offsetSec + audioShift);
+      const aSteps = [`atrim=start=${plan.dubTrimStart.toFixed(3)}:end=${plan.dubTrimEnd.toFixed(3)}`, 'asetpts=PTS-STARTPTS'];
+      if (doFit && Math.abs(plan.tempo - 1) > 0.005) aSteps.push(buildAtempoChain(plan.tempo));
+      if (finalOffset > 0.005) aSteps.push(`adelay=${Math.round(finalOffset * 1000)}:all=1`);
+      aSteps.push('loudnorm=I=-16:TP=-1.5:LRA=11', 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+      filterParts.push(`[1:a]${aSteps.join(',')}[aout]`);
+      appliedOps.push(doFit ? `dub_fit(offset=${finalOffset.toFixed(2)}s,tempo=${plan.tempo}x)` : 'dub_replace');
+      dubFitResult = {
+        offsetSec: Number(finalOffset.toFixed(3)),
+        tempo: plan.tempo,
+        fittedDur: plan.fittedDur,
+        overflowSec: plan.overflowSec
+      };
+    } else if (useOriginalAudio) {
+      const aSteps = [];
+      if (Math.abs(speed - 1) > 0.005) aSteps.push(buildAtempoChain(speed));
+      if (audioShift > 0.005) {
+        aSteps.push(`adelay=${Math.round(audioShift * 1000)}:all=1`, 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+      } else if (audioShift < -0.005) {
+        aSteps.push(`atrim=start=${Math.abs(audioShift).toFixed(3)}`, 'asetpts=PTS-STARTPTS', 'apad', `atrim=0:${expectedOutDur.toFixed(3)}`);
+      }
+      filterParts.push(`[acat]${aSteps.length ? aSteps.join(',') : 'anull'}[aout]`);
     }
 
     await runFfmpegWithCodecFallback(codec => {
-      const args = [
-        '-nostdin', '-v', 'error', '-y', '-i', src,
-        '-filter_complex', filterParts.join(';'),
-        '-map', '[vout]'
-      ];
-      if (info.audio) args.push('-map', '[aout]');
+      const args = ['-nostdin', '-v', 'error', '-y', '-i', src];
+      if (dubPath) args.push('-i', dubPath);
+      args.push('-filter_complex', filterParts.join(';'), '-map', '[vout]');
+      if (hasOutAudio) args.push('-map', '[aout]');
       args.push(...codec);
-      if (info.audio) args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
+      if (hasOutAudio) args.push('-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
       args.push('-movflags', '+faststart', tmp);
       return args;
     }, { hwAccel: input.hwAccel ?? 'auto', step: 'ob_fix', timeoutMs: 120_000 });
@@ -242,6 +341,7 @@ export async function fixClip(input = {}) {
       out,
       duration: Number((outInfo.duration || 0).toFixed(3)),
       appliedOps: appliedOps.length ? appliedOps : ['copy_reencode'],
+      ...(dubFitResult ? { dubFit: dubFitResult } : {}),
       verified: Boolean(outInfo.video && outInfo.duration > 0)
     };
   } catch (err) {

@@ -117,6 +117,27 @@ export function findWhisperModel({ env = process.env, home = os.homedir() } = {}
 let cachedTools = null;
 let cachedEnvKey = '';
 
+export function findLipSyncBridge({ env = process.env, platform = process.platform, homeDir = os.homedir() } = {}) {
+  const rawCmd = String(env.OB_NANO_LIPSYNC_CMD || '').trim();
+  if (rawCmd) {
+    try {
+      if (fs.statSync(rawCmd).isFile()) return { kind: 'cmd', bin: path.resolve(rawCmd), args: [] };
+    } catch {}
+  }
+  const root = path.join(homeDir, '.ob-nano', 'lipsync');
+  const script = path.join(root, 'run.py');
+  const py = String(env.OB_NANO_LIPSYNC_PYTHON || '').trim()
+    || (platform === 'win32'
+      ? path.join(root, 'Scripts', 'python.exe')
+      : path.join(root, 'bin', 'python3'));
+  try {
+    if (fs.statSync(script).isFile() && fs.statSync(py).isFile()) {
+      return { kind: 'python', bin: path.resolve(py), args: [path.resolve(script)] };
+    }
+  } catch {}
+  return null;
+}
+
 export function locateTools({ refresh = false } = {}) {
   const env = process.env;
   const envKey = [
@@ -362,7 +383,8 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
       whisper: Boolean(tools.whisper),
       whisperModel: findWhisperModel() ? path.basename(findWhisperModel()) : null,
       chrome: Boolean(tools.chrome),
-      tts
+      tts,
+      lipSync: Boolean(findLipSyncBridge())
     },
     missingHint: ready ? null : '请安装 FFmpeg 与 ffprobe（macOS: brew install ffmpeg；Linux: apt install ffmpeg；Windows: winget install Gyan.FFmpeg）'
   };

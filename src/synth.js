@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
-import { NanoError, assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { loadShots } from './takes.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
   const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
@@ -295,8 +296,99 @@ export async function synthesizeLocal(input = {}) {
   }
 
   if (mode === 'tts') {
-    need(typeof input.text === 'string' && input.text.trim().length > 0, 'tts 模式需要 text 文案');
     const tools = locateTools();
+    // Batch per-shot dubbing directly from shots.json + cast.json (maps speaker -> character TTS voice).
+    if (input.shotsPath) {
+      const board = loadShots(input.shotsPath);
+      const castCandidates = input.castPath
+        ? [resolveSafePath(input.castPath, { cwd: board.dir, mustExist: true })]
+        : [path.join(board.dir, 'cast.json'), path.join(path.dirname(board.dir), 'cast.json')];
+      let castDict = {};
+      for (const cf of castCandidates) {
+        if (!fs.existsSync(cf)) continue;
+        try {
+          const raw = readJsonFile(cf);
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            castDict = (raw.characters && typeof raw.characters === 'object' && !Array.isArray(raw.characters)) ? raw.characters : raw;
+            break;
+          }
+        } catch {}
+      }
+      const speaking = board.shots.filter(s => String(s.line || '').trim().length > 0);
+      need(speaking.length > 0, 'shotsPath 中没有带台词（line）的镜头');
+      need(speaking.length <= 200, '批量配音一次最多 200 镜');
+
+      const rawExt = path.extname(out).toLowerCase();
+      const isAudioExt = ['.wav', '.m4a', '.aac', '.mp3'].includes(rawExt);
+      const outDir = isAudioExt ? path.dirname(out) : out;
+      const ext = isAudioExt ? rawExt : '.wav';
+      fs.mkdirSync(outDir, { recursive: true });
+
+      const AUDIO_FILE_RE = /\.(wav|mp3|m4a|aac|flac|ogg)$/i;
+      const pickVoiceFor = shot => {
+        const sp = String(shot.speaker || (Array.isArray(shot.characters) && shot.characters.length === 1 ? shot.characters[0] : '') || '').trim();
+        const info = sp ? castDict[sp] : null;
+        if (info && typeof info === 'object') {
+          if (typeof info.ttsVoice === 'string' && info.ttsVoice.trim()) return { speaker: sp, voice: info.ttsVoice.trim() };
+          if (typeof info.voice === 'string' && info.voice.trim() && !AUDIO_FILE_RE.test(info.voice.trim()) && !/[\\/]/.test(info.voice)) {
+            return { speaker: sp, voice: info.voice.trim() };
+          }
+        }
+        return { speaker: sp || null, voice: input.voice || null };
+      };
+
+      const clips = [];
+      let lastEngine = null;
+      for (const shot of speaking) {
+        const line = String(shot.line).trim();
+        const { speaker, voice: wantedVoice } = pickVoiceFor(shot);
+        const eng = pickTtsEngine({ voice: wantedVoice }, tools);
+        lastEngine = eng;
+        const safeId = String(shot.id).replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const clipOut = path.join(outDir, `${safeId}${ext}`);
+        const tmp = tempOutputSibling(clipOut, ext);
+        let usedVoice = wantedVoice;
+        try {
+          await withTempDir('tts_shot', async dir => {
+            let rawAudio;
+            if (eng === 'kokoro') {
+              usedVoice = wantedVoice || defaultKokoroVoice(line);
+              const r = await kokoroSpeak({ python: tools.kokoro, lines: [line], voice: usedVoice, pause: TTS_PAUSE, dir });
+              rawAudio = r.file;
+            } else {
+              rawAudio = await speakLine(eng, tools, line, wantedVoice, dir, 0);
+            }
+            const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ac', '1', '-ar', '24000'];
+            if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '128k');
+            else if (ext === '.mp3') args.push('-c:a', 'libmp3lame', '-b:a', '128k');
+            else args.push('-c:a', 'pcm_s16le');
+            args.push(tmp);
+            await runFfmpeg(args, { step: 'tts_shot_norm', timeoutMs: 60_000 });
+          });
+          commitTempOutput(tmp, clipOut);
+          const info = await probeMedia(clipOut);
+          clips.push({
+            id: shot.id,
+            ...(speaker ? { speaker } : {}),
+            ...(usedVoice ? { voice: usedVoice } : {}),
+            path: clipOut,
+            duration: Number((info.duration || 0).toFixed(3))
+          });
+        } catch (err) {
+          try { fs.rmSync(tmp, { force: true }); } catch {}
+          throw err;
+        }
+      }
+      return {
+        mode: 'tts',
+        out: outDir,
+        engine: lastEngine,
+        duration: Number(clips.reduce((a, c) => a + c.duration, 0).toFixed(3)),
+        clips
+      };
+    }
+
+    need(typeof input.text === 'string' && input.text.trim().length > 0, 'tts 模式需要 text 文案或 shotsPath');
     const lines = input.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     need(lines.length <= 200, 'tts 一次最多 200 行');
     const engine = pickTtsEngine(input, tools);

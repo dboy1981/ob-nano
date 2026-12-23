@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
+import { analyzeLipSync } from './lipsync.js';
 import { transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -393,6 +394,14 @@ export async function inspectBatch(input = {}) {
       issues.push(ASR_UNAVAILABLE);
     }
 
+    const lsCheck = verdict !== 'hard_fail' && info.audio && (item.expectedLine || input.lipSync === true)
+      ? await analyzeLipSync(item.absPath, { hasAudio: true })
+      : { lipSync: null, issues: [] };
+    if (lsCheck.issues.length) issues.push(...lsCheck.issues);
+    if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
+      suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
+    }
+
     return {
       id: item.id,
       kind: info.kind,
@@ -404,6 +413,7 @@ export async function inspectBatch(input = {}) {
       hasAudio: Boolean(info.audio),
       lufs: signals.lufs,
       maxLumaJump: signals.maxLumaJump,
+      ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
       ...asrFields(asr),
       ...(lineMatch != null ? { lineMatch } : {}),
       line,

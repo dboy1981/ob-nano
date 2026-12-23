@@ -48,6 +48,7 @@ Prefer `detail:"summary"` for compilation, inspection and file-based rendering. 
 4. **Batch L1 Triage + Single-Sheet Review**:
    - Name takes after the shot id (`s01.mp4`, `s01_2.mp4`…; the highest version wins, `fixed/` before `takes/`). Call `ob_inspect({inputs:[{shotsPath, ids:[...]}], contactSheetOut})` once per wave (at most 24 shots); it finds the files and compares each spoken line with the script.
    - `LINE_MISMATCH` / `LINE_UNHEARD` → compare the two texts by meaning or listen, then retake or dub. ASR mishears names and may write Traditional characters, so this never changes the verdict. `lineCheck.unchecked` lines were not transcribed; `missing` shots have no file yet.
+   - `LIP_STATIC` / `AV_OFFSET` / `GHOST_LIP` → `AV_OFFSET` can be rescued locally at zero cost with `ob_fix({src, out, audioShift})`; for local dubbing, batch-generate per-character lines via `ob_synth({mode:"tts", shotsPath, castPath, out:"epXX/dubs"})` and fit each dub to the clip's speaking window via `ob_fix({src, dub, dubFit:true, out})` (pixel-level lip repainting uses optional `OB_NANO_LIPSYNC_CMD` or an external lip-sync service / OpenBacklot).
    - `hard_fail` → retake immediately (0 vision tokens).
    - `auto_trim` → rescue locally with `ob_fix(autoTrim=true)`.
    - `ok` → review the single contact sheet JPEG for acting, lip-sync, and cross-shot face/wardrobe continuity.
