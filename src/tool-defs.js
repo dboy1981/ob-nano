@@ -350,7 +350,7 @@ export const TOOLS = Object.freeze([
       srtPath: any('Subtitle file, or null'),
       nlePath: any('Exported editor project, or null'),
       duration: num('Length in seconds'),
-      qcWarnings: any('Problems found in the finished video; a count in summary'),
+      qcWarnings: any('Problems in the finished video, and takes used with open QC findings; a count in summary'),
       blockedClip: int('Pipeline: clip that stopped the render, from 1'),
       checks: any('Pipeline: result per clip'),
       rev: str('Edit: new timeline version, for expect'),

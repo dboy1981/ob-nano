@@ -2,10 +2,10 @@
 // flash frames, repeated takes and long pauses using cached transcripts, scores the cut, and
 // suggests ob_render ops that can be applied as one batch.
 import path from 'node:path';
-import { cachedJson, fileFingerprint, readTakeQc } from './cache.js';
-import { checkLine, REVIEW_CODES } from './inspect.js';
+import { cachedJson, fileFingerprint } from './cache.js';
 import { detectSpeechRanges } from './subtitles.js';
-import { isScriptedSilent, loadTimelineLayout } from './timeline-edit.js';
+import { scriptedLineFindings, speechHeard, takeFinding, takeFindingText, wordsIn } from './take-findings.js';
+import { loadTimelineLayout } from './timeline-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 
 const PAD = 0.05;            // breathing room kept around a word when snapping a cut
@@ -33,23 +33,6 @@ function similarity(a, b) {
   let both = 0;
   for (const x of A) if (B.has(x)) both++;
   return both / (A.size + B.size - both);
-}
-
-function speechHeard(clip) {
-  const mode = clip.audio?.mode;
-  return mode !== 'mute' && mode !== 'dub' && !isScriptedSilent(clip);
-}
-
-const HAN = /\p{sc=Han}/u;
-const LINE_WRONG = 0.25;           // below this the clip says something else, not a misheard word
-
-// Words of the transcript that fall within source range [a, b].
-function wordsIn(transcript, a, b) {
-  const out = [];
-  for (const seg of transcript.segments) {
-    for (const w of seg.words || []) if (w.e > a + EDGE && w.s < b - EDGE) out.push(w);
-  }
-  return out;
 }
 
 function containing(list, t, edge, startKey, endKey) {
@@ -114,7 +97,7 @@ export async function reviewCut(input = {}) {
     return issue;
   };
   const script = [];
-  const scripted = new Map(); // one entry per take and line: a take split into pieces still says one line
+  const pieces = [];
 
   for (const it of items) {
     const n = it.index + 1;
@@ -122,28 +105,17 @@ export async function reviewCut(input = {}) {
     else if (it.dur < SHORT_SEC) add('info', 'SHORT_CLIP', it, it.start, `只有 ${round(it.dur)}s，确认是否有意为之`);
 
     // What ob_inspect already found in this take, so a flagged take cannot pass as a clean cut.
-    const qc = readTakeQc(it.absSrc);
     const heardHere = speechHeard(it.clip);
     const cached = heardHere ? readCachedTranscript(it.absSrc) : null;
-    if (qc?.verdict === 'hard_fail') {
-      const whole = it.a < 0.1 && it.b > it.sourceDuration - 0.1;
-      add(whole ? 'error' : 'warn', 'TAKE_REJECTED', it, it.start, `质检判为需重拍（${qc.codes.join('、')}）${whole ? '' : '，请确认坏段已剪掉'}`);
-    } else if (qc) {
-      const codes = qc.codes.filter(c => REVIEW_CODES.has(c) && !(c.startsWith('LINE_') && (cached || !heardHere)));
-      if (codes.length) add(codes.includes('LINE_UNHEARD') ? 'error' : 'warn', 'TAKE_FLAGGED', it, it.start, `质检提醒还没处理：${codes.join('、')}，请看联系表或听一遍`);
-    }
+    const finding = takeFinding(it, cached);
+    if (finding) add(finding.severity, finding.code, it, it.start, takeFindingText(finding));
+    pieces.push({ piece: it, transcript: cached });
 
     if (!heardHere) continue;
     const tr = cached;
     if (!tr) missing.add(it.clip.src);
     const words = tr ? tr.segments.flatMap(s => s.words || []) : [];
     const inside = tr ? wordsIn(tr, it.a, it.b) : [];
-    const line = typeof it.clip.dialogue === 'string' ? it.clip.dialogue.trim() : '';
-    if (tr && line) {
-      const key = `${it.absSrc}\n${line}`;
-      if (!scripted.has(key)) scripted.set(key, { it, line, heard: '' });
-      scripted.get(key).heard += ` ${inside.map(w => w.w).join(' ')}`;
-    }
     if (tr && !inside.length) continue; // transcribed and nothing is said here: ambience / B-roll
     const speech = await speechRangesOf(it, cacheBase);
     const jCut = Number(it.clip.audio?.jCutSec) > 0;
@@ -293,12 +265,7 @@ export async function reviewCut(input = {}) {
     if (lines.length) spoken.push({ it, lines });
   }
 
-  // The subtitle shows the script, so a wrong line would read fine and sound wrong.
-  for (const { it, line, heard } of scripted.values()) {
-    if (heard.trim() && HAN.test(line) !== HAN.test(heard)) continue; // translated subtitle
-    const { issue, lineMatch } = checkLine({ expectedLine: line }, { asr: { text: heard.trim() }, hasAudio: true });
-    if (issue) add(issue.code === 'LINE_UNHEARD' || lineMatch < LINE_WRONG ? 'error' : 'warn', issue.code, it, it.start, issue.msg);
-  }
+  for (const f of scriptedLineFindings(pieces)) add(f.severity, f.code, f.piece, f.piece.start, f.msg);
 
   // Same line kept twice (two takes), or the same footage used twice.
   for (let i = 0; i < items.length; i++) {
