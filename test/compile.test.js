@@ -182,3 +182,20 @@ test('ob_compile: 缺外貌与缺参考图每个角色只提醒一次，单次�
   const forgot = compileStoryboard({ cast: { '丙': { look: '短发', outfits: { '校服': { ref: 'c.png' } } } }, shots: [{ id: 'a', characters: ['丙'], action: '转身', line: '走。' }] });
   assert.match(forgot.warnings[0].msg, /wear 指定服装（可选：校服）/);
 });
+
+test('ob_compile: 无台词人物镜头缺 action 时合并提醒一次，有台词、空镜与非视频镜头不提醒', () => {
+  const cast = { '甲': { look: '红衣', ref: 'a.png' } };
+  const codes = shots => compileStoryboard({ cast, shots }).warnings.filter(w => w.code === 'MISSING_ACTION');
+  const silent = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, characters: ['甲'], visual: '甲翻越箱子后急转' }));
+  const found = codes(silent);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, 's0');
+  assert.match(found[0].msg, /^10 个人物镜头没写 action：s0、.*s7 等。/);
+
+  assert.deepEqual(codes([
+    { id: 'a', characters: ['甲'], visual: '甲站在箱前', action: '蹬地翻越，屈膝落地' },
+    { id: 'b', characters: ['甲'], visual: '甲看着窗外', line: '走。' },
+    { id: 'c', visual: '雨夜窄巷' },
+    { id: 'd', characters: ['甲'], visual: '甲的照片', tier: 'static_25d' }
+  ]), []);
+});

@@ -87,9 +87,9 @@ One episode moves one question forward. Cut any scene that changes neither power
 - **Dialogue**: one line does one job (attack, dodge, ask, reveal). About 15 Chinese characters or fewer. Cut lines that explain what the picture shows or what both people already know. Let people dodge questions.
 - Keep silent reaction shots of the listener.
 
-Read it once before compiling: does it start in conflict, does the turn change something, does the end leave a question, is each voice recognisable? Fix only what fails.
+Read it once first: does it start in conflict, does the turn change something, does the end leave a question, is each voice recognisable? Fix only what fails.
 
-Then call `ob_compile({shotsPath, castPath, detail:"summary"})`. Fix `errors`, `DIALOGUE_PACE` (shorten the line before lengthening the shot), `SPEAKER_*`, `OUTFIT_UNKNOWN` and `MISSING_LOOK`. `MISSING_REF` and `MISSING_FILE` are expected until the portraits and voices exist; clear them before paying for video. It cannot judge the story. Continue with `ob-nano-short-drama`.
+Then call `ob_compile({shotsPath, castPath, detail:"summary"})`. Fix `errors`, `DIALOGUE_PACE` (shorten the line before lengthening the shot), `SPEAKER_*`, `OUTFIT_UNKNOWN`, `MISSING_LOOK` and `MISSING_ACTION`. `MISSING_REF` and `MISSING_FILE` are expected until the portraits and voices exist; clear them before paying for video. It cannot judge the story. Continue with `ob-nano-short-drama`.
 
 ## 5. Series state
 

@@ -193,7 +193,7 @@ test('跨平台 host config / setup（JSON 与 Codex TOML 安全合并与备份�
   assert.ok(doc.supportedClients.includes('cindy'));
 });
 
-test('标准 MCP stdio：ob_compile 返回说话人、参考图对应关系与缺少 speaker 的告警', async t => {
+test('标准 MCP stdio：ob_compile 返回说话人、参考图对应关系与缺少 speaker、action 的告警', async t => {
   const { child } = spawnMcp();
   t.after(() => child.kill());
   const client = createNewlineClient(child);
@@ -204,11 +204,11 @@ test('标准 MCP stdio：ob_compile 返回说话人、参考图对应关系与�
     arguments: {
       targetModel: 'seedance',
       cast: { '林晚': { look: '长发', ref: 'lin.png' }, '顾沉': { look: '短发', ref: 'gu.png' } },
-      shots: [{ ...shot, id: 's1', speaker: '顾沉' }, { ...shot, id: 's2' }]
+      shots: [{ ...shot, id: 's1', speaker: '顾沉' }, { ...shot, id: 's2' }, { id: 's3', characters: ['林晚'], visual: '林晚翻过箱子' }]
     }
   });
   const { compiled, warnings } = result.structuredContent;
   assert.match(compiled[0].videoPrompt, /@图1 是林晚，@图2 是顾沉/);
   assert.match(compiled[0].videoPrompt, /顾沉口型自然清晰说出：\{签了它。\}，林晚不说话/);
-  assert.deepEqual(warnings.map(w => [w.id, w.code]), [['s2', 'SPEAKER_AMBIGUOUS']]);
+  assert.deepEqual(warnings.map(w => [w.id, w.code]), [['s2', 'SPEAKER_AMBIGUOUS'], ['s3', 'MISSING_ACTION']]);
 });

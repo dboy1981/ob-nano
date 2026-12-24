@@ -239,6 +239,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
 }
 
 const MISSING_FILES_SHOWN = 8;
+const MISSING_ACTION_SHOWN = 8;
 
 // Pictures and voices named in cast.json / scenes.json that are not on disk. Paths are relative to that
 // file; the working directory also counts. Links and platform asset ids (no extension) are not files.
@@ -398,6 +399,17 @@ export function compileStoryboard(input = {}) {
       const { id, outfits } = use.noRef;
       warnings.push({ id, code: 'MISSING_REF', msg: `角色「${name}」在镜头 ${id} 没有参考图，跨镜头容易变脸，请在 cast 补 ref${outfits.length ? `，或在镜头 wear 指定服装（可选：${outfits.join('、')}）` : ''}` });
     }
+  }
+
+  // Without action, movement written in visual also ends up in the first-frame prompt. Lines count as movement.
+  const still = normalized.filter((shot, i) => compiled[i].tier === 'i2v' && Array.isArray(shot.characters) && shot.characters.some(Boolean)
+    && !String(shot.action || '').trim() && String(shot.visual || '').trim() && !String(shot.line || '').trim()).map(shot => shot.id);
+  if (still.length) {
+    warnings.push({
+      id: still[0],
+      code: 'MISSING_ACTION',
+      msg: `${still.length} 个人物镜头没写 action：${still.slice(0, MISSING_ACTION_SHOWN).join('、')}${still.length > MISSING_ACTION_SHOWN ? ' 等' : ''}。visual 只写首帧静态画面，动作过程（发力、触地、缓冲）请写进 action`
+    });
   }
 
   // One warning for all files; while writing the script they may simply not exist yet.

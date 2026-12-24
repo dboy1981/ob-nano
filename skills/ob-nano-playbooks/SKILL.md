@@ -87,6 +87,8 @@ Follow `ob-nano-remake`: break the reference down, keep its structure or adapt i
 
 Block a shot in code, agree on it, then let a video model add the realism. Worth it when position, timing or camera path decide the shot: fights, chases, orbits, long moves, several people crossing. Skip it for close-ups, dialogue and still shots; a first frame and a prompt are enough.
 
+A video model copies the puppet's motion as faithfully as its position: stiff legs in the clay become stiff legs in the film. Let the previs decide *where and when*, and the prompt decide *how the body moves*. Keep one or two main actions per shot; chase + vault + grab + turn in 5 s is two or three shots.
+
 1. **One page per shot**, e.g. `previs/s03.html`, with Three.js beside it. Copy `three.module.js` and `three.core.js` from the `build/` folder of the `three` npm package into `previs/lib/` (OB-Nano does not bundle it). Pass the page as `htmlPath`: scripts load only from the page's own folder and its subfolders. With inline `html` there is no folder.
 
 ```html
@@ -121,8 +123,27 @@ window.__obSeek = t => {            // everything is a function of t (seconds)
 ```
 
 2. **Keep it seekable.** Compute every position from `t`. No clocks, `requestAnimationFrame` loops, `Math.random()` or state carried over from the last frame. Work in metres, give each character one flat colour, use boxes for sets, and add no text or texture.
-3. **Render:** `ob_synth({mode:"html", htmlPath:"previs/s03.html", out:"previs/s03.mp4", duration:5, resolution:"720p"})`, with `duration` and `aspect` matching the shot. `warnings` in the reply means the script or WebGL failed: fix that before looking further.
-4. **Check the riskiest moment first.** `ob_frame({mode:"times", src, times:[...], out})` at the contact, the crossing and the end of the move. Look at who is where, screen direction, headroom and whether anyone is hidden. Change the numbers, render again, and compare the same times. Then show the user before spending on generation.
-5. **Hand over.** Give the video model three things: the previs as a *motion and camera reference*, a first frame in the final look, and the `ob_compile` prompt. Attach the previs yourself; `ob_compile` does not list it in `refs`. Say what to take from each, e.g. "参考视频只用于走位、动作节奏和运镜；人物外观、材质和光线以首帧为准，不要出现灰色模型". Name which colour is which character.
-6. **If the clay look leaks through**, strengthen the first frame and that sentence, or lower the reference strength if the model has one. If the model takes no video reference, use previs frames to compose the first (and last) frame, and describe the move in words.
-7. `ob_inspect` the takes, then `ob_frame({mode:"pair", src:previs, compareSrc:take, times:[t, t]})` at the moments from step 4 to see whether the blocking held.
+3. **Limbs only when the pose is the point.** Default to the limbless capsule above: it fixes place, path and camera, and leaves the run to the video model. Add arms and legs for a kick, a grab or a vault, and then:
+   - Drive the stride by ground covered, never by time (`sin(t * freq)` makes legs spin on the spot):
+
+```js
+const STEP = 1.6;                   // metres per step: walk 0.7, jog 1.1, sprint 1.6-2
+const dist = t => {                 // metres covered so far; path(t) returns {x, z}
+  let d = 0, a = path(0);
+  for (let i = 1; i <= 120; i++) {
+    const b = path(t * i / 120);
+    d += Math.hypot(b.x - a.x, b.z - a.z);
+    a = b;
+  }
+  return d;
+};
+const swing = t => Math.sin(Math.PI * dist(t) / STEP); // left hip; the right is -swing(t)
+```
+
+   - Typical speeds: walk 1.4 m/s, jog 3, sprint 7 or more. Speed / `STEP` is steps per second: about 2 for a walk, 4-4.5 for a sprint. A 5 s sprint covers about 35 m, so build a long enough set or shorten the shot.
+   - Give moves weight: speed up into a lunge or grab with the torso leading the arm; push off fast, land with bent knees and a lower pelvis for 0.1-0.2 s, then accelerate again. One symmetric curve up and down looks like floating.
+4. **Render:** `ob_synth({mode:"html", htmlPath:"previs/s03.html", out:"previs/s03.mp4", duration:5, resolution:"720p"})`, with `duration` and `aspect` matching the shot. `warnings` in the reply means the script or WebGL failed: fix that before looking further.
+5. **Check the riskiest moment first.** `ob_frame({mode:"times", src, times:[...], out})` at the contact, the crossing and the end of the move. Look at who is where, screen direction, headroom and whether anyone is hidden. Then check the motion from the numbers in the page, because stills cannot show it: speed between path points, steps per second, no slowing down at a lunge, and hands that touch or miss as scripted. Change the numbers, render again, and compare the same times. Then show the user before spending on generation.
+6. **Hand over.** Give the video model three things: the previs as a *blocking and camera reference*, a first frame in the final look, and the `ob_compile` prompt. Attach the previs yourself; `ob_compile` does not list it in `refs`. Say what to take from each, e.g. "参考视频只用于站位、路线和运镜，不要模仿人偶的步态和姿势；人物外观、材质和光线以首帧为准，不要出现灰色模型". Name which colour is which character. Write push-off, foot contact, landing and lagging cloth in the shot's `action`.
+7. **If the clay look leaks through**, strengthen the first frame and that sentence, or lower the reference strength if the model has one. If the *puppet's gait* leaks through, go back to capsules before trying another model. If the model takes no video reference, use previs frames to compose the first (and last) frame, and describe the move in words.
+8. `ob_inspect` the takes, then `ob_frame({mode:"pair", src:previs, compareSrc:take, times:[t, t]})` at the moments from step 5 to see whether the blocking held. Watch the take at full speed for sliding feet and weightless landings: no check reports these.

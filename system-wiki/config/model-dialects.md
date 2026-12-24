@@ -17,6 +17,9 @@ updated: 2026-12-22
 - Several characters without `speaker` → `SPEAKER_AMBIGUOUS`, and no `voiceRef` is guessed.
 - `speaker: "旁白"`, or a name outside `characters`, compiles as off-screen voiceover.
 
+## Motion
+- `visual` describes the first frame and `action` the movement. `MISSING_ACTION` lists silent video shots with characters but no `action`: their whole `visual`, movement included, goes into both prompts.
+
 ## Characters and Outfits
 - `cast.<name>.look` holds what never changes. `cast.<name>.outfits.<outfit>` is `{look, ref, refs}` or a plain description, chosen per shot with `wear: {"<name>": "<outfit>"}`.
 - The outfit's look is added to the base look. Its pictures, if any, replace the base pictures.
