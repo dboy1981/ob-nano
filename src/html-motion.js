@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { locateTools } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, locateTools } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
 
 // Detect whether an HTML document defines an explicit seek hook (window.__obSeek or window.__seek).
@@ -22,11 +22,29 @@ export function shouldAnimateHtml(htmlContent, explicitAnimate) {
   return hasHtmlSeekHook(htmlContent);
 }
 
-// Pages that draw with WebGL or load ES modules need the CDP page even for a single still.
+// Pages that run scripts need the CDP page even for a single still: WebGL and ES modules only work
+// there, and it is the only way to see script errors.
 export function needsCdpPage(htmlContent) {
-  const html = String(htmlContent || '');
-  return /\bwebgl2?\b|<script[^>]*\btype\s*=\s*["']?module\b/i.test(html) || /\bTHREE\./.test(html);
+  return /<script\b/i.test(String(htmlContent || ''));
 }
+
+// One short line for an uncaught exception or console.error() event; null for anything else.
+export function pageErrorText(msg) {
+  let text = null;
+  if (msg?.method === 'Runtime.exceptionThrown') {
+    const d = msg.params?.exceptionDetails;
+    // Error descriptions carry the stack from the second line on.
+    text = String(d?.exception?.description || d?.exception?.value || d?.text || '').split(/\r?\n/)[0];
+  } else if (msg?.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+    text = (msg.params.args || []).map(a => (a.subtype === 'error'
+      ? String(a.description || '').split(/\r?\n/)[0]
+      : String(a.value ?? a.description ?? ''))).join(' ');
+  }
+  text = text?.replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, 200) : null;
+}
+
+const MAX_PAGE_ERRORS = 3;
 
 // Chrome refuses ES modules on file:// pages. Resolve a script URL to a file only when it really sits
 // inside the page's own folder, so a page can use a local Three.js without opening up the whole disk.
@@ -68,7 +86,8 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
       return [
         ...base,
         '-c:v', 'libvpx-vp9',
-        '-pix_fmt', 'yuva420p',
+        '-vf', bt709Filter('yuva420p'),
+        ...BT709_TAGS,
         '-b:v', '0',
         '-crf', '24',
         '-auto-alt-ref', '0',
@@ -81,7 +100,8 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
       ...base,
       '-c:v', 'prores_ks',
       '-profile:v', '4444',
-      '-pix_fmt', 'yuva444p10le',
+      '-vf', bt709Filter('yuva444p10le'),
+      ...BT709_TAGS,
       outPath
     ];
   }
@@ -90,7 +110,8 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
     '-f', 'lavfi', '-t', Number(duration).toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo',
     '-map', '0:v:0', '-map', '1:a:0',
     '-c:v', 'libx264',
-    '-pix_fmt', 'yuv420p',
+    '-vf', bt709Filter(),
+    ...BT709_TAGS,
     '-preset', 'veryfast',
     '-crf', '18',
     '-c:a', 'aac',
@@ -329,7 +350,7 @@ async function waitTargetLoaded(cdp, targetId, initialSessionId, { timeoutMs = 1
 // Open one HTML page in headless Chrome and hand it to run({ cdp, opts }).
 // htmlFile is loaded in place, so relative images, scripts and ES modules next to it work;
 // htmlContent goes through a temp file and has no folder of its own.
-async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline }, run) {
+async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, loadTimeoutMs = 15_000 }, run) {
   const chrome = chromeBin || locateTools().chrome;
   if (!chrome) {
     throw new NanoError('TOOL_MISSING', 'html 动效模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
@@ -358,11 +379,11 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       await cdp.send('Page.enable', {}, { sessionId });
       await cdp.send('Runtime.enable', {}, { sessionId });
 
-      let pageError = null;
+      const pageErrors = new Set();
       cdp.listeners.add(msg => {
-        if (msg.method === 'Runtime.exceptionThrown') {
-          const d = msg.params?.exceptionDetails;
-          pageError ??= String(d?.exception?.description || d?.text || '').split(/\r?\n/)[0].slice(0, 200);
+        const errorText = pageErrorText(msg);
+        if (errorText) {
+          if (pageErrors.size < MAX_PAGE_ERRORS) pageErrors.add(errorText);
         } else if (msg.method === 'Fetch.requestPaused') {
           const { requestId, request } = msg.params;
           const file = resolvePageScript(request.url, path.dirname(pageFile));
@@ -398,7 +419,7 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       }
       await cdp.send('Page.navigate', { url: pathToFileURL(pageFile).href }, { sessionId });
 
-      sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(15_000, deadline - Date.now()) });
+      sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(loadTimeoutMs, deadline - Date.now()) });
       const opts = { sessionId };
 
       // Wait briefly for web fonts (never block offline runs for more than 1.5 s).
@@ -421,11 +442,14 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
           returnByValue: true
         }, opts);
         if (hook?.result?.value !== true) {
+          const [pageError] = pageErrors;
+          pageErrors.delete(pageError);
           warnings.push(`页面没有成功定义 window.__obSeek，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
         }
       }
 
       const result = await run({ cdp, opts });
+      if (pageErrors.size) warnings.push(`页面脚本报错，画面可能不完整：${[...pageErrors].join('；')}`);
       const gl = await cdp.send('Runtime.evaluate', {
         expression: 'Boolean(window.__obWebgl && window.__obWebgl.failed && !window.__obWebgl.ok)',
         returnByValue: true
@@ -467,13 +491,13 @@ async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transpar
   return Buffer.from(shot.data, 'base64');
 }
 
-// One still of a WebGL / ES module page, for static html cards. CSS animations are left alone.
+// One still of a page that runs scripts, for static html cards. CSS animations are left alone.
 export async function captureHtmlStill({
   htmlContent, htmlFile = null, pngPath, width, height, transparent = false,
   chromeBin = null, chromeArgs = [], timeoutMs = 45_000
 }) {
   return withHtmlPage({
-    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs
+    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs, loadTimeoutMs: timeoutMs
   }, async ({ cdp, opts }) => {
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, omitBackground: transparent }, opts);
     need(shot?.data, 'Chrome 未生成截图');

@@ -9,7 +9,7 @@ import { writeVarispeedWav } from './varispeed.js';
 import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
-import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { filmFindings, scanFilm } from './film-check.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
@@ -188,8 +188,7 @@ function windowCues(cues, win) {
 
 // Every piece is converted to BT.709 so all windows carry identical colour metadata:
 // otherwise a window that starts on a BT.601-tagged source grades and concatenates differently.
-const BT709 = 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709,setsar=1';
-const BT709_TAGS = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+const BT709 = `${bt709Filter()},setsar=1`;
 
 function segmentCodecArgs(encoder, preview) {
   return [...(preview

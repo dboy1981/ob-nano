@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
@@ -679,21 +679,21 @@ export async function synthesizeLocal(input = {}) {
         if (transparent && tmpExt === '.webm') {
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1`,
-            '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', tmp
+            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva420p')}`,
+            '-c:v', 'libvpx-vp9', ...BT709_TAGS, '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', tmp
           ], { step: 'html_alpha_webm', timeoutMs: 60_000 });
         } else if (transparent) {
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1`,
-            '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', tmp
+            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva444p10le')}`,
+            '-c:v', 'prores_ks', '-profile:v', '4444', ...BT709_TAGS, tmp
           ], { step: 'html_alpha_mov', timeoutMs: 60_000 });
         } else {
           await runFfmpegWithCodecFallback(codec => [
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
             '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo',
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25`,
-            '-map', '0:v:0', '-map', '1:a:0', ...codec, '-c:a', 'aac', '-t', duration.toFixed(3), '-movflags', '+faststart', tmp
+            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25,${bt709Filter()}`,
+            '-map', '0:v:0', '-map', '1:a:0', ...codec, ...BT709_TAGS, '-c:a', 'aac', '-t', duration.toFixed(3), '-movflags', '+faststart', tmp
           ], { hwAccel: input.hwAccel ?? 'auto', step: 'html_mp4', timeoutMs: 60_000 });
         }
       });
