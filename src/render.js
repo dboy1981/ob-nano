@@ -470,22 +470,27 @@ async function mixAudioGraph(ctx, outFile) {
     master = 'amix';
   }
   const targetLufs = tl.audio?.loudnorm !== false ? Number(tl.audio?.loudnorm ?? -16) : null;
-  // Normalizing a synthetic, completely silent track can feed NaNs to the AAC encoder.
-  if ((inputs.length || mix.length > 1) && targetLufs != null && Number.isFinite(targetLufs)) {
-    parts.push(`[${master}]loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[afinal]`);
-    master = 'afinal';
-  }
+  // A purely synthetic silent track needs no loudness pass.
+  const normalize = (inputs.length || mix.length > 1) && targetLufs != null && Number.isFinite(targetLufs);
+  const run = (filter, outArgs, { quiet = true } = {}) => runFfmpeg([
+    '-nostdin', ...(quiet ? ['-v', 'error'] : ['-hide_banner']), '-y',
+    ...inputs.flatMap(inp => [...inp.extraArgs, '-i', inp.file]),
+    '-filter_complex', [...parts, `[${master}]${filter}[afinal]`].join(';'),
+    '-map', '[afinal]', '-t', totalDuration.toFixed(3), ...outArgs
+  ], { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
+  const encode = filter => run(filter, ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', outFile]);
 
-  const args = ['-nostdin', '-v', 'error', '-y'];
-  for (const inp of inputs) args.push(...inp.extraArgs, '-i', inp.file);
-  args.push(
-    '-filter_complex', parts.join(';'),
-    '-map', `[${master}]`,
-    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
-    '-t', totalDuration.toFixed(3),
-    outFile
-  );
-  await runFfmpeg(args, { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
+  if (!normalize) return void await encode('anull');
+  try {
+    await encode(`loudnorm=I=${targetLufs}:TP=-1.5:LRA=11`);
+  } catch (err) {
+    // loudnorm turns complete silence shorter than 3 s into NaNs, which the AAC encoder rejects.
+    // Only a mix that really is silent may go out without the loudness pass.
+    const { stderr } = await run('volumedetect', ['-f', 'null', '-'], { quiet: false }).catch(() => ({ stderr: '' }));
+    const peak = Number([...stderr.matchAll(/max_volume:\s*(-?[\d.]+)\s*dB/g)].at(-1)?.[1] ?? NaN);
+    if (!(peak <= -90)) throw err;
+    await encode('anull');
+  }
 }
 
 export async function renderTimeline(input = {}, { finish = false } = {}) {

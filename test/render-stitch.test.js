@@ -103,6 +103,29 @@ test('ob_render：同一渲染段内硬切与叠化任意交错，画面顺序�
   assert.ok(isGreen(await rgbAt(b2.outputPath, 5.4, 400, 200)));
 });
 
+test('ob_render（stdio MCP）：只有静音音轨的短片正常出片，有声短片仍做响度标准化', async t => {
+  const dir = workspace(t);
+  const clip = (name, audio) => runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:size=320x180:rate=30:duration=2',
+    '-f', 'lavfi', '-i', audio, '-t', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(dir, name)]);
+  await clip('静音 #1.mp4', 'anullsrc=r=48000:cl=stereo');
+  await clip('tone.mp4', 'sine=frequency=440:sample_rate=48000,volume=0.1');
+  const render = async (name, clips) => {
+    const timelinePath = path.join(dir, `${name}.json`);
+    fs.writeFileSync(timelinePath, JSON.stringify({
+      output: { path: `${name}.mp4`, aspect: '16:9', resolution: '540p', fps: 24, hwAccel: 'none' }, clips, subtitles: { mode: 'none' }
+    }));
+    const res = await callOverStdio('ob_render', { timelinePath });
+    assert.ok(!res.isError, `${name}: ${JSON.stringify(res)}`);
+    const { stderr } = await runFfmpeg(['-nostdin', '-hide_banner', '-i', path.join(dir, `${name}.mp4`), '-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-']);
+    return Number(stderr.match(/max_volume:\s*(-?[\d.]+)/)[1]);
+  };
+  const silent = { src: '静音 #1.mp4', trim: [0, 1] };
+  assert.ok(await render('silent-one', [silent]) <= -90);
+  assert.ok(await render('silent-two', [silent, { ...silent, trim: [1, 2] }]) <= -90);
+  // The 0.1 tone peaks near -38 dBFS; the loudness pass lifts it well above that.
+  assert.ok(await render('loud', [{ src: 'tone.mp4', trim: [0, 2] }]) > -25);
+});
+
 test('ob_render（stdio MCP）：图片叠加在 start–end 内一直显示，视频叠加播完即止', async t => {
   const dir = workspace(t);
   await solid(path.join(dir, 'bg.mp4'), 'blue', 4);
