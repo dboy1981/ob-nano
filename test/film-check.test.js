@@ -8,7 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { probeMedia, runFfmpeg } from '../src/ffmpeg.js';
 import { filmFindings } from '../src/film-check.js';
-import { lumaChanges, midFaults } from '../src/inspect.js';
+import { lumaChanges, midFaults, splitSilences } from '../src/inspect.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ob-nano.js');
 
@@ -48,6 +48,29 @@ test('亮度变化：一次硬切、一次渐变、一次闪光不算频闪，�
   assert.ok(lumaChanges(at(72, i => (i % 2 ? 200 : 30))).strobe, '逐帧闪烁');
   assert.ok(lumaChanges(at(72, i => (Math.floor(i / 6) % 2 ? 200 : 30))).strobe);
   assert.equal(lumaChanges([]).strobe, null);
+});
+
+test('断声与普通停顿：新旧 FFmpeg 的日志写法都能分开，与先后顺序无关', () => {
+  const log = (pause, gap) => [
+    `[${pause}] silence_start: 0.5`, `[${pause}] silence_end: 0.9 | silence_duration: 0.4`,
+    `[${pause}] silence_start: 1.02168`, `[${gap}] silence_start: 1.02179`,
+    `[${gap}] silence_end: 4.01542 | silence_duration: 2.99363`, `frame=  96 fps=0.0\r[${pause}] silence_end: 4.0171 | silence_duration: 2.99542`
+  ];
+  const expected = { pauses: [[0.5, 0.9], [1.022, 4.017]], gaps: [[1.022, 4.015]] };
+  for (const [pause, gap] of [
+    ['silencedetect @ 0x142804bc0', 'silencedetect @ 0x142804750'],                 // 6.1
+    ['Parsed_silencedetect_0 @ 0x156f19ef0', 'Parsed_silencedetect_1 @ 0x156f19fa0'], // 9.1
+    ['silencedetect @ 000001f2a4b0c140', 'silencedetect @ 000001f2a4b0c980']          // Windows
+  ]) {
+    assert.deepEqual(splitSilences(log(pause, gap).join('\n'), 5), expected);
+    assert.deepEqual(splitSilences(log(pause, gap).join('\r\n'), 5), expected);
+  }
+  // The strict filter may speak first.
+  assert.deepEqual(splitSilences(['[a @ 1] silence_start: 1.1', '[b @ 2] silence_start: 1', '[a @ 1] silence_end: 3 | silence_duration: 1.9', '[b @ 2] silence_end: 3 | silence_duration: 2'].join('\n'), 5),
+    { pauses: [[1, 3]], gaps: [[1.1, 3]] });
+  assert.deepEqual(splitSilences('[a @ 1] silence_start: 1\n[a @ 1] silence_end: 1.5 | silence_duration: 0.5', 5), { pauses: [[1, 1.5]], gaps: [] }, '只有普通停顿');
+  assert.deepEqual(splitSilences('[a @ 1] silence_start: 2\n[b @ 2] silence_start: 2.1', 5), { pauses: [[2, 5]], gaps: [[2.1, 5]] }, '一直静音到结尾');
+  assert.deepEqual(splitSilences('', 5), { pauses: [], gaps: [] });
 });
 
 test('成片复查只报时间线没要求的问题', () => {

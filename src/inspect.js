@@ -35,6 +35,21 @@ function sumIntervals(intervals) {
   return intervals.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0);
 }
 
+// Two silencedetect filters share one log: quiet pauses (-40 dB) and sound that is really gone (-60 dB, longer).
+// Older FFmpeg (6.1 on Ubuntu 24.04) does not print filter labels, so lines are grouped by their "[name @ address]".
+// Whatever the strict filter reports, the loose one reports too: the group with less silence is the strict one.
+export function splitSilences(stderr, totalDur) {
+  const logs = new Map();
+  for (const line of String(stderr || '').split(/\r?\n/)) {
+    const by = /\[([^[\]]+)\]\s*silence_(?:start|end):/.exec(line)?.[1];
+    if (by) logs.set(by, `${logs.get(by) || ''}${line}\n`);
+  }
+  const [pauses = [], gaps = []] = [...logs.values()]
+    .map(log => parseIntervals(log, /silence_start:\s*(-?[\d.]+)/, /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/, totalDur))
+    .sort((a, b) => sumIntervals(b) - sumIntervals(a));
+  return { pauses, gaps };
+}
+
 const BLACK_GAP_SEC = 0.4;
 const FREEZE_GAP_SEC = 1;
 const SOUND_GAP_SEC = 1.5;
@@ -91,8 +106,8 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     ...(film ? [] : ['scale=240:-2']),
     'format=yuv420p', 'signalstats', 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-'
   ].join(',');
-  // "gap" finds sound that is really gone; the first detector also counts quiet pauses.
-  const af = info.audio ? `silencedetect=n=-40dB:d=0.30,silencedetect@gap=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet` : null;
+  // Quiet pauses, then sound that is really gone; splitSilences tells them apart.
+  const af = info.audio ? `silencedetect=n=-40dB:d=0.30,silencedetect=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet` : null;
   const args = ['-nostdin', '-hide_banner', ...(film ? ['-xerror'] : []), '-i', file, '-vf', vf];
   if (af) args.push('-af', af);
   else args.push('-an');
@@ -109,17 +124,12 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     decodeError = err.message;
   }
 
-  const lines = stderr.split(/\r?\n/);
-  const gapLog = lines.filter(l => l.includes('silencedetect@gap')).join('\n');
-  const mainLog = lines.filter(l => !l.includes('silencedetect@gap')).join('\n');
-  const silences = log => (info.audio
-    ? parseIntervals(log, /silence_start:\s*(-?[\d.]+)/, /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/, dur)
-    : []);
-  const blackIntervals = parseIntervals(mainLog, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
-  const freezeIntervals = parseIntervals(mainLog, /freeze_start:\s*([\d.]+)/, /freeze_end:\s*([\d.]+)/, dur);
+  const { pauses, gaps } = splitSilences(stderr, dur);
+  const blackIntervals = parseIntervals(stderr, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
+  const freezeIntervals = parseIntervals(stderr, /freeze_start:\s*([\d.]+)/, /freeze_end:\s*([\d.]+)/, dur);
 
   let lufs = null;
-  const lufsMatches = [...mainLog.matchAll(/I:\s*(-?[\d.]+)\s*LUFS/g)];
+  const lufsMatches = [...stderr.matchAll(/I:\s*(-?[\d.]+)\s*LUFS/g)];
   if (lufsMatches.length) {
     const val = Number(lufsMatches.at(-1)[1]);
     if (Number.isFinite(val)) lufs = Math.round(val * 10) / 10;
@@ -142,8 +152,8 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
     freezeIntervals,
-    silenceIntervals: silences(mainLog),
-    soundGaps: silences(gapLog),
+    silenceIntervals: pauses,
+    soundGaps: gaps,
     lufs,
     maxLumaJump: luma.maxJump,
     lumaJumps: luma.jumps,
