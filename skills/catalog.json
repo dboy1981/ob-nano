@@ -10,6 +10,11 @@
     "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, raw-footage triage, 3D clay previs."
   },
   {
+    "dir": "ob-nano-ppt",
+    "name": "ob-nano-ppt",
+    "description": "Build editable .pptx decks, interactive .html slides, and narrated .mp4 / timeline.json presentation videos for both general business/work reporting and film/short-drama pitches & storyboards."
+  },
+  {
     "dir": "ob-nano-remake",
     "name": "ob-nano-remake",
     "description": "Break down a reference video and remake it: keep its structure with new content, or adapt the idea to a new topic. Optionally reads a rea-video VIDEO.md breakdown."

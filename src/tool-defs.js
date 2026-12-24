@@ -19,10 +19,10 @@ const reply = properties => ({ type: 'object', properties });
 const hints = (destructiveHint, idempotentHint, openWorldHint = false) =>
   ({ readOnlyHint: false, destructiveHint, idempotentHint, openWorldHint });
 
-const budgetPath = str('Path of a usage budget file containing e.g. {"run":"ep01","maxCalls":12}; the size of this call is logged under .ob-cache next to it');
+const budgetPath = str('Usage budget JSON path, e.g. {"run":"ep01","maxCalls":12}; logs call size under .ob-cache');
 const detail = oneOf(['full', 'summary', 'handoff', 'compact'],
-  'Reply form: full (default); summary = counts + reportPath; compact = size-limited rows; handoff = summary + handoffPath for a new session');
-const maxBytes = int('Reply limit for detail=compact, 1024-65536 (default 4096)');
+  'Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)');
+const maxBytes = int('Reply byte cap for compact, 1024-65536 (default 4096)');
 const brief = { ...str('Goal and open issues to store in a handoff'), maxLength: 480 };
 
 const reportPath = str('Saved full result; page it with ob_compile');
@@ -272,34 +272,37 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_synth',
-    title: 'Create clips, voice and sound',
-    description: 'Create a clip or sound locally without a paid video model:\n' +
+    title: 'Create clips, PPT, voice and sound',
+    description: 'Create clips, PPT decks or sound locally without a paid video model:\n' +
       '- 25d: camera move over image. animatic: slideshow (slides).\n' +
       '- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n' +
-      '- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\n' +
-      'To repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.',
+      '- ppt: editable .pptx, .html deck, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n' +
+      '- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\n' +
+      'Repair clips with ob_fix; assemble with ob_render. Existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
-        mode: oneOf(['25d', 'html', 'animatic', 'tts', 'score', 'sfx'], 'What to create'),
-        out: str('Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts shotsPath batch'),
+        mode: oneOf(['25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'], 'What to create'),
+        out: str('Output file (.mp4/.mov/.webm/.pptx/.html/.json/.wav/.m4a/.mp3), or folder for tts batch'),
         image: str('25d: source image'),
         audio: str('25d: sound to add'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
-        duration: num('Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)'),
-        fps: int('25d/html: 12-60 (default 24)'),
-        aspect: oneOf(['9:16', '16:9', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16)'),
+        duration: num('Seconds: 25d/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180'),
+        fps: int('25d/html/ppt: 12-60 (default 24)'),
+        aspect: oneOf(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16; ppt 16:9)'),
         resolution: oneOf(['720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
         html: str('html: page source'),
-        htmlPath: str('html: page file; may use files in its folder'),
+        htmlPath: str('html: page file; may use sibling files'),
         transparent: bool('html: alpha (.mov ProRes 4444 or .webm VP9)'),
         animate: bool('html: frame-by-frame motion (auto on with __obSeek)'),
-        slides: list('animatic: [{image, audio, duration (0.5-20 s, default 3)}]', 'object'),
-        text: str('tts: text, one sentence per line for per-line timings (max 200 lines)'),
-        shotsPath: str('tts: shots.json, to dub every shot'),
-        castPath: str('tts: cast.json mapping speaker -> ttsVoice/voice'),
-        voice: str('tts: default voice, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
+        slides: list('animatic: [{image, audio, duration (0.5-20 s)}]', 'object'),
+        deckPath: str('ppt: deck.json, shots.json, or .pptx'),
+        deck: obj('ppt: inline {title, theme, aspect, slides:[...]}'),
+        text: str('tts: text, one sentence per line (max 200)'),
+        shotsPath: str('tts/ppt: shots.json for batch dubs or storyboard deck'),
+        castPath: str('tts/ppt: cast.json for voices or cast sheet'),
+        voice: str('tts/ppt: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
         sfxKind: oneOf(['heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
@@ -308,12 +311,14 @@ export const TOOLS = Object.freeze([
     },
     outputSchema: reply({
       mode: str('Mode performed'),
+      format: str('ppt: pptx, html, mp4 or timeline'),
       out: str('File written'),
+      slideCount: int('animatic/ppt: slide count'),
       duration: num('Length in seconds'),
-      res: str('Video size, e.g. 1080x1920'),
-      engine: str('tts: engine used'),
-      warnings: list('html: script or WebGL failed', 'string'),
-      segments: list('tts: [start, end] seconds per line of text')
+      res: str('Canvas size, e.g. 1920x1080'),
+      engine: str('tts/ppt: TTS engine used'),
+      warnings: list('html/ppt: non-fatal warnings', 'string'),
+      segments: list('tts: [start, end] seconds per line')
     }),
     annotations: hints(true, true, true)
   },

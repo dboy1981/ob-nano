@@ -1,16 +1,19 @@
 // ob_synth: Zero-video-API local synthesis (2.5D motion, headless HTML motion, animatic, offline TTS, procedural score & SFX).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
+import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckHtml, renderSlideHtml } from './pptx.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { loadShots } from './takes.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
   const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
   if (aspect === '16:9') return { width: Math.round(shortSide * 16 / 9), height: shortSide };
+  if (aspect === '4:3') return { width: Math.round(shortSide * 4 / 3 / 2) * 2, height: shortSide };
   if (aspect === '21:9') return { width: Math.round(shortSide * 21 / 9 / 2) * 2, height: shortSide };
   if (aspect === '1:1') return { width: shortSide, height: shortSide };
   if (aspect === '4:5') return { width: shortSide, height: Math.round(shortSide * 5 / 4 / 2) * 2 };
@@ -131,12 +134,361 @@ async function joinLines(files, dir) {
   return { file: path.join(dir, file), segments };
 }
 
+function readOptionalCast(castPath, baseDir) {
+  const candidates = castPath
+    ? [resolveSafePath(castPath, { cwd: baseDir, mustExist: true })]
+    : [path.join(baseDir, 'cast.json'), path.join(path.dirname(baseDir), 'cast.json')];
+  for (const cf of candidates) {
+    if (!fs.existsSync(cf)) continue;
+    try {
+      const raw = readJsonFile(cf);
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return { path: cf, data: raw };
+      }
+    } catch {}
+  }
+  return { path: null, data: null };
+}
+
+function collectDeckImageRefs(deck) {
+  const refs = [];
+  const push = v => {
+    if (!v) return;
+    const s = typeof v === 'object' ? (v.src || v.path) : v;
+    if (typeof s === 'string' && s.trim() && !/^(data:|https?:)/i.test(s.trim())) refs.push(s.trim());
+  };
+  for (const s of (deck.slides || [])) {
+    push(s.image);
+    for (const it of (s.images || [])) push(it);
+    for (const c of (s.cards || [])) push(c?.image);
+    push(s.left?.image);
+    push(s.right?.image);
+    for (const col of (s.columns || [])) push(col?.image);
+  }
+  return refs;
+}
+
+async function synthPptDeck(input, out) {
+  const ext = path.extname(out).toLowerCase();
+  const validExts = ['.pptx', '.html', '.htm', '.mp4', '.json'];
+  need(validExts.includes(ext), `ppt 模式输出扩展名须为 ${validExts.join(' / ')}`);
+
+  const inputPaths = [];
+  let baseDir = process.cwd();
+  let rawDeck = null;
+  let cleanupDir = null;
+
+  try {
+    if (input.deck && typeof input.deck === 'object') {
+      rawDeck = input.deck;
+    } else if (input.deckPath) {
+      const srcPath = resolveSafePath(input.deckPath, { mustExist: true });
+      inputPaths.push(srcPath);
+      baseDir = path.dirname(srcPath);
+      const srcExt = path.extname(srcPath).toLowerCase();
+      if (srcExt === '.pptx') {
+        cleanupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-ppt-in-'));
+        rawDeck = parsePptxBuffer(fs.readFileSync(srcPath), { extractMediaDir: cleanupDir });
+      } else {
+        const parsed = readJsonFile(srcPath);
+        if (Array.isArray(parsed) || (parsed && Array.isArray(parsed.shots) && !Array.isArray(parsed.slides))) {
+          const cast = readOptionalCast(input.castPath, baseDir);
+          if (cast.path) inputPaths.push(cast.path);
+          rawDeck = deckFromShots(parsed, cast.data, { aspect: input.aspect });
+        } else {
+          rawDeck = parsed;
+        }
+      }
+    } else if (input.shotsPath) {
+      const shotsFile = resolveSafePath(input.shotsPath, { mustExist: true });
+      inputPaths.push(shotsFile);
+      baseDir = path.dirname(shotsFile);
+      const parsed = readJsonFile(shotsFile);
+      const cast = readOptionalCast(input.castPath, baseDir);
+      if (cast.path) inputPaths.push(cast.path);
+      rawDeck = deckFromShots(parsed, cast.data, { aspect: input.aspect });
+    } else {
+      need(false, 'ppt 模式需要提供 deck、deckPath（deck.json / shots.json / .pptx）或 shotsPath');
+    }
+
+    const mergedDeck = {
+      ...rawDeck,
+      ...(input.aspect ? { aspect: input.aspect } : {}),
+      ...(Number(input.duration) > 0 ? { defaultDuration: Number(input.duration) } : {})
+    };
+    let deck;
+    try {
+      deck = normalizeDeck(mergedDeck);
+    } catch (err) {
+      throw new NanoError('INVALID', err.message);
+    }
+
+    const extraRoots = cleanupDir ? [cleanupDir] : [];
+    const resolveImage = (imgStr, dir) => resolveSafePath(imgStr, { cwd: dir || baseDir, extraAllowedRoots: extraRoots });
+    for (const ref of collectDeckImageRefs(deck)) {
+      inputPaths.push(resolveImage(ref, baseDir));
+    }
+    assertDistinctOutput(out, inputPaths);
+
+    if (ext === '.pptx') {
+      const built = buildPptxBuffer(deck, { baseDir, resolveImage });
+      const tmp = tempOutputSibling(out, '.pptx');
+      try {
+        fs.writeFileSync(tmp, built.buffer);
+        commitTempOutput(tmp, out);
+      } catch (err) {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        throw err;
+      }
+      return {
+        mode: 'ppt',
+        format: 'pptx',
+        out,
+        slideCount: built.slideCount,
+        res: `${deck.aspectInfo.pxW}x${deck.aspectInfo.pxH}`,
+        ...(built.warnings.length ? { warnings: built.warnings } : {})
+      };
+    }
+
+    if (ext === '.html' || ext === '.htm') {
+      const html = renderDeckHtml(deck, { baseDir, embedImages: true, resolveImage });
+      const tmp = tempOutputSibling(out, ext);
+      try {
+        fs.writeFileSync(tmp, html, 'utf8');
+        commitTempOutput(tmp, out);
+      } catch (err) {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        throw err;
+      }
+      return {
+        mode: 'ppt',
+        format: 'html',
+        out,
+        slideCount: deck.slides.length,
+        res: `${deck.aspectInfo.pxW}x${deck.aspectInfo.pxH}`
+      };
+    }
+
+    // Video (.mp4) or editable timeline (.json)
+    const tools = locateTools();
+    const fps = Math.max(12, Math.min(30, Number(input.fps) || 24));
+    const { width, height } = resolveCanvasSize(deck.aspect || '16:9', input.resolution || '1080p');
+    const warnings = [];
+    const wantNarration = rawDeck.narrate !== false && deck.slides.some(s => s.notes);
+    let ttsEngine = null;
+    if (wantNarration) {
+      try {
+        ttsEngine = pickTtsEngine({ voice: input.voice }, tools);
+      } catch (err) {
+        if (input.voice) throw err;
+        warnings.push('未检测到可用 TTS，已按默认时长静默生成幻灯片视频');
+      }
+    }
+    if (!tools.chrome) {
+      warnings.push('未检测到 Chrome，已回退 FFmpeg 基础画布渲染');
+    }
+
+    const renderSlideToPng = async (slideIdx, dir) => {
+      const pngFile = path.join(dir, `slide_${String(slideIdx + 1).padStart(2, '0')}.png`);
+      if (tools.chrome) {
+        const htmlFile = path.join(dir, `slide_${String(slideIdx + 1).padStart(2, '0')}.html`);
+        fs.writeFileSync(htmlFile, renderSlideHtml(deck, slideIdx, { baseDir, width, height, resolveImage }), 'utf8');
+        await runBinary(tools.chrome, [
+          '--headless=new',
+          '--disable-gpu',
+          '--hide-scrollbars',
+          `--window-size=${width},${height}`,
+          `--screenshot=${pngFile}`,
+          pathToFileURL(htmlFile).href
+        ], { step: 'ppt_chrome_slide', timeoutMs: 45_000 });
+        need(fs.existsSync(pngFile), `Chrome 未生成第 ${slideIdx + 1} 页截图`);
+        return pngFile;
+      }
+      // Headless fallback without Chrome: themed canvas (or primary slide image scaled onto themed canvas).
+      const bgHex = '0x' + String(deck.slides[slideIdx].bg || deck.theme.bg).replace(/^#/, '');
+      const slideImgRef = deck.slides[slideIdx].image || deck.slides[slideIdx].images?.[0]?.src || deck.slides[slideIdx].images?.[0];
+      const slideImgPath = slideImgRef ? resolveImage(typeof slideImgRef === 'object' ? slideImgRef.src : slideImgRef, baseDir) : null;
+      if (slideImgPath && fs.existsSync(slideImgPath)) {
+        const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:${bgHex}`;
+        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', slideImgPath, '-vf', vf, '-frames:v', '1', pngFile],
+          { step: 'ppt_fallback_img', timeoutMs: 30_000 });
+      } else {
+        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${bgHex}:s=${width}x${height}:d=0.1`, '-frames:v', '1', pngFile],
+          { step: 'ppt_fallback_bg', timeoutMs: 30_000 });
+      }
+      return pngFile;
+    };
+
+    const synthSlideAudio = async (notes, dir, idx) => {
+      if (!ttsEngine || !notes) return null;
+      const lines = notes.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(0, 40);
+      if (!lines.length) return null;
+      let rawAudio;
+      if (ttsEngine === 'kokoro') {
+        const v = input.voice || defaultKokoroVoice(notes);
+        rawAudio = (await kokoroSpeak({ python: tools.kokoro, lines, voice: v, pause: TTS_PAUSE, dir })).file;
+      } else {
+        const files = [];
+        for (let k = 0; k < lines.length; k++) {
+          files.push(await speakLine(ttsEngine, tools, lines[k], input.voice, dir, idx * 100 + k));
+        }
+        rawAudio = files.length === 1 ? files[0] : (await joinLines(files, dir)).file;
+      }
+      const norm = path.join(dir, `voice_${String(idx + 1).padStart(2, '0')}.wav`);
+      await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', norm],
+        { step: 'ppt_tts_norm', timeoutMs: 60_000 });
+      const info = await probeMedia(norm);
+      return { file: norm, duration: info.audio?.duration || info.duration || 0 };
+    };
+
+    if (ext === '.json') {
+      const outDir = path.dirname(out);
+      const stem = path.basename(out, ext);
+      const assetsFolderName = `${stem}_slides`;
+      const assetsDir = path.join(outDir, assetsFolderName);
+      fs.mkdirSync(assetsDir, { recursive: true });
+      const timelineClips = [];
+      let totalDuration = 0;
+
+      await withTempDir('ppt_timeline', async dir => {
+        for (let i = 0; i < deck.slides.length; i++) {
+          const slide = deck.slides[i];
+          const num = String(i + 1).padStart(2, '0');
+          const png = await renderSlideToPng(i, dir);
+          const voiceRes = await synthSlideAudio(slide.notes, dir, i);
+          const dur = Number(Math.max(
+            slide.duration || deck.defaultDuration,
+            voiceRes ? voiceRes.duration + 0.6 : 0
+          ).toFixed(3));
+          const clipName = `slide_${num}.mp4`;
+          const clipOut = path.join(assetsDir, clipName);
+          const tmpClip = tempOutputSibling(clipOut, '.mp4');
+          const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,fps=${fps}`;
+          try {
+            await runFfmpegWithCodecFallback(codec => {
+              const args = ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', dur.toFixed(3), '-i', path.basename(png)];
+              if (voiceRes) {
+                args.push('-i', path.basename(voiceRes.file));
+                args.push('-filter_complex', `[0:v]${vf}[v];[1:a]adelay=250|250,apad=whole_dur=${dur.toFixed(3)}[a]`, '-map', '[v]', '-map', '[a]');
+              } else {
+                // Gentle room tone prevents loudnorm NaNs in downstream ob_render audio mix.
+                args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${dur.toFixed(3)}`, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0');
+              }
+              args.push(...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), '-movflags', '+faststart', tmpClip);
+              return args;
+            }, { hwAccel: input.hwAccel ?? 'auto', step: 'ppt_timeline_clip', timeoutMs: 60_000, cwd: dir });
+            commitTempOutput(tmpClip, clipOut);
+          } catch (err) {
+            try { fs.rmSync(tmpClip, { force: true }); } catch {}
+            throw err;
+          }
+          totalDuration += dur;
+          timelineClips.push({
+            id: `slide_${num}`,
+            src: `${assetsFolderName}/${clipName}`,
+            ...(slide.title ? { note: slide.title } : {}),
+            ...(slide.notes ? { dialogue: slide.notes } : { dialogue: '' }),
+            ...(i > 0 ? { transitionIn: { type: slide.transition || 'dissolve', duration: Math.min(0.35, Number((dur * 0.25).toFixed(2))) } } : {})
+          });
+        }
+      });
+
+      const timeline = {
+        output: {
+          path: `${stem}.mp4`,
+          aspect: deck.aspect,
+          resolution: input.resolution || '1080p',
+          fps,
+          fit: 'contain'
+        },
+        clips: timelineClips,
+        subtitles: { mode: deck.slides.some(s => s.notes) ? 'burn_in' : 'none' }
+      };
+      const tmpJson = tempOutputSibling(out, '.json');
+      try {
+        fs.writeFileSync(tmpJson, JSON.stringify(timeline, null, 2) + '\n', 'utf8');
+        commitTempOutput(tmpJson, out);
+      } catch (err) {
+        try { fs.rmSync(tmpJson, { force: true }); } catch {}
+        throw err;
+      }
+      return {
+        mode: 'ppt',
+        format: 'timeline',
+        out,
+        slideCount: deck.slides.length,
+        duration: Number(totalDuration.toFixed(3)),
+        res: `${width}x${height}`,
+        ...(ttsEngine ? { engine: ttsEngine } : {}),
+        ...(warnings.length ? { warnings } : {})
+      };
+    }
+
+    // Direct .mp4 output
+    const tmp = tempOutputSibling(out, '.mp4');
+    try {
+      await withTempDir('ppt_mp4', async dir => {
+        const parts = [];
+        for (let i = 0; i < deck.slides.length; i++) {
+          const slide = deck.slides[i];
+          const png = await renderSlideToPng(i, dir);
+          const voiceRes = await synthSlideAudio(slide.notes, dir, i);
+          const dur = Number(Math.max(
+            slide.duration || deck.defaultDuration,
+            voiceRes ? voiceRes.duration + 0.6 : 0
+          ).toFixed(3));
+          const partName = `part_${String(i + 1).padStart(2, '0')}.mp4`;
+          const fadeOutStart = Math.max(0, dur - 0.2).toFixed(3);
+          const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,fps=${fps},fade=t=in:st=0:d=0.2,fade=t=out:st=${fadeOutStart}:d=0.2`;
+          await runFfmpegWithCodecFallback(codec => {
+            const args = ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', dur.toFixed(3), '-i', path.basename(png)];
+            if (voiceRes) {
+              args.push('-i', path.basename(voiceRes.file));
+              args.push('-filter_complex', `[0:v]${vf}[v];[1:a]adelay=250|250,apad=whole_dur=${dur.toFixed(3)}[a]`, '-map', '[v]', '-map', '[a]');
+            } else {
+              args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${dur.toFixed(3)}`, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0');
+            }
+            args.push(...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), partName);
+            return args;
+          }, { hwAccel: input.hwAccel ?? 'auto', step: 'ppt_mp4_slide', timeoutMs: 60_000, cwd: dir });
+          parts.push(path.join(dir, partName));
+        }
+        const listFile = path.join(dir, 'list.txt');
+        writeConcatList(listFile, parts);
+        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', tmp],
+          { step: 'ppt_mp4_concat', timeoutMs: 60_000, cwd: dir });
+      });
+      commitTempOutput(tmp, out);
+      const outInfo = await probeMedia(out);
+      return {
+        mode: 'ppt',
+        format: 'mp4',
+        out,
+        slideCount: deck.slides.length,
+        duration: Number((outInfo.duration || 0).toFixed(3)),
+        res: `${width}x${height}`,
+        ...(ttsEngine ? { engine: ttsEngine } : {}),
+        ...(warnings.length ? { warnings } : {})
+      };
+    } catch (err) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      throw err;
+    }
+  } finally {
+    if (cleanupDir) {
+      try { fs.rmSync(cleanupDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
 export async function synthesizeLocal(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['25d', 'html', 'animatic', 'tts', 'score', 'sfx'];
+  const valid = ['25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   need(input.out, 'out 输出路径必填');
   const out = resolveSafePath(input.out);
+
+  if (mode === 'ppt') return synthPptDeck(input, out);
 
   if (mode === '25d') {
     need(input.image, '25d 模式需要 image 输入路径');

@@ -40,7 +40,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/频闪/冻帧/断声/爆音/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图（可用 `crop` 放大同一区域，改动没生效时会提醒）、切点微切片与整集角色比脸总检图 `cast_sheet`；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
-| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音）、程序化配乐与音效 |
+| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音）、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
 ## 长视频制作与精简回执
@@ -123,7 +123,7 @@ OB-Nano 不生成画面，也不从链接下载视频：镜头由 Agent 平台�
 | DeepSeek Harness | 把[插件 ZIP](https://github.com/dboy1981/ob-nano/releases/latest) 解压到一个长期保留的文件夹，在**插件 → 添加插件 → 安装第三方插件**中选择包含 `package.json` 的 `dsh-plugin-ob-nano` 文件夹并启用。 |
 | 其他 MCP 客户端（Claude Code、Codex、Cursor、Antigravity、OpenCode 等） | 运行 `npx skills add dboy1981/ob-nano --skill ob-nano-setup` 装上安装向导 Skill，然后让 Agent 帮你安装并连接 OB-Nano；也可以[手动通过 stdio 连接](#手动通过-stdio-连接)。 |
 
-`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上短剧制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，以及口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`，写短剧故事、人设与台词的 `ob-nano-screenwriting`，和复刻参考视频的 `ob-nano-remake`），运行 `npx skills add dboy1981/ob-nano`。
+`ob-nano-setup` 会检查 Node.js 与 FFmpeg、把 OB-Nano 克隆到 `~/.ob-nano/app`、运行 `host doctor`、为你的客户端注册 MCP 服务（写入前先备份原配置），并提示何时需要重启；更新与卸载也由它处理。想同时装上制作流程类 Skill（含完整 `timeline.json` 参数手册 `ob-nano-timeline`，口播精剪、卡点混剪、多机位访谈、横转竖、产品宣传片、配音的成套流程 `ob-nano-playbooks`，通用商业/工作汇报与影视提案 PPT 流程 `ob-nano-ppt`，写短剧故事、人设与台词的 `ob-nano-screenwriting`，和复刻参考视频的 `ob-nano-remake`），运行 `npx skills add dboy1981/ob-nano`。
 
 ### 手动通过 stdio 连接
 

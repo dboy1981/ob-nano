@@ -28,7 +28,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           }
         }
       }
@@ -41,7 +41,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "action": {
             "enum": [
@@ -158,7 +158,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "detail": {
             "enum": [
@@ -167,11 +167,11 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply form: full (default); summary = counts + reportPath; compact = size-limited rows; handoff = summary + handoffPath for a new session"
+            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply limit for detail=compact, 1024-65536 (default 4096)"
+            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
           },
           "brief": {
             "type": "string",
@@ -274,7 +274,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "detail": {
             "enum": [
@@ -283,11 +283,11 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply form: full (default); summary = counts + reportPath; compact = size-limited rows; handoff = summary + handoffPath for a new session"
+            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply limit for detail=compact, 1024-65536 (default 4096)"
+            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
           },
           "brief": {
             "type": "string",
@@ -344,7 +344,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "detail": {
             "enum": [
@@ -355,7 +355,7 @@
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply limit for detail=compact, 1024-65536 (default 4096)"
+            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
           },
           "mode": {
             "enum": [
@@ -443,7 +443,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "src": {
             "type": "string",
@@ -525,19 +525,20 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create a clip or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\nTo repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.",
+      "description": "Create clips, PPT decks or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- ppt: editable .pptx, .html deck, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\nRepair clips with ob_fix; assemble with ob_render. Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "mode": {
             "enum": [
               "25d",
               "html",
               "animatic",
+              "ppt",
               "tts",
               "score",
               "sfx"
@@ -546,7 +547,7 @@
           },
           "out": {
             "type": "string",
-            "description": "Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts shotsPath batch"
+            "description": "Output file (.mp4/.mov/.webm/.pptx/.html/.json/.wav/.m4a/.mp3), or folder for tts batch"
           },
           "image": {
             "type": "string",
@@ -569,21 +570,22 @@
           },
           "duration": {
             "type": "number",
-            "description": "Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)"
+            "description": "Seconds: 25d/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180"
           },
           "fps": {
             "type": "integer",
-            "description": "25d/html: 12-60 (default 24)"
+            "description": "25d/html/ppt: 12-60 (default 24)"
           },
           "aspect": {
             "enum": [
               "9:16",
               "16:9",
+              "4:3",
               "21:9",
               "1:1",
               "4:5"
             ],
-            "description": "Frame shape (default 9:16)"
+            "description": "Frame shape (default 9:16; ppt 16:9)"
           },
           "resolution": {
             "enum": [
@@ -598,7 +600,7 @@
           },
           "htmlPath": {
             "type": "string",
-            "description": "html: page file; may use files in its folder"
+            "description": "html: page file; may use sibling files"
           },
           "transparent": {
             "type": "boolean",
@@ -613,23 +615,31 @@
             "items": {
               "type": "object"
             },
-            "description": "animatic: [{image, audio, duration (0.5-20 s, default 3)}]"
+            "description": "animatic: [{image, audio, duration (0.5-20 s)}]"
+          },
+          "deckPath": {
+            "type": "string",
+            "description": "ppt: deck.json, shots.json, or .pptx"
+          },
+          "deck": {
+            "type": "object",
+            "description": "ppt: inline {title, theme, aspect, slides:[...]}"
           },
           "text": {
             "type": "string",
-            "description": "tts: text, one sentence per line for per-line timings (max 200 lines)"
+            "description": "tts: text, one sentence per line (max 200)"
           },
           "shotsPath": {
             "type": "string",
-            "description": "tts: shots.json, to dub every shot"
+            "description": "tts/ppt: shots.json for batch dubs or storyboard deck"
           },
           "castPath": {
             "type": "string",
-            "description": "tts: cast.json mapping speaker -> ttsVoice/voice"
+            "description": "tts/ppt: cast.json for voices or cast sheet"
           },
           "voice": {
             "type": "string",
-            "description": "tts: default voice, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)"
+            "description": "tts/ppt: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural"
           },
           "style": {
             "enum": [
@@ -670,7 +680,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Path of a usage budget file containing e.g. {\"run\":\"ep01\",\"maxCalls\":12}; the size of this call is logged under .ob-cache next to it"
+            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
           },
           "timelinePath": {
             "type": "string",
@@ -687,11 +697,11 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply form: full (default); summary = counts + reportPath; compact = size-limited rows; handoff = summary + handoffPath for a new session"
+            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply limit for detail=compact, 1024-65536 (default 4096)"
+            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
           },
           "brief": {
             "type": "string",
