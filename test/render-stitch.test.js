@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runFfmpeg, runFfprobe } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
+import { planRenderWindows } from '../src/render.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ob-nano.js');
 
@@ -133,4 +134,53 @@ test('ob_render（stdio MCP）：图片叠加在 start–end 内一直显示，�
   for (const at of [0.1, 2, 3.9]) assert.ok(isGreen(await rgbAt(out, at, 60, 340)), `default range covers the clip at ${at}s`);
   assert.ok(isRed(await rgbAt(out, 0.2, 700, 60)));
   assert.ok(isBlue(await rgbAt(out, 1.5, 700, 60)), 'a finished video overlay does not freeze on screen');
+});
+
+test('ob_render（stdio MCP）：视频叠加从 start 播放第一帧，在后面的片段里、跨渲染段时都接得上', async t => {
+  const dir = workspace(t);
+  await solid(path.join(dir, 'bg.mp4'), 'blue', 20);
+  // Overlay: first half red, second half green.
+  const twoTone = (name, half) => runFfmpeg(['-y', '-v', 'error',
+    '-f', 'lavfi', '-i', `color=c=red:size=100x100:rate=30:duration=${half}`,
+    '-f', 'lavfi', '-i', `color=c=lime:size=100x100:rate=30:duration=${half}`,
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', path.join(dir, name)]);
+  await twoTone('短 #1.mp4', 1);
+  await twoTone('long.mp4', 3);
+  const render = async (name, clips) => {
+    const timelinePath = path.join(dir, `${name}.json`);
+    fs.writeFileSync(timelinePath, JSON.stringify({
+      output: { path: `${name}.mp4`, aspect: '16:9', resolution: '540p', fps: 24, hwAccel: 'none' }, clips, subtitles: { mode: 'none' }
+    }));
+    const res = await callOverStdio('ob_render', { timelinePath });
+    assert.ok(!res.isError, JSON.stringify(res));
+    return path.join(dir, `${name}.mp4`);
+  };
+  const expect = async (file, x, seen) => {
+    for (const [at, is, label] of seen) {
+      const rgb = await rgbAt(file, at, x, 60);
+      assert.ok(is(rgb), `${path.basename(file)} ${at}s ${label}: ${rgb}`);
+    }
+  };
+
+  // Two overlays in the first clip, one of them late, and one in the second clip.
+  const a = await render('starts', [
+    { src: 'bg.mp4', trim: [0, 5], overlays: [
+      { src: '短 #1.mp4', start: 1, end: 4, x: '20', y: '20' },
+      { src: '短 #1.mp4', start: 2.5, end: 5, x: '600', y: '20' }
+    ] },
+    { src: 'bg.mp4', trim: [0, 4], overlays: [{ src: '短 #1.mp4', start: 0.5, end: 2, x: '20', y: '20' }] }
+  ]);
+  await expect(a, 60, [
+    [0.5, isBlue, 'before start'], [1.2, isRed, 'first half'], [1.8, isRed, 'first half'], [2.5, isGreen, 'second half'], [3.5, isBlue, 'ran out'],
+    [5.2, isBlue, 'before start'], [5.7, isRed, 'first half'], [6.7, isGreen, 'second half'], [7.3, isBlue, 'after end']
+  ]);
+  await expect(a, 640, [[2.2, isBlue, 'before start'], [3, isRed, 'first half'], [4, isGreen, 'second half'], [4.8, isBlue, 'ran out']]);
+
+  // The film is rendered in two windows, cut at 10 s: no restart and no gap, also when start is off the frame grid.
+  assert.deepEqual(planRenderWindows([{ timelineStart: 0, dissolveDur: 0 }], 20, 24).map(w => w.end), [10, 20]);
+  const b = await render('windows', [{ src: 'bg.mp4', trim: [0, 20], overlays: [{ src: 'long.mp4', start: 8.01, end: 16, x: '20', y: '20' }] }]);
+  await expect(b, 60, [
+    [7.5, isBlue, 'before start'], [8.5, isRed, 'first half'], [9.96, isRed, 'last frame of window 1'], [10.001, isRed, 'first frame of window 2'],
+    [10.05, isRed, 'window 2'], [10.8, isRed, 'first half'], [11.3, isGreen, 'second half'], [13.8, isGreen, 'second half'], [14.4, isBlue, 'ran out']
+  ]);
 });
