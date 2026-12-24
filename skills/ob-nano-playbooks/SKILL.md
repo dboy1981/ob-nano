@@ -79,9 +79,34 @@ Follow `ob-nano-remake`: break the reference down, keep its structure or adapt i
 
 ## 10. Transparent motion overlays & Jianying handoff (透明动效图层 + 剪映精修)
 
-1. Generate a zero-dependency animated transparent overlay with `ob_synth`: pass `mode:"html"`, `transparent:true`, `animate:true` (or define `window.__obSeek(t, frame, total, fps)` in the page; CSS `@keyframes` also sync automatically), and save to `.mov` (ProRes 4444) or `.webm` (VP9 alpha).
+1. Generate a zero-dependency animated transparent overlay with `ob_synth`: pass `mode:"html"`, `transparent:true`, write the page by the rules below, and save to `.mov` (ProRes 4444) or `.webm` (VP9 alpha).
 2. External Remotion transparent renders (ProRes 4444 `.mov` / VP9 `yuva420p` `.webm`) work the exact same way.
 3. Attach the transparent video to any clip's `overlays` array in `timeline.json`, and set `output.exportNle:"jianying"` (`nleCopyMedia:true` for portable macOS sandbox drafts). `ob_render` composites it in the MP4 and places it on an editable PiP overlay track in the Jianying draft package.
+
+### Rules for every animated page (网页动画通用规则)
+
+The renderer jumps to each frame's time and takes a screenshot, so the picture must depend on that time alone. These rules cover title cards, overlays, charts and 3D previs.
+
+**Drive the motion in one of three ways:**
+
+| Way | How | Starts by itself |
+|---|---|---|
+| Seek hook | `window.__obSeek = (t, frame, total, fps) => {...}`, `t` in seconds | yes |
+| GSAP (HyperFrames style) | `const tl = gsap.timeline({ paused: true })`, add the tweens, then `window.__timelines = { main: tl }` | yes |
+| CSS | `@keyframes`; `infinite` is fine | no, pass `animate:true` |
+
+If a page has both, `__obSeek` wins and must move the timelines itself. In a `__timelines` page, elements with `class="clip"`, `data-start` and `data-duration` (seconds) show only during that time. Fade a child of the clip, not the clip's own `visibility`.
+
+**Before rendering, check that the page has:**
+
+- [ ] No `Date.now()`, `performance.now()`, `setTimeout` / `setInterval` or `requestAnimationFrame` loops, and nothing carried over from the previous frame.
+- [ ] No bare `Math.random()`: use a seeded generator, or fixed values, so a re-render looks the same.
+- [ ] No network: libraries, fonts, images and data sit next to the page, passed as `htmlPath`. Load GSAP from a local copy (`gsap.min.js` from the `dist/` folder of the `gsap` npm package; OB-Nano does not bundle it).
+- [ ] Brand fonts loaded by `@font-face` from a local file. A font known only by name can change from one computer to another.
+- [ ] Motion that ends inside `duration`; the call's `duration` sets the length, not the page's `data-duration`.
+- [ ] No footage or sound in the page: `<video>` and `<audio>` do not play. Put them in `timeline.json` and lay the page over them.
+
+**After rendering,** read `warnings`. "整段画面没有变化" means every frame is identical: the motion never ran, so fix the page before using the clip. Then look at the start, middle and end with `ob_frame({mode:"times"})`.
 
 ## 11. 3D clay previs (白模预演)
 
@@ -122,7 +147,7 @@ window.__obSeek = t => {            // everything is a function of t (seconds)
 </script></body>
 ```
 
-2. **Keep it seekable.** Compute every position from `t`. No clocks, `requestAnimationFrame` loops, `Math.random()` or state carried over from the last frame. Work in metres, give each character one flat colour, use boxes for sets, and add no text or texture.
+2. **Keep it seekable.** Follow the page rules in recipe 10 and compute every position from `t`. Work in metres, give each character one flat colour, use boxes for sets, and add no text or texture.
 3. **Limbs only when the pose is the point.** Default to the limbless capsule above: it fixes place, path and camera, and leaves the run to the video model. Add arms and legs for a kick, a grab or a vault, and then:
    - Drive the stride by ground covered, never by time (`sin(t * freq)` makes legs spin on the spot):
 
