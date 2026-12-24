@@ -12,6 +12,7 @@ import {
   buildHtmlMotionFfmpegArgs,
   buildSeekExpression,
   hasHtmlSeekHook,
+  hasHtmlTimelines,
   needsCdpPage,
   pageErrorText,
   renderHtmlMotion,
@@ -69,6 +70,11 @@ test('html-motion 纯函数：自动检测 __obSeek、FFmpeg 参数构造（ProR
   assert.equal(shouldAnimateHtml('<div>static</div>', true), true);
   assert.equal(shouldAnimateHtml('<script>window.__obSeek = () => {};</script>', undefined), true);
   assert.equal(shouldAnimateHtml('<script>window.__obSeek = () => {};</script>', false), false);
+
+  assert.equal(hasHtmlTimelines('<script>window.__timelines = {};</script>'), true);
+  assert.equal(hasHtmlTimelines('<script>const my__timelinesX = 1;</script>'), false);
+  assert.equal(shouldAnimateHtml('<script>window.__timelines = { a: tl };</script>', undefined), true);
+  assert.equal(shouldAnimateHtml('<script>window.__timelines = { a: tl };</script>', false), false);
 
   const movArgs = buildHtmlMotionFfmpegArgs({ fps: 24, duration: 2, transparent: true, outPath: 'a.mov' });
   assert.ok(movArgs.includes('prores_ks'));
@@ -428,4 +434,57 @@ test('标准 MCP：页面脚本报错时照常出片，并在 warnings 里给出
   assert.match(warnings.card[0], /missingFunction is not defined/);
   assert.deepEqual(warnings.many, [`${prefix}bad frame 0；bad frame 1；bad frame 2`]);
   assert.equal(warnings.fine, undefined);
+});
+
+test('标准 MCP：window.__timelines 时间线逐帧生效，.clip 按时间显隐，画面不动时给出提醒', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  // Like GSAP: seconds, and a seek to the current time does nothing.
+  const lib = `const timeline = draw => ({ at: 0, pause() {}, totalTime(s) { if (s !== this.at) { this.at = s; draw(s); } } });
+    const level = (id, v) => { document.getElementById(id).style.background = 'rgb(0,' + Math.round(v) + ',0)'; };`;
+  const page = (body, script) => `<!doctype html><style>body{margin:0;background:#000}
+    div div{position:absolute;left:0;width:720px;height:240px}</style><div data-composition-id="main" data-start="0">${body}</div>
+    <script>${lib}${script}</script>`;
+  const pages = {
+    // top: timeline; middle: clip shown for [0.25, 0.5); bottom: composition that starts at 0.25 s
+    moving: page(`<div id="a" style="top:0"></div>
+      <div class="clip" data-start="0.25" data-duration="0.25" style="top:240px;background:rgb(0,200,0)"></div>
+      <div id="b" data-composition-id="late" data-start="0.25" style="top:480px"></div>`,
+    `window.__timelines = { main: timeline(s => level('a', 40 + s * 200)), late: timeline(s => level('b', 40 + s * 200)) };`),
+    hookWins: page('<div id="a" style="top:0"></div>', `window.__timelines = { main: timeline(() => level('a', 250)) };
+      window.__obSeek = s => level('a', 40 + s * 200);`),
+    frozen: page('<div id="a" style="top:0"></div>', 'window.__timelines = { main: timeline(() => {}) };'),
+    missing: page('', 'window.__timelines = window.__timelines || {}; window.__timelines.main = gsap.timeline({ paused: true });'),
+    media: page('<div id="a" style="top:0"></div><audio></audio>', `window.__timelines = { main: timeline(s => level('a', 40 + s * 200)) };`)
+  };
+  const names = Object.keys(pages);
+  const replies = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    ...names.map((n, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'ob_synth', arguments: { mode: 'html', html: pages[n], out: path.join(dir, `${n}.mp4`), duration: 0.75, fps: 12, aspect: '1:1', resolution: '720p' } } }))
+  ]);
+  const res = Object.fromEntries(names.map((n, i) => [n, JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text)]));
+  for (const n of names) assert.equal(res[n].animated, true, n);
+
+  assert.equal(res.moving.warnings, undefined, JSON.stringify(res.moving.warnings));
+  const green = async (n, f, y) => (await meanRgb(path.join(dir, `${n}.mp4`), f, `400:160:160:${y}`, dir))[1];
+  for (const f of [0, 3, 5, 6, 8]) {
+    const s = f / 12;
+    const want = [40 + s * 200, f >= 3 && f < 6 ? 200 : 0, 40 + Math.max(0, s - 0.25) * 200];
+    for (const [i, y] of [40, 280, 520].entries()) {
+      const got = await green('moving', f, y);
+      assert.ok(Math.abs(got - want[i]) < 14, `frame ${f} row ${i}: ${got} != ${want[i]}`);
+    }
+  }
+  assert.equal(res.hookWins.warnings, undefined);
+  assert.ok(Math.abs(await green('hookWins', 6, 40) - 140) < 14, '__obSeek 应优先于 __timelines');
+
+  assert.equal(res.frozen.warnings.length, 1);
+  assert.match(res.frozen.warnings[0], /画面没有变化/);
+  assert.equal(res.missing.warnings.length, 1);
+  assert.match(res.missing.warnings[0], /__timelines.*gsap is not defined/);
+  assert.equal(res.media.warnings.length, 1);
+  assert.match(res.media.warnings[0], /<audio>/);
 });
