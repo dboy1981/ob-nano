@@ -913,7 +913,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
-      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 1, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 2, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
         const seen = await scanFilm(outPath, { timeoutMs: finish ? 15 * 60_000 : 90_000 });
         decodeOk = seen.decodeOk;
         need(decodeOk, seen.decodeError); // never cache a broken file
