@@ -282,10 +282,19 @@ async function encodeWindow(win, ctx, encoder, outFile) {
         const e = c.timelineStart + ov.end - win.start;
         if (e <= 0 || s >= winLen) continue;
         const ovIn = addInput(ov.absSrc);
-        const next = `vov${ovN++}`;
+        const next = `vov${ovN}`;
+        let ovLabel = `${ovIn}:v`;
+        if (!ov.still) {
+          // Play a video overlay from its own first frame at `start`; a later window picks up where the last
+          // one stopped. Rounding the skip down to a frame keeps the first frame of the window covered.
+          const skipFrames = Math.max(0, Math.floor(-s * fps + 1e-3));
+          parts.push(`[${ovLabel}]setpts=PTS-STARTPTS,fps=${fps}:start_time=0,trim=start_frame=${skipFrames},setpts=PTS-STARTPTS+${Math.max(0, s).toFixed(6)}/TB[ovs${ovN}]`);
+          ovLabel = `ovs${ovN}`;
+        }
+        ovN++;
         // A still image is a single frame: hold it until `end`. A video overlay disappears when it runs out.
         const eof = ov.still ? 'repeat' : 'pass';
-        parts.push(`[${cur}][${ovIn}:v]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=${eof}[${next}]`);
+        parts.push(`[${cur}][${ovLabel}]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=${eof}[${next}]`);
         cur = next;
       }
     }
@@ -735,7 +744,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         src: fp(c.absSrc), from: Number(src.from.toFixed(6)), frames: p.frames, to: Number(src.to.toFixed(4)),
         speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
         dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, motion: c.motion ? { ...c.motion, from: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
-        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y }))
+        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
       };
     }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
