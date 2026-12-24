@@ -419,8 +419,9 @@ test('标准 MCP：页面脚本报错时照常出片，并在 warnings 里给出
     { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
     ...names.map((n, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'ob_synth', arguments: { mode: 'html', html: `<!doctype html><body>${pages[n]}</body>`, out: path.join(dir, `${n}.mp4`), duration: 0.5, fps: 12, aspect: '1:1', resolution: '720p' } } }))
   ]);
-  const warnings = Object.fromEntries(names.map((n, i) => [n, JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text).warnings]));
-  for (const n of names) assert.ok(fs.existsSync(path.join(dir, `${n}.mp4`)), n);
+  const results = Object.fromEntries(names.map((n, i) => [n, JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text)]));
+  for (const n of names) assert.ok(fs.existsSync(path.join(dir, `${n}.mp4`)), `${n}: ${JSON.stringify(results[n])}`);
+  const warnings = Object.fromEntries(names.map(n => [n, results[n].warnings]));
   const prefix = '页面脚本报错，画面可能不完整：';
   assert.deepEqual(warnings.logged, [`${prefix}Shader Error ERROR: 0:1`]);
   assert.deepEqual(warnings.thrown, [`${prefix}Error: scene setup failed`]);
