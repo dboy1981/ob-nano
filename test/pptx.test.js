@@ -257,10 +257,45 @@ test('纯模块 src/pptx.js：ZIP 往返、全 11 种版式/主题/画幅、图�
   assert.equal(parsed.slides[5].table.rows.length, 3);
   assert.equal(parsed.slides[5].notes, '这是下一阶段的交付排期表。');
 
-  // 4. All themes, custom theme, and 4:3 / 9:16 aspects + writePptxFile
+  // 4. All themes (including non-corporate scrapbook / pop_zine), custom theme, and 4:3 / 9:16 aspects + writePptxFile
   for (const themeName of Object.keys(PPT_THEMES)) {
     const r = buildPptxBuffer({ title: themeName, theme: themeName, slides: [{ title: themeName, bullets: ['a'] }] });
     assert.equal(r.theme, themeName);
+  }
+  for (const [alias, expected] of [['scrapbook', 'diary'], ['matcha', 'matcha_diary'], ['neo_brutal', 'pop_zine']]) {
+    const craftDeck = {
+      title: '2026 工作手账',
+      eyebrow: '2026 / WORK DIARY',
+      footer: '从邀约到结算 / 2026 年度述职',
+      theme: alias,
+      slides: [
+        { layout: 'cover', title: '年度手账封面', subtitle: '轻盈手账风', meta: '2026.12' },
+        {
+          layout: 'two_col',
+          title: '面向 2027：先提高确定性',
+          subtitle: '两项提议',
+          columns: [
+            { tag: '流程提效', title: '收敛卡点', bullets: ['统一流转表', '压缩返工周期'] },
+            { tag: '经验复用', title: '沉淀清单', bullets: ['优先复盘音乐节', '沉淀报价边界'] }
+          ]
+        },
+        { layout: 'closing', quote: '慢一点没关系', meta: '2027' }
+      ]
+    };
+    const builtCraft = buildPptxBuffer(craftDeck);
+    assert.equal(builtCraft.theme, expected);
+    const craftParts = unpackZipBuffers(builtCraft.buffer);
+    const s2Xml = craftParts.get('ppt/slides/slide2.xml').toString('utf8');
+    assert.match(s2Xml, /<a:xfrm\s+rot="-?\d+"/, `${expected} 应输出原生旋转胶带/贴纸`);
+    assert.match(s2Xml, /name="CardShadow"/, `${expected} 应包含实色偏移阴影卡片`);
+    assert.match(s2Xml, /name="WashiTape"/, `${expected} 应包含胶带装饰`);
+    assert.match(s2Xml, /name="StickerPill"/, `${expected} 应包含贴纸标签`);
+    const parsedCraft = parsePptxBuffer(builtCraft.buffer);
+    assert.equal(parsedCraft.slides[1].title, '面向 2027：先提高确定性', '解析应忽略装饰性胶带/贴纸并保留真实标题');
+    const craftHtml = renderDeckHtml(craftDeck);
+    assert.match(craftHtml, expected === 'pop_zine' ? /is-zine/ : /is-scrapbook/);
+    assert.match(craftHtml, /class="diary-list"/);
+    assert.match(craftHtml, /class="washi-tape/);
   }
   const custom = writePptxFile(path.join(dir, '竖屏 4x3.pptx'), {
     title: 'Portrait & Custom',
