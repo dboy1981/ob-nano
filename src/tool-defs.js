@@ -276,7 +276,7 @@ export const TOOLS = Object.freeze([
     description: 'Create clips, PPT decks or sound locally without a paid video model:\n' +
       '- 25d: camera move over image. animatic: slideshow (slides).\n' +
       '- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n' +
-      '- ppt: editable .pptx, .html deck, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n' +
+      '- ppt: .pptx, .html, contact sheet .jpg/.png, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n' +
       '- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\n' +
       'Repair clips with ob_fix; assemble with ob_render. Existing out is replaced.',
     inputSchema: {
@@ -311,7 +311,7 @@ export const TOOLS = Object.freeze([
     },
     outputSchema: reply({
       mode: str('Mode performed'),
-      format: str('ppt: pptx, html, mp4 or timeline'),
+      format: str('ppt: pptx, html, contact_sheet, mp4 or timeline'),
       out: str('File written'),
       slideCount: int('animatic/ppt: slide count'),
       duration: num('Length in seconds'),

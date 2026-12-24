@@ -15,7 +15,7 @@
     "zh-CN": "locales/zh-CN.json"
   },
   "version": "0.2.6",
-  "releaseNotes": "OpenBacklot Nano v0.2.6: zero-dependency PPT deck engine (.pptx / .html / narrated .mp4 / timeline.json) for general business reporting and film pitches.",
+  "releaseNotes": "OpenBacklot Nano v0.2.6: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
   "entry": "main.js",
   "command": "ob-nano",
   "settingsHtml": "settings.html",
@@ -525,7 +525,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create clips, PPT decks or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- ppt: editable .pptx, .html deck, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\nRepair clips with ob_fix; assemble with ob_render. Existing out is replaced.",
+      "description": "Create clips, PPT decks or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- ppt: .pptx, .html, contact sheet .jpg/.png, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\nRepair clips with ob_fix; assemble with ob_render. Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {

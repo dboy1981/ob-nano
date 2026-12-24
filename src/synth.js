@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
-import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckHtml, renderSlideHtml } from './pptx.js';
+import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { loadShots } from './takes.js';
 
@@ -170,7 +170,7 @@ function collectDeckImageRefs(deck) {
 
 async function synthPptDeck(input, out) {
   const ext = path.extname(out).toLowerCase();
-  const validExts = ['.pptx', '.html', '.htm', '.mp4', '.json'];
+  const validExts = ['.pptx', '.html', '.htm', '.mp4', '.json', '.jpg', '.jpeg', '.png'];
   need(validExts.includes(ext), `ppt 模式输出扩展名须为 ${validExts.join(' / ')}`);
 
   const inputPaths = [];
@@ -266,6 +266,53 @@ async function synthPptDeck(input, out) {
         out,
         slideCount: deck.slides.length,
         res: `${deck.aspectInfo.pxW}x${deck.aspectInfo.pxH}`
+      };
+    }
+
+    if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
+      const tools = locateTools();
+      const warnings = [];
+      const sheet = renderDeckContactSheetHtml(deck, { baseDir, resolveImage });
+      const tmp = tempOutputSibling(out, ext);
+      try {
+        await withTempDir('ppt_sheet', async dir => {
+          const pngFile = path.join(dir, 'sheet.png');
+          if (tools.chrome) {
+            const htmlFile = path.join(dir, 'sheet.html');
+            fs.writeFileSync(htmlFile, sheet.html, 'utf8');
+            await runBinary(tools.chrome, [
+              '--headless=new',
+              '--disable-gpu',
+              '--hide-scrollbars',
+              `--window-size=${sheet.width},${sheet.height}`,
+              `--screenshot=${pngFile}`,
+              pathToFileURL(htmlFile).href
+            ], { step: 'ppt_contact_sheet', timeoutMs: 60_000 });
+            need(fs.existsSync(pngFile), 'Chrome 未生成 PPT 联系表截图');
+          } else {
+            warnings.push('未检测到 Chrome，已回退 FFmpeg 占位联系表');
+            await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x111827:s=${sheet.width}x${sheet.height}:d=0.1`, '-frames:v', '1', pngFile],
+              { step: 'ppt_sheet_fallback', timeoutMs: 30_000 });
+          }
+          if (ext === '.png') {
+            fs.copyFileSync(pngFile, tmp);
+          } else {
+            await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', pngFile, '-q:v', '3', tmp],
+              { step: 'ppt_sheet_jpg', timeoutMs: 30_000 });
+          }
+        });
+        commitTempOutput(tmp, out);
+      } catch (err) {
+        try { fs.rmSync(tmp, { force: true }); } catch {}
+        throw err;
+      }
+      return {
+        mode: 'ppt',
+        format: 'contact_sheet',
+        out,
+        slideCount: deck.slides.length,
+        res: `${sheet.width}x${sheet.height}`,
+        ...(warnings.length ? { warnings } : {})
       };
     }
 

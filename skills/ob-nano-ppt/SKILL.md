@@ -1,92 +1,113 @@
 ---
 name: ob-nano-ppt
-description: Build editable .pptx decks, interactive .html slides, and narrated .mp4 / timeline.json presentation videos with ob_synth(mode="ppt") — for both general business/work reporting and film/short-drama pitch & storyboard decks.
+description: Art-director PPT design system & visual QA workflow for ob_synth(mode="ppt"): anti-slop layout craft, 60-30-10 color rhythm, Bento/Hero Stat decks, image art direction, mandatory contact-sheet self-review, and multi-format export (.pptx / .html / .jpg / .mp4 / timeline.json).
 ---
 
-# OB-Nano PPT & Presentation Workflow
+# OB-Nano PPT Art-Director & Production Guide
 
-Use `ob_synth(mode="ppt")` to turn **one structured `deck.json`** (or `shots.json` + `cast.json`, or an existing `.pptx`) into:
+`ob_synth(mode="ppt")` turns **one structured `deck.json`** (or `shots.json` + `cast.json`, or an existing `.pptx`) into:
 
-- **Editable `.pptx`** — native PowerPoint / Keynote / WPS shapes, tables, KPI cards, images and speaker notes (pure Node.js, zero external dependencies).
-- **Interactive `.html`** — single-file browser slide deck (arrow keys, presenter notes with `N`, fullscreen with `F`, print-to-PDF ready).
-- **Narrated `.mp4`** — slide visuals rendered locally + automatic per-slide TTS narration from `notes`, stitched with fade transitions.
-- **Editable `timeline.json` (`.json`)** — generates per-slide video clips in `<stem>_slides/` plus a ready-to-render `timeline.json` so you can add BGM, transitions, burn-in subtitles, overlays, or Jianying draft export via `ob_render`.
+- **`.jpg` / `.png` Contact Sheet** — single-image full-deck grid with slide numbers for **mandatory visual self-review** before delivery.
+- **`.pptx`** — native editable PowerPoint / Keynote / WPS deck (soft shadows, pill badges, dark/light pacing, tables, images, speaker notes).
+- **`.html`** — portable interactive browser presentation (arrow keys, presenter notes `N`, fullscreen `F`, print-to-PDF).
+- **`.mp4` / `.json`** — narrated presentation video (TTS from `notes`) or `timeline.json` for `ob_render`.
 
-## 1. Choose the Right Workflow
+---
 
-### A. General Business & Work Reporting (季度汇报 / 项目复盘 / 商业计划书 / 方案评审 / 产品发布)
-1. **Clarify audience & goal** (1 sentence): who is reading/watching, what decision they should make, and whether they need `.pptx`, `.html`, `.mp4`, or all three.
-2. **Structure by Pyramid Principle (结论先行)**:
-   - **Work report / QBR**: `cover` → executive summary (`metrics` + 3 takeaways) → progress & results (`bars` or `table`) → problem & solution (`two_col`) → next quarter plan (`timeline`) → `closing`.
-   - **Business plan / Pitch**: `cover` → problem (`bullets` + `callout`) → solution & product (`cards` / `image`) → traction & KPIs (`metrics`) → market / competition (`table` or `two_col`) → roadmap (`timeline`) → ask / `closing`.
-   - **Project retrospective**: `cover` → goal vs actual (`two_col`) → key data (`bars` / `metrics`) → root causes (`cards`) → action items (`table`) → `closing`.
-3. **Write `deck.json`** in the project folder with crisp slide titles (action-oriented conclusions, not vague labels like "背景") and concise `notes` on every slide for presenter cues or TTS voiceover.
-4. **Deliver**:
-   - Editable deck: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "report.pptx" })`
-   - Browser preview: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "report.html" })`
-   - Narrated video: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "report.mp4", voice: "zf_xiaobei" })`
-   - Or polish with BGM & subtitles: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "report.timeline.json" })` → `ob_render({ timelinePath: "report.timeline.json" })`
+## 1. Anti-Slop Design System (How to Make Decks Look Designed, Never Generic)
 
-### B. Film & Short-Drama Decks (影视提案 / 角色设定表 / 分镜汇报 / 审片复盘)
-- **Fast path from existing storyboard**: pass `shotsPath` (and optional `castPath`) directly to `ob_synth(mode="ppt")` — OB-Nano auto-builds a `cinema`-themed deck (cover + cast cards + 4-panel storyboard slides + dialogue/action notes):
-  ```json
-  { "mode": "ppt", "shotsPath": "shots.json", "castPath": "cast.json", "out": "pitch.pptx" }
-  ```
-- **Custom pitch deck**: write `deck.json` with `theme: "cinema"`, combining `cover` (key art), `bullets` + `callout` (logline & hook), `cards` (character sheets with `ref` portraits), `image` (moodboard / contact sheet), `timeline` (episode beats / shooting schedule), and `table` (budget / deliverables).
+Most AI decks look ugly for five reasons: **walls of bullets, monotonous layouts, flat gray boxes, no visual focal point, and never looking at the rendered slides.** Follow these non-negotiable rules:
 
-### C. Turn an Existing `.pptx` Into HTML or Narrated Video
-- Pass the existing `.pptx` as `deckPath`:
-  ```json
-  { "mode": "ppt", "deckPath": "slides.pptx", "out": "slides.mp4" }
-  ```
-- OB-Nano extracts titles, bullets, tables, embedded images and speaker notes from the `.pptx` without modifying the source file.
+### Rule 1 — Pick ONE Cohesive Visual Direction (60-30-10 Rule)
+Never mix random colors. Pick a theme that matches the audience (60% calm canvas, 30% elevated surface contrast, 10% single saturated accent):
 
-## 2. `deck.json` Schema Reference
+| Scenario | Theme | Vibe |
+| --- | --- | --- |
+| Executive QBR / Corporate Strategy / Board | `business` (`executive`) | Crisp alabaster + royal cobalt + midnight navy hero slides |
+| Tech Product Launch / Engineering / AI | `tech` (`apple_dark`) | Pure obsidian + frosted zinc cards + luminous indigo/cyan |
+| Consulting / Editorial / Annual Report | `editorial` (`editorial_pro`) | Warm ivory paper + deep emerald + charcoal contrast |
+| Film / Short-Drama Pitch / Storyboard | `cinema` (`dark` / `pitch`) | Theater night black + cinema gold + widescreen framing |
+| Modern SaaS / Growth / Startup | `mint_modern` (`saas`) | Clean crisp white + forest pine + fresh emerald |
+| Consumer Brand / Marketing / Creative | `terracotta` (`brand`) | Soft warm cream + burnt sienna + deep espresso hero |
+
+### Rule 2 — Choreograph Visual Pacing (Never Repeat Layouts Back-to-Back)
+- **Never put two identical layouts next to each other** (especially never `bullets` → `bullets` → `bullets`).
+- **Use dark/light contrast beats**: `cover`, `section`, and `closing` automatically use the theme's rich dark hero canvas. On any content slide you want to pop dramatically (e.g., key turning point, core KPI, or quote), set `"invert": true`!
+- **Recommended 8–10 Slide Rhythm**:
+  1. `cover` (dark hero + punchy headline + optional bespoke visual)
+  2. `bento` (asymmetric executive overview: 1 hero card + 2–3 supporting cards)
+  3. `hero_stat` (one giant killer number like `128%` or `3.4×` + 3 crisp takeaways on the right)
+  4. `bars` or `table` (clean ranked evidence or structured schedule)
+  5. `section` (dark chapter break with oversized watermark number — resets visual fatigue!)
+  6. `two_col` (sharp Before/After, Plan vs Actual, or Problem vs Solution contrast)
+  7. `cards` or `image` (visual proof, product screenshots, character sheets, or storyboard panels)
+  8. `timeline` (3–5 crisp milestones / roadmap / episode beats)
+  9. `bullets` + `callout` (3–4 numbered action items + dark highlight callout card)
+  10. `closing` (centered takeaway quote or crisp Q&A + contact pill)
+
+### Rule 3 — Ruthless Copy Compression (One Takeaway Per Slide, ≥35% Whitespace)
+- **Conclusion headlines, not labels**: write `"自动化把交付周期缩短 55%"` instead of `"项目背景与效率分析"`. Keep titles **≤ 18 Chinese chars** (≤ 9 English words).
+- **Kill paragraphs**: turn prose into `{ "title": "短标签（4-8字）", "text": "一句结论（≤24字）" }`.
+- **Hard density caps**:
+  - `bullets`: **3–4 items** ideal (max 5). Rendered as elevated numbered insight strips (`01`, `02`, ...), not sad floating dots.
+  - `hero_stat`: 1 giant focal value (`+128%`, `¥1,280万`, `4.5天`) + 2–4 concise right-side points.
+  - `bento`: 1 left hero card (`tag`, `value`, `title`, `text`, optional `image`) + 2 or 3 compact right cards.
+  - `metrics`: 3–4 KPI cards + at most 1–2 bottom takeaway strips.
+  - `table`: ≤ 5 columns × 6 rows. Split dense tables across two slides.
+  - `cards`: 3, 4, or 6 balanced cards; 1–2 short lines each.
+  - `timeline`: 3–5 milestones.
+
+### Rule 4 — Art-Direct Bespoke Images When Visuals Matter
+Text-only decks feel sterile. When the host has an image generator (e.g., Cindy Art / Nano Banana), generate **1–3 cohesive, text-free visuals** for:
+- **Cover hero image** (`layout: "cover"` right-hand framed art): prompt for clean editorial/architectural/3D studio lighting matching the theme's exact color family, **strictly no text/letters/watermarks**, generous negative space.
+- **Product / Concept / Moodboard slides** (`layout: "bento"` hero image, `layout: "image"`, or `layout: "bullets"` right-hand visual).
+- **Film / Short-Drama decks**: reuse approved character portraits (`cast.json` `ref`), key art, and shot frames (`shots.json`).
+
+---
+
+## 2. Mandatory Visual Self-Review Loop (Never Deliver Blind!)
+
+Before handing a `.pptx` to the user, ALWAYS run this 3-step loop:
+
+1. **Draft `deck.json`** following the Anti-Slop rules above.
+2. **Render Contact Sheet & Look With Your Own Eyes**:
+   ```json
+   { "mode": "ppt", "deckPath": "deck.json", "out": "preview.jpg" }
+   ```
+   Open `preview.jpg` and inspect **every single slide tile** against the 5-point Visual QA Rubric:
+   - [ ] **No overflow or clipping**: every title, pill, card, and table cell fits cleanly with comfortable margins.
+   - [ ] **Balanced whitespace**: no half-empty dead zones and no cramped walls of text.
+   - [ ] **Instant focal point**: you can tell the key message of every slide within 2 seconds even at thumbnail scale.
+   - [ ] **Layout & dark/light rhythm**: no back-to-back identical layouts; dark hero/section/invert slides punctuate the flow.
+   - [ ] **Image harmony**: embedded images are sharp, uncropped awkwardly, and match the deck's color tone.
+3. **Iterate & Export Final Deliverables**:
+   Fix any weak slide in `deck.json` (trim copy, switch a dull `bullets` slide to `hero_stat` / `bento` / `two_col`, add an `invert: true` accent slide, or swap an image), re-check `preview.jpg` if major changes were made, then export:
+   - Editable PPT: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "final.pptx" })`
+   - Web preview: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "final.html" })`
+   - Narrated video: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "final.mp4", voice: "zf_xiaobei" })`
+   - Timeline for `ob_render`: `ob_synth({ mode: "ppt", deckPath: "deck.json", out: "final.timeline.json" })`
+
+---
+
+## 3. `deck.json` Reference (13 Layouts)
 
 ```json
 {
-  "title": "Q4 产品增长复盘与 Q1 规划",
-  "subtitle": "核心指标达成 128%，下一阶段聚焦留存与自动化",
-  "author": "产品团队",
+  "title": "Q4 增长复盘与 Q1 战略",
+  "author": "产品增长团队",
   "date": "2026-12",
   "theme": "business",
   "aspect": "16:9",
-  "footer": "Q4 Review · Confidential",
-  "showSlideNumbers": true,
-  "defaultDuration": 4.5,
-  "slides": [ ... ]
+  "slides": [
+    { "layout": "cover", "eyebrow": "Q4 REVIEW", "title": "核心指标达成 128%", "subtitle": "自动化驱动效率与留存双增长", "image": "cover.png" },
+    { "layout": "bento", "eyebrow": "OVERVIEW", "title": "四大业务支柱同步突破", "bento": { "hero": { "tag": "TOP WIN", "value": "¥1,280万", "title": "季度收入创历史新高", "text": "企业直客与生态渠道双轮驱动" }, "items": [{ "tag": "RETENTION", "value": "68.5%", "title": "次月留存 +6.2pt" }, { "tag": "SPEED", "value": "-55%", "title": "交付周期腰斩" }, { "tag": "NPS", "value": "74", "title": "进入行业前 10%" }] } },
+    { "layout": "hero_stat", "eyebrow": "EFFICIENCY", "title": "单项目制作耗时从 10 天降至 4.5 天", "stat": { "value": "-55%", "label": "端到端交付周期", "delta": "同比提速 2.2×", "context": "核心环节全部实现结构化复用" }, "bullets": [{ "title": "模板标准化", "text": "提案与分镜同源产出" }, { "title": "自动质检", "text": "返工率下降 60%" }] },
+    { "layout": "section", "number": "02", "title": "下一阶段产品路线图", "subtitle": "聚焦规模化与多模态体验" },
+    { "layout": "closing", "title": "感谢聆听 · Q&A", "meta": "product@team.example" }
+  ]
 }
 ```
 
-- **`aspect`**: `"16:9"` (default widescreen), `"4:3"` (classic), `"9:16"` (vertical mobile/short-drama).
-- **`theme`**: `"business"` (clean light, default), `"cinema"` (dark + gold, ideal for film & keynotes), `"editorial"` (warm paper + terracotta), `"tech"` (midnight slate + cyan), or a custom object `{ "base": "business", "bg": "#...", "surface": "#...", "text": "#...", "muted": "#...", "accent": "#...", "accent2": "#...", "font": "...", "eastAsianFont": "..." }`.
-- **Per-slide common fields**: `layout`, `eyebrow`, `title`, `subtitle`, `notes` (speaker notes & TTS narration), `duration` (minimum seconds in video), `bg` (per-slide background override), `transition` (for `timeline.json`, default `"dissolve"`).
-
-### Supported Layouts (11)
-
-| Layout | Aliases | Key Fields | Best For |
-| --- | --- | --- | --- |
-| `cover` | `title` | `eyebrow`, `title`, `subtitle`, `meta`, `image` | Opening cover slide |
-| `section` | `divider`, `chapter` | `number`, `title`, `subtitle` | Chapter break |
-| `bullets` | `content`, `list` | `bullets: ["...", {title, text}]`, optional `image` or `callout: {title, text}` | Core arguments & takeaways |
-| `two_col` | `compare` | `left: {title, text, bullets, image}`, `right: {...}` (or `columns: [...]`) | Before/After, Pros/Cons, Plan vs Actual |
-| `metrics` | `kpi`, `stats` | `metrics: [{label, value, delta, note}]` (2–4), optional `bullets` | Executive KPI summary |
-| `bars` | `chart` | `bars: [{label, value, max, display}]` (up to 8), optional `bullets` | Ranked comparisons, conversion funnels, progress |
-| `table` | — | `table: {headers: [...], rows: [[...]]}` (or top-level `headers`/`rows`), `note` | Schedules, pricing, specs, action items |
-| `cards` | `grid` | `cards: [{tag, title, text, items, image}]` (2–6) | Feature pillars, cast sheets, storyboard grids |
-| `image` | `gallery` | `image` + `caption`, or `images: [{src, caption, fit}]` (1–4) | Screenshots, diagrams, keyframe review |
-| `timeline` | `roadmap` | `steps: [{time, title, desc}]` (3–6) | Roadmaps, milestones, episode beat arcs |
-| `closing` | `quote`, `end` | `title` or `quote`, `subtitle`, `meta` | Pull quote, CTA, Q&A closing |
-
-## 3. Anti-Overflow & Visual Quality Rules
-
-1. **One takeaway per slide**: keep titles under ~22 Chinese characters (or ~10 English words) and state the conclusion directly.
-2. **Respect density caps**:
-   - `bullets`: 3–5 points per slide, ≤ 30 Chinese chars per bullet; use `{title, text}` lead-ins so readers can scan in 3 seconds.
-   - `metrics`: 3–4 KPI cards; keep `value` punchy (`+42%`, `1.8M`, `0.6s`).
-   - `table`: ≤ 5 columns × 6 rows per slide; split dense tables across two slides.
-   - `cards`: 3, 4, or 6 cards for balanced grids; keep each card description to 1–2 short lines.
-   - `timeline`: 3–5 steps with concise labels.
-3. **Vary layouts**: avoid more than two consecutive `bullets` slides — alternate with `metrics`, `bars`, `two_col`, `cards`, `table`, or `image`.
-4. **Narration pacing**: for `.mp4` / `timeline.json`, write spoken-style `notes` (40–90 Chinese characters per slide ≈ 10–20 s of natural speech). Set `"narrate": false` on the deck if you want a silent timed video.
-5. **Image formats**: prefer PNG or JPEG for `.pptx` embedding (native PowerPoint support without distortion). Paths inside `deck.json` resolve relative to `deck.json`.
+- **Per-slide modifiers**: `invert: true|false` (flip dark/light palette), `bg: "#..."`, `eyebrow`, `notes` (speaker notes + TTS narration), `duration`, `transition`.
+- **All 13 layouts**: `cover`, `section`, `bento`, `hero_stat`, `bullets` (+ `callout`/`image`), `two_col`, `metrics`, `bars`, `table`, `cards`, `image`, `timeline`, `closing`.
+- **Film / Short-Drama fast path**: pass `shotsPath` + `castPath` directly (`ob_synth({ mode: "ppt", shotsPath: "shots.json", castPath: "cast.json", out: "pitch.pptx" })`), or inspect/re-export an existing `.pptx` via `deckPath`.
