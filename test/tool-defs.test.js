@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runFfmpeg } from '../src/ffmpeg.js';
+import { locateTools, runFfmpeg } from '../src/ffmpeg.js';
 import { TOOLS } from '../src/mcp-server.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -163,6 +163,12 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_synth', { mode: 'score', out: file('score.wav'), duration: 4, bpm: 120 });
   await call('ob_synth', { mode: 'sfx', out: file('hit.wav') });
   await call('ob_synth', { mode: '25d', image: file('tail.png'), out: file('move.mp4'), duration: 0.5, resolution: '720p' });
+  const hasChrome = Boolean(locateTools().chrome);
+  if (hasChrome) {
+    const html = '<body><script>throw new Error("boom"); window.__obSeek = () => {};</script></body>';
+    const broken = await call('ob_synth', { mode: 'html', html, out: file('broken.mp4'), duration: 0.5, fps: 12, resolution: '720p' });
+    assert.match(broken.warnings[0], /boom/);
+  }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
   await call('ob_frame', { mode: 'beats', src: file('score.wav') });
 
@@ -187,8 +193,8 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   const stopped = await call('ob_render', { timelinePath: badCut, pipeline: ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'] });
   assert.equal(stopped.phase, 'review');
 
-  // Speech engines are optional, so their fields cannot be produced on every machine.
-  const unreachable = { ob_synth: ['engine', 'segments'] };
+  // Speech engines and Chrome are optional, so their fields cannot be produced on every machine.
+  const unreachable = { ob_synth: ['engine', 'segments', ...(hasChrome ? [] : ['warnings'])] };
   for (const tool of tools) {
     const missing = Object.keys(tool.outputSchema.properties).filter(k => !seen[tool.name].has(k) && !unreachable[tool.name]?.includes(k));
     assert.deepEqual(missing, [], `${tool.name} 声明了从未返回的字段`);

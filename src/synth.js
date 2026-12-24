@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
-import { renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
+import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { loadShots } from './takes.js';
@@ -224,7 +224,9 @@ export async function synthesizeLocal(input = {}) {
     if (!chrome) {
       throw new NanoError('TOOL_MISSING', 'html 模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
     }
-    const htmlContent = input.html || (input.htmlPath ? fs.readFileSync(resolveSafePath(input.htmlPath, { mustExist: true }), 'utf8') : null);
+    // A page file is opened where it is, so the images and scripts beside it load by relative path.
+    const htmlFile = !input.html && input.htmlPath ? resolveSafePath(input.htmlPath, { mustExist: true }) : null;
+    const htmlContent = input.html || (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : null);
     need(htmlContent, 'html 模式需要提供 html 字符串或 htmlPath');
     const duration = Math.max(0.5, Math.min(30, Number(input.duration) || 3));
     const fps = Math.max(12, Math.min(60, Number(input.fps) || 24));
@@ -239,6 +241,7 @@ export async function synthesizeLocal(input = {}) {
       if (animated) {
         const res = await renderHtmlMotion({
           htmlContent,
+          htmlFile,
           outPath: tmp,
           width,
           height,
@@ -248,22 +251,30 @@ export async function synthesizeLocal(input = {}) {
           ext: tmpExt
         });
         commitTempOutput(tmp, out);
-        return { mode: 'html', out, duration, transparent, animated: true, frames: res.frames, res: `${width}x${height}` };
+        return { mode: 'html', out, duration, transparent, animated: true, frames: res.frames, res: `${width}x${height}`, ...(res.warnings.length ? { warnings: res.warnings } : {}) };
       }
 
+      let warnings = [];
       await withTempDir('html', async dir => {
-        const htmlFile = path.join(dir, 'card.html');
         const pngFile = path.join(dir, 'card.png');
-        fs.writeFileSync(htmlFile, htmlContent, 'utf8');
-        await runBinary(chrome, [
-          '--headless=new',
-          '--disable-gpu',
-          '--hide-scrollbars',
-          `--window-size=${width},${height}`,
-          ...(transparent ? ['--default-background-color=00000000'] : []),
-          `--screenshot=${pngFile}`,
-          pathToFileURL(htmlFile).href
-        ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
+        if (needsCdpPage(htmlContent)) {
+          ({ warnings } = await captureHtmlStill({ htmlContent, htmlFile, pngPath: pngFile, width, height, transparent }));
+        } else {
+          let cardFile = htmlFile;
+          if (!cardFile) {
+            cardFile = path.join(dir, 'card.html');
+            fs.writeFileSync(cardFile, htmlContent, 'utf8');
+          }
+          await runBinary(chrome, [
+            '--headless=new',
+            '--disable-gpu',
+            '--hide-scrollbars',
+            `--window-size=${width},${height}`,
+            ...(transparent ? ['--default-background-color=00000000'] : []),
+            `--screenshot=${pngFile}`,
+            pathToFileURL(cardFile).href
+          ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
+        }
         need(fs.existsSync(pngFile), 'Chrome 未生成截图');
 
         if (transparent && tmpExt === '.webm') {
@@ -288,7 +299,7 @@ export async function synthesizeLocal(input = {}) {
         }
       });
       commitTempOutput(tmp, out);
-      return { mode: 'html', out, duration, transparent, animated: false, res: `${width}x${height}` };
+      return { mode: 'html', out, duration, transparent, animated: false, res: `${width}x${height}`, ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {}
       throw err;

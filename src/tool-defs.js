@@ -275,7 +275,7 @@ export const TOOLS = Object.freeze([
     title: 'Create clips, voice and sound',
     description: 'Create a clip or sound locally without a paid video model:\n' +
       '- 25d: camera move over image. animatic: slideshow (slides).\n' +
-      '- html: web card or CDP alpha motion (html/htmlPath + Chrome; animate=true or __obSeek).\n' +
+      '- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n' +
       '- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\n' +
       'To repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.',
     inputSchema: {
@@ -288,18 +288,18 @@ export const TOOLS = Object.freeze([
         audio: str('25d: sound to add'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
         duration: num('Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)'),
-        fps: int('25d/html: 12-60 fps (default 24)'),
+        fps: int('25d/html: 12-60 (default 24)'),
         aspect: oneOf(['9:16', '16:9', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16)'),
         resolution: oneOf(['720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
         html: str('html: page source'),
-        htmlPath: str('html: page file, instead of html'),
-        transparent: bool('html: alpha channel (.mov ProRes 4444 or .webm VP9)'),
-        animate: bool('html: CDP frame-by-frame motion (auto on with __obSeek)'),
+        htmlPath: str('html: page file; may use files in its folder'),
+        transparent: bool('html: alpha (.mov ProRes 4444 or .webm VP9)'),
+        animate: bool('html: frame-by-frame motion (auto on with __obSeek)'),
         slides: list('animatic: [{image, audio, duration (0.5-20 s, default 3)}]', 'object'),
-        text: str('tts: text to speak, one sentence per line for per-line timings (max 200 lines)'),
-        shotsPath: str('tts: shots.json for batch per-shot dubbing using cast voices'),
-        castPath: str('tts: optional cast.json mapping speaker -> ttsVoice/voice'),
-        voice: str('tts: default voice name, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
+        text: str('tts: text, one sentence per line for per-line timings (max 200 lines)'),
+        shotsPath: str('tts: shots.json, to dub every shot'),
+        castPath: str('tts: cast.json mapping speaker -> ttsVoice/voice'),
+        voice: str('tts: default voice, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
         sfxKind: oneOf(['heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
@@ -312,7 +312,8 @@ export const TOOLS = Object.freeze([
       duration: num('Length in seconds'),
       res: str('Video size, e.g. 1080x1920'),
       engine: str('tts: engine used'),
-      segments: list('tts: [start, end] seconds per line, when text has several lines')
+      warnings: list('html: script or WebGL failed', 'string'),
+      segments: list('tts: [start, end] seconds per line of text')
     }),
     annotations: hints(true, true, true)
   },

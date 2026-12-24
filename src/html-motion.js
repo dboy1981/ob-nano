@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { locateTools } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
 
@@ -21,6 +21,40 @@ export function shouldAnimateHtml(htmlContent, explicitAnimate) {
   if (explicitAnimate === false) return false;
   return hasHtmlSeekHook(htmlContent);
 }
+
+// Pages that draw with WebGL or load ES modules need the CDP page even for a single still.
+export function needsCdpPage(htmlContent) {
+  const html = String(htmlContent || '');
+  return /\bwebgl2?\b|<script[^>]*\btype\s*=\s*["']?module\b/i.test(html) || /\bTHREE\./.test(html);
+}
+
+// Chrome refuses ES modules on file:// pages. Resolve a script URL to a file only when it really sits
+// inside the page's own folder, so a page can use a local Three.js without opening up the whole disk.
+export function resolvePageScript(url, rootDir) {
+  try {
+    const file = fs.realpathSync(fileURLToPath(String(url).split(/[?#]/)[0]));
+    const rel = path.relative(fs.realpathSync(rootDir), file);
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+    return /\.m?js$/i.test(file) && fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+// Records whether the page asked for WebGL and got it; runs before any page script.
+const WEBGL_WATCH = `(() => {
+  const state = { ok: false, failed: false };
+  Object.defineProperty(window, '__obWebgl', { value: state });
+  for (const C of [window.HTMLCanvasElement, window.OffscreenCanvas]) {
+    if (!C) continue;
+    const original = C.prototype.getContext;
+    C.prototype.getContext = function (type, ...rest) {
+      const ctx = original.call(this, type, ...rest);
+      if (/webgl/i.test(String(type))) state[ctx ? 'ok' : 'failed'] = true;
+      return ctx;
+    };
+  }
+})()`;
 
 // Build FFmpeg encoding arguments for streaming PNG frames via stdin (image2pipe).
 export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath }) {
@@ -246,10 +280,11 @@ async function waitForDevToolsWsUrl(child, profileDir, { timeoutMs = 20_000 } = 
   });
 }
 
-function buildChromeCdpArgs({ profileDir, width, height }) {
+export function buildChromeCdpArgs({ profileDir, width, height, chromeArgs = [] }) {
   return [
     '--headless=new',
     '--disable-gpu',
+    '--enable-unsafe-swiftshader', // software WebGL: same result with or without a GPU
     '--disable-extensions',
     '--hide-scrollbars',
     '--no-first-run',
@@ -262,6 +297,7 @@ function buildChromeCdpArgs({ profileDir, width, height }) {
     '--remote-allow-origins=*',
     `--user-data-dir=${profileDir}`,
     `--window-size=${width},${height}`,
+    ...chromeArgs,
     'about:blank'
   ];
 }
@@ -290,70 +326,80 @@ async function waitTargetLoaded(cdp, targetId, initialSessionId, { timeoutMs = 1
   throw new NanoError('EXEC_ERROR', '等待 HTML 动效页面加载完成超时');
 }
 
-// Render an animated HTML page frame-by-frame via Chrome CDP and encode to outPath (.mov / .webm / .mp4).
-export async function renderHtmlMotion({
-  htmlContent,
-  outPath,
-  width,
-  height,
-  fps = 24,
-  duration = 3,
-  transparent = false,
-  chromeBin = null,
-  ffmpegBin = null,
-  ext = null,
-  timeoutMs = 180_000
-}) {
-  const tools = locateTools();
-  const chrome = chromeBin || tools.chrome;
+// Open one HTML page in headless Chrome and hand it to run({ cdp, opts }).
+// htmlFile is loaded in place, so relative images, scripts and ES modules next to it work;
+// htmlContent goes through a temp file and has no folder of its own.
+async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline }, run) {
+  const chrome = chromeBin || locateTools().chrome;
   if (!chrome) {
     throw new NanoError('TOOL_MISSING', 'html 动效模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
   }
-  const ffmpeg = ffmpegBin || tools.ffmpeg;
-  if (!ffmpeg) {
-    throw new NanoError('TOOL_MISSING', '缺少 FFmpeg，无法编码 HTML 动效视频', { tool: 'ffmpeg' });
-  }
-
-  const totalFrames = Math.max(1, Math.min(1800, Math.round(duration * fps)));
-  const deadline = Date.now() + timeoutMs;
-
-  await withTempDir('html-cdp', async dir => {
-    const htmlFile = path.join(dir, 'motion.html');
+  return withTempDir('html-cdp', async dir => {
     const profileDir = path.join(dir, 'chrome-profile');
     fs.mkdirSync(profileDir, { recursive: true });
-    fs.writeFileSync(htmlFile, htmlContent, 'utf8');
-
-    const pageUrl = pathToFileURL(htmlFile).href;
-    const chromeChild = spawn(chrome, buildChromeCdpArgs({ profileDir, width, height }), {
+    let pageFile = htmlFile;
+    if (!pageFile) {
+      pageFile = path.join(dir, 'motion.html');
+      fs.writeFileSync(pageFile, htmlContent, 'utf8');
+    }
+    const source = htmlContent ?? fs.readFileSync(pageFile, 'utf8');
+    const chromeChild = spawn(chrome, buildChromeCdpArgs({ profileDir, width, height, chromeArgs }), {
       stdio: ['ignore', 'ignore', 'pipe']
     });
 
     let cdp = null;
-    let ff = null;
     try {
       const browserWsUrl = await waitForDevToolsWsUrl(chromeChild, profileDir, { timeoutMs: Math.min(25_000, deadline - Date.now()) });
       cdp = await CdpClient.connect(browserWsUrl);
 
-      const { targetId } = await cdp.send('Target.createTarget', { url: pageUrl });
+      const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
       const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
       let sessionId = attached.sessionId;
       await cdp.send('Page.enable', {}, { sessionId });
       await cdp.send('Runtime.enable', {}, { sessionId });
 
-      sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(15_000, deadline - Date.now()) });
-      const opts = { sessionId };
-
+      let pageError = null;
+      cdp.listeners.add(msg => {
+        if (msg.method === 'Runtime.exceptionThrown') {
+          const d = msg.params?.exceptionDetails;
+          pageError ??= String(d?.exception?.description || d?.text || '').split(/\r?\n/)[0].slice(0, 200);
+        } else if (msg.method === 'Fetch.requestPaused') {
+          const { requestId, request } = msg.params;
+          const file = resolvePageScript(request.url, path.dirname(pageFile));
+          const reply = file
+            ? cdp.send('Fetch.fulfillRequest', {
+              requestId,
+              responseCode: 200,
+              responseHeaders: [
+                { name: 'Content-Type', value: 'text/javascript; charset=utf-8' },
+                { name: 'Access-Control-Allow-Origin', value: '*' }
+              ],
+              body: fs.readFileSync(file).toString('base64')
+            }, { sessionId: msg.sessionId })
+            : cdp.send('Fetch.continueRequest', { requestId }, { sessionId: msg.sessionId });
+          reply.catch(() => {});
+        }
+      });
+      if (htmlFile) {
+        await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'file://*', resourceType: 'Script' }] }, { sessionId });
+      }
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: WEBGL_WATCH }, { sessionId });
+      // Size the page before it loads: 3D scenes read innerWidth/innerHeight once, at start-up.
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width,
         height,
         deviceScaleFactor: 1,
         mobile: false
-      }, opts);
+      }, { sessionId });
       if (transparent) {
         await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
           color: { r: 0, g: 0, b: 0, a: 0 }
-        }, opts);
+        }, { sessionId });
       }
+      await cdp.send('Page.navigate', { url: pathToFileURL(pageFile).href }, { sessionId });
+
+      sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(15_000, deadline - Date.now()) });
+      const opts = { sessionId };
 
       // Wait briefly for web fonts (never block offline runs for more than 1.5 s).
       await cdp.send('Runtime.evaluate', {
@@ -362,8 +408,110 @@ export async function renderHtmlMotion({
         returnByValue: true
       }, opts);
 
-      const ffArgs = buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath });
-      ff = spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
+      // A module may define the seek hook a moment after load. If it never does, its script failed.
+      const warnings = [];
+      if (hasHtmlSeekHook(source)) {
+        const hook = await cdp.send('Runtime.evaluate', {
+          expression: `(async () => {
+            const ready = () => typeof window.__obSeek === 'function' || typeof window.__seek === 'function';
+            for (let i = 0; i < 30 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+            return ready();
+          })()`,
+          awaitPromise: true,
+          returnByValue: true
+        }, opts);
+        if (hook?.result?.value !== true) {
+          warnings.push(`页面没有成功定义 window.__obSeek，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
+        }
+      }
+
+      const result = await run({ cdp, opts });
+      const gl = await cdp.send('Runtime.evaluate', {
+        expression: 'Boolean(window.__obWebgl && window.__obWebgl.failed && !window.__obWebgl.ok)',
+        returnByValue: true
+      }, opts);
+      if (gl?.result?.value === true) {
+        warnings.push('页面需要 WebGL，但本机 Chrome 无法提供，3D 画面没有渲染；请更新 Chrome 后重试');
+      }
+      try { await cdp.send('Browser.close', {}, { timeoutMs: 2_000 }); } catch {}
+      return { ...result, warnings };
+    } finally {
+      if (cdp) cdp.close();
+      if (chromeChild.exitCode == null) {
+        try { chromeChild.kill(); } catch {}
+        await new Promise(resolve => {
+          const t = setTimeout(resolve, 2000);
+          chromeChild.once('exit', () => { clearTimeout(t); resolve(); });
+        });
+      }
+    }
+  });
+}
+
+async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transparent }) {
+  const evalRes = await cdp.send('Runtime.evaluate', {
+    expression: buildSeekExpression(frame / fps, frame, totalFrames, fps),
+    awaitPromise: true,
+    returnByValue: true
+  }, opts);
+  if (evalRes.exceptionDetails) {
+    const msg = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || '页面脚本错误';
+    throw new NanoError('EXEC_ERROR', `HTML 动效第 ${frame} 帧脚本异常：${msg}`);
+  }
+  const shot = await cdp.send('Page.captureScreenshot', {
+    format: 'png',
+    fromSurface: true,
+    omitBackground: transparent
+  }, opts);
+  need(shot?.data, `第 ${frame} 帧截图为空`);
+  return Buffer.from(shot.data, 'base64');
+}
+
+// One still of a WebGL / ES module page, for static html cards. CSS animations are left alone.
+export async function captureHtmlStill({
+  htmlContent, htmlFile = null, pngPath, width, height, transparent = false,
+  chromeBin = null, chromeArgs = [], timeoutMs = 45_000
+}) {
+  return withHtmlPage({
+    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs
+  }, async ({ cdp, opts }) => {
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, omitBackground: transparent }, opts);
+    need(shot?.data, 'Chrome 未生成截图');
+    fs.writeFileSync(pngPath, Buffer.from(shot.data, 'base64'));
+    return {};
+  });
+}
+
+// Render an animated HTML page frame-by-frame via Chrome CDP and encode to outPath (.mov / .webm / .mp4).
+export async function renderHtmlMotion({
+  htmlContent,
+  htmlFile = null,
+  outPath,
+  width,
+  height,
+  fps = 24,
+  duration = 3,
+  transparent = false,
+  chromeBin = null,
+  chromeArgs = [],
+  ffmpegBin = null,
+  ext = null,
+  timeoutMs = 180_000
+}) {
+  const ffmpeg = ffmpegBin || locateTools().ffmpeg;
+  if (!ffmpeg) {
+    throw new NanoError('TOOL_MISSING', '缺少 FFmpeg，无法编码 HTML 动效视频', { tool: 'ffmpeg' });
+  }
+
+  const totalFrames = Math.max(1, Math.min(1800, Math.round(duration * fps)));
+  const deadline = Date.now() + timeoutMs;
+
+  const { warnings } = await withHtmlPage({
+    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline
+  }, async page => {
+    const ffArgs = buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath });
+    const ff = spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
+    try {
       let ffStderr = '';
       let ffFailed = null;
       ff.stderr?.on('data', d => { ffStderr += d.toString('utf8'); });
@@ -382,23 +530,7 @@ export async function renderHtmlMotion({
       for (let f = 0; f < totalFrames; f++) {
         if (ffFailed) throw ffFailed;
         if (Date.now() > deadline) throw new NanoError('EXEC_ERROR', `HTML 动效逐帧渲染超时（已完成 ${f}/${totalFrames} 帧）`);
-        const timeSec = f / fps;
-        const evalRes = await cdp.send('Runtime.evaluate', {
-          expression: buildSeekExpression(timeSec, f, totalFrames, fps),
-          awaitPromise: true,
-          returnByValue: true
-        }, opts);
-        if (evalRes.exceptionDetails) {
-          const msg = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || '页面脚本错误';
-          throw new NanoError('EXEC_ERROR', `HTML 动效第 ${f} 帧脚本异常：${msg}`);
-        }
-        const shot = await cdp.send('Page.captureScreenshot', {
-          format: 'png',
-          fromSurface: true,
-          omitBackground: transparent
-        }, opts);
-        need(shot?.data, `第 ${f} 帧截图为空`);
-        const pngBuf = Buffer.from(shot.data, 'base64');
+        const pngBuf = await capturePagePng(page, { frame: f, totalFrames, fps, transparent });
         if (!ff.stdin.write(pngBuf)) {
           await once(ff.stdin, 'drain');
         }
@@ -406,22 +538,14 @@ export async function renderHtmlMotion({
 
       ff.stdin.end();
       await ffExit;
-      try { await cdp.send('Browser.close', {}, { timeoutMs: 2_000 }); } catch {}
+      return {};
     } finally {
-      if (cdp) cdp.close();
-      if (ff && ff.exitCode == null) {
+      if (ff.exitCode == null) {
         try { ff.stdin?.destroy(); } catch {}
         try { ff.kill(); } catch {}
-      }
-      if (chromeChild.exitCode == null) {
-        try { chromeChild.kill(); } catch {}
-        await new Promise(resolve => {
-          const t = setTimeout(resolve, 2000);
-          chromeChild.once('exit', () => { clearTimeout(t); resolve(); });
-        });
       }
     }
   });
 
-  return { frames: totalFrames, fps, duration, transparent, width, height };
+  return { frames: totalFrames, fps, duration, transparent, width, height, warnings };
 }
