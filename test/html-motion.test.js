@@ -13,11 +13,12 @@ import {
   buildSeekExpression,
   hasHtmlSeekHook,
   needsCdpPage,
+  pageErrorText,
   renderHtmlMotion,
   resolvePageScript,
   shouldAnimateHtml
 } from '../src/html-motion.js';
-import { locateTools, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
+import { locateTools, probeMedia, runFfmpeg, runFfprobe } from '../src/ffmpeg.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin', 'ob-nano.js');
@@ -70,13 +71,19 @@ test('html-motion 纯函数：自动检测 __obSeek、FFmpeg 参数构造（ProR
   assert.equal(shouldAnimateHtml('<script>window.__obSeek = () => {};</script>', false), false);
 
   const movArgs = buildHtmlMotionFfmpegArgs({ fps: 24, duration: 2, transparent: true, outPath: 'a.mov' });
-  assert.ok(movArgs.includes('prores_ks') && movArgs.includes('yuva444p10le'));
+  assert.ok(movArgs.includes('prores_ks'));
 
   const webmArgs = buildHtmlMotionFfmpegArgs({ fps: 30, duration: 2, transparent: true, outPath: 'a.webm' });
-  assert.ok(webmArgs.includes('libvpx-vp9') && webmArgs.includes('yuva420p') && webmArgs.includes('-auto-alt-ref'));
+  assert.ok(webmArgs.includes('libvpx-vp9') && webmArgs.includes('-auto-alt-ref'));
 
   const mp4Args = buildHtmlMotionFfmpegArgs({ fps: 24, duration: 2, transparent: false, outPath: 'a.mp4' });
   assert.ok(mp4Args.includes('libx264') && mp4Args.includes('anullsrc=r=48000:cl=stereo'));
+
+  for (const [args, pixFmt] of [[movArgs, 'yuva444p10le'], [webmArgs, 'yuva420p'], [mp4Args, 'yuv420p']]) {
+    const vf = args[args.indexOf('-vf') + 1];
+    assert.ok(vf.includes('out_color_matrix=bt709') && vf.includes(`format=${pixFmt},`), vf);
+    assert.equal(args[args.indexOf('-colorspace') + 1], 'bt709');
+  }
 
   const expr = buildSeekExpression(0.5, 12, 24, 24);
   assert.match(expr, /window\.__obSeek/);
@@ -221,7 +228,7 @@ test('本地脚本只放行网页所在文件夹内的 .js / .mjs（含空格、
   assert.equal(resolvePageScript('https://example.com/a.js', page), null);
 });
 
-test('html 静态卡片：只有 WebGL 或模块页面才走 CDP，且 Chrome 始终启用软件 WebGL', () => {
+test('html 静态卡片：带脚本的页面才走 CDP，且 Chrome 始终启用软件 WebGL', () => {
   assert.equal(needsCdpPage('<div>price card</div>'), false);
   assert.equal(needsCdpPage('<p>Three products, THREE colours</p>'), false);
   assert.equal(needsCdpPage('<script type="module" src="./a.js"></script>'), true);
@@ -231,11 +238,30 @@ test('html 静态卡片：只有 WebGL 或模块页面才走 CDP，且 Chrome �
   assert.ok(!args.some(a => /allow-file-access|disable-web-security/.test(a)), '不得放开全盘文件读取');
 });
 
+test('页面报错文本：取异常与 console.error，合并空白、去掉堆栈并截短，忽略其他事件', () => {
+  const thrown = d => ({ method: 'Runtime.exceptionThrown', params: { exceptionDetails: d } });
+  const logged = (type, ...args) => ({ method: 'Runtime.consoleAPICalled', params: { type, args } });
+  assert.equal(pageErrorText(thrown({ text: 'Uncaught', exception: { description: 'Error: boom\r\n    at file:///x.js:1:1' } })), 'Error: boom');
+  assert.equal(pageErrorText(logged('error', { value: 'Shader Error\n\nERROR: 0:1' }, { value: 7 })), 'Shader Error ERROR: 0:1 7');
+  assert.equal(pageErrorText(logged('error', { subtype: 'error', description: 'TypeError: x\n    at a.js' })), 'TypeError: x');
+  assert.equal(pageErrorText(logged('error', { value: 'a'.repeat(500) })).length, 200);
+  for (const msg of [logged('warning', { value: 'w' }), logged('error'), { method: 'Page.loadEventFired' }, { id: 1 }]) assert.equal(pageErrorText(msg), null);
+});
+
+// Average of raw interleaved pixels. Done here because FFmpeg 9.1 can crash when it scales a
+// BT.709-tagged picture straight down to 1x1.
+function meanPixel(file, channels) {
+  const buf = fs.readFileSync(file);
+  const sum = new Array(channels).fill(0);
+  for (let i = 0; i < buf.length; i++) sum[i % channels] += buf[i];
+  return sum.map(v => Math.round(v / (buf.length / channels)));
+}
+
 // Mean RGB of the area given by an FFmpeg crop, for one frame of a clip.
 async function meanRgb(src, frame, crop, dir) {
   const raw = path.join(dir, `rgb-${path.parse(src).name}-${frame}.raw`);
-  await runFfmpeg(['-y', '-v', 'error', '-i', src, '-vf', `select=eq(n\\,${frame}),crop=${crop},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
-  return [...fs.readFileSync(raw)];
+  await runFfmpeg(['-y', '-v', 'error', '-i', src, '-vf', `select=eq(n\\,${frame}),crop=${crop}`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+  return meanPixel(raw, 3);
 }
 
 test('标准 MCP 与 CLI：3D 预演渲染 WebGL、加载同文件夹模块、逐帧准确并铺满画面', async t => {
@@ -320,4 +346,86 @@ test('3D 预演：WebGL 不可用或脚本没有加载时，回执给出提醒�
   const blocked = await renderHtmlMotion({ ...base, htmlFile, htmlContent: fs.readFileSync(htmlFile, 'utf8'), outPath: path.join(dir, 'blocked.mp4') });
   assert.equal(blocked.warnings.length, 1);
   assert.match(blocked.warnings[0], /__obSeek/);
+});
+
+test('标准 MCP：HTML 成片按 BT.709 编码，颜色与网页一致，经 ob_render 剪辑或叠加后不变', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  const rgb = [220, 40, 60];
+  const html = `<!doctype html><style>body{margin:0;background:transparent}
+    div{position:absolute;left:160px;top:160px;width:400px;height:400px;background:rgb(${rgb})}</style><div></div>`;
+  const jobs = [false, true].flatMap(animate => ['mp4', 'mov', 'webm'].map(ext => ({ animate, ext, out: path.join(dir, `${animate ? 'anim' : 'still'}.${ext}`) })));
+  const init = { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } };
+  const replies = await mcpCallSequence([init, ...jobs.map((j, i) => ({
+    jsonrpc: '2.0', id: i + 1, method: 'tools/call',
+    params: { name: 'ob_synth', arguments: { mode: 'html', html, out: j.out, animate: j.animate, transparent: j.ext !== 'mp4', duration: 1, fps: 12, aspect: '1:1', resolution: '720p' } }
+  }))]);
+
+  // Decode as BT.709 whatever the tags say, the way an HD player does.
+  const colorAt = async (file, at, crop = '8:8:356:356') => {
+    const raw = path.join(dir, 'px.raw');
+    const decoder = file.endsWith('.webm') ? ['-c:v', 'libvpx-vp9'] : [];
+    await runFfmpeg(['-y', '-v', 'error', ...decoder, '-ss', String(at), '-i', file, '-frames:v', '1',
+      '-vf', `scale=in_color_matrix=bt709:in_range=tv,format=rgba,crop=${crop}`, '-f', 'rawvideo', raw]);
+    return meanPixel(raw, 4);
+  };
+  const near = (got, label) => assert.ok(rgb.every((v, i) => Math.abs(v - got[i]) <= 5), `${label}: ${got}`);
+
+  for (const [i, j] of jobs.entries()) {
+    const res = JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text);
+    assert.equal(res.animated, j.animate);
+    const { stdout } = await runFfprobe(['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=color_range,color_space,color_primaries,color_transfer', '-of', 'json', j.out]);
+    const { color_range: range, ...tags } = JSON.parse(stdout.toString('utf8')).streams[0];
+    assert.deepEqual(tags, { color_space: 'bt709', color_transfer: 'bt709', color_primaries: 'bt709' }, j.out);
+    // ProRes stores no range; older FFmpeg versions leave it out instead of reporting the implied tv.
+    assert.ok(range === 'tv' || (j.ext === 'mov' && range === undefined), `${j.out}: color_range=${range}`);
+    near(await colorAt(j.out, 0.5), path.basename(j.out));
+    if (j.ext !== 'mp4') assert.equal((await colorAt(j.out, 0.5, '8:8:0:0'))[3], 0, `${j.out} 的空白处应保持透明`);
+  }
+
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x223344:s=720x720:r=24:d=1', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(dir, 'base.mp4')]);
+  const timelinePath = path.join(dir, 'timeline.json');
+  fs.writeFileSync(timelinePath, JSON.stringify({
+    output: { path: 'final.mp4', aspect: '1:1', resolution: '720p', fps: 24, hwAccel: 'cpu' },
+    clips: [
+      { id: 's01', src: 'base.mp4', trim: [0, 0.8], overlays: [{ src: 'anim.mov', start: 0, end: 0.8 }] },
+      { id: 's02', src: 'anim.mp4', trim: [0, 0.8] }
+    ]
+  }));
+  const rendered = await mcpCallSequence([init, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ob_render', arguments: { timelinePath } } }]);
+  assert.equal(JSON.parse(rendered.find(r => r.id === 1).result.content[0].text).ok, true);
+  near(await colorAt(path.join(dir, 'final.mp4'), 0.4), '叠加层');
+  near(await colorAt(path.join(dir, 'final.mp4'), 1.2), '剪辑片段');
+});
+
+test('标准 MCP：页面脚本报错时照常出片，并在 warnings 里给出去重后的原因', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  const pages = {
+    logged: '<script>window.__obSeek = () => { console.error("Shader Error\\n\\nERROR: 0:1"); };</script>',
+    thrown: '<script>window.__obSeek = () => {};</script><script>throw new Error("scene setup failed")</script>',
+    card: '<b>card</b><script>missingFunction()</script>',
+    many: '<script>window.__obSeek = (t, f) => { console.error("bad frame " + f); };</script>',
+    fine: '<b>card</b><script>console.warn("ok"); document.body.style.background = "red";</script>'
+  };
+  const names = Object.keys(pages);
+  const replies = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    ...names.map((n, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'ob_synth', arguments: { mode: 'html', html: `<!doctype html><body>${pages[n]}</body>`, out: path.join(dir, `${n}.mp4`), duration: 0.5, fps: 12, aspect: '1:1', resolution: '720p' } } }))
+  ]);
+  const warnings = Object.fromEntries(names.map((n, i) => [n, JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text).warnings]));
+  for (const n of names) assert.ok(fs.existsSync(path.join(dir, `${n}.mp4`)), n);
+  const prefix = '页面脚本报错，画面可能不完整：';
+  assert.deepEqual(warnings.logged, [`${prefix}Shader Error ERROR: 0:1`]);
+  assert.deepEqual(warnings.thrown, [`${prefix}Error: scene setup failed`]);
+  assert.equal(warnings.card.length, 1);
+  assert.match(warnings.card[0], /missingFunction is not defined/);
+  assert.deepEqual(warnings.many, [`${prefix}bad frame 0；bad frame 1；bad frame 2`]);
+  assert.equal(warnings.fine, undefined);
 });

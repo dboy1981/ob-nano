@@ -304,6 +304,12 @@ export async function detectHardwareEncoder({ refresh = false } = {}) {
   return cachedHwEncoder;
 }
 
+// HD players assume BT.709, while FFmpeg converts RGB with BT.601 unless told otherwise.
+// Use the filter as the last step before encoding, together with the tags.
+export const BT709_TAGS = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
+export const bt709Filter = (pixFmt = 'yuv420p') =>
+  `scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt},setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709`;
+
 export function videoCodecArgs(encoder, { crf = 19, preset = 'medium', bitrate = '6M' } = {}) {
   if (encoder === 'h264_videotoolbox') {
     return ['-c:v', 'h264_videotoolbox', '-b:v', bitrate, '-allow_sw', '1', '-pix_fmt', 'yuv420p'];
