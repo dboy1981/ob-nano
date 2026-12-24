@@ -158,6 +158,29 @@ function makeRichDeck(imgPng, imgJpg) {
         callout: { title: '关键提醒', text: '所有生成过程 100% 本地离线，零外部 API 依赖。' }
       },
       {
+        layout: 'bento',
+        eyebrow: 'OVERVIEW',
+        title: '四大业务支柱同步突破',
+        bento: {
+          hero: { tag: 'TOP WIN', value: '¥1,280万', title: '季度收入创历史新高', text: '企业直客与生态合作双轮驱动', image: imgPng },
+          items: [
+            { tag: 'RETENTION', value: '68.5%', title: '次月留存 +6.2pt' },
+            { tag: 'SPEED', value: '-55%', title: '交付周期腰斩' },
+            { tag: 'NPS', value: '74', title: '进入行业前 10%' }
+          ]
+        }
+      },
+      {
+        layout: 'hero_stat',
+        eyebrow: 'EFFICIENCY',
+        title: '单项目制作耗时从 10 天降至 4.5 天',
+        stat: { value: '-55%', label: '端到端周期', delta: '提速 2.2×', context: '核心环节全部实现结构化复用' },
+        bullets: [
+          { title: '同源产出', text: 'PPTX、网页与讲解视频一份 JSON 直出' },
+          { title: '自动质检', text: '返工率较上季度下降 60%' }
+        ]
+      },
+      {
         layout: 'closing',
         title: '感谢聆听 · Q&A',
         subtitle: 'OpenBacklot Nano — One Deck, Every Format',
@@ -193,7 +216,7 @@ test('纯模块 src/pptx.js：ZIP 往返、全 11 种版式/主题/画幅、图�
   const deck = makeRichDeck(imgPng, imgJpg);
   assert.equal(deck.slides.length, PPT_LAYOUTS.length);
   const built = buildPptxBuffer(deck, { baseDir: dir });
-  assert.equal(built.slideCount, 11);
+  assert.equal(built.slideCount, 13);
   assert.equal(built.warnings.length, 0);
 
   // Verify required OOXML parts inside the ZIP
@@ -210,13 +233,15 @@ test('纯模块 src/pptx.js：ZIP 往返、全 11 种版式/主题/画幅、图�
     'docProps/core.xml',
     'docProps/app.xml',
     'ppt/slides/slide1.xml',
-    'ppt/slides/slide11.xml',
+    'ppt/slides/slide13.xml',
     'ppt/notesSlides/notesSlide1.xml'
   ]) {
     assert.ok(parts.has(required), `PPTX 缺少关键 OOXML 部件: ${required}`);
   }
   const slide1Xml = parts.get('ppt/slides/slide1.xml').toString('utf8');
   assert.match(slide1Xml, /<a:srcRect\b/, 'cover 模式图片应写入原生 OOXML 裁剪避免拉伸');
+  const slide3Xml = parts.get('ppt/slides/slide3.xml').toString('utf8');
+  assert.match(slide3Xml, /<a:outerShdw\b/, '卡片应包含柔和 OOXML 投影');
   const slide6Xml = parts.get('ppt/slides/slide6.xml').toString('utf8');
   assert.match(slide6Xml, /<a:tbl>/, 'table 版式应生成原生 OOXML 表格');
   assert.match(slide6Xml, /通用商业 PPT 引擎/);
@@ -224,7 +249,7 @@ test('纯模块 src/pptx.js：ZIP 往返、全 11 种版式/主题/画幅、图�
   // 3. Round-trip parsePptxBuffer
   const parsed = parsePptxBuffer(built.buffer);
   assert.equal(parsed.aspect, '16:9');
-  assert.equal(parsed.slides.length, 11);
+  assert.equal(parsed.slides.length, 13);
   assert.equal(parsed.title, 'Q4 商业汇报 & 影视提案演示');
   assert.equal(parsed.slides[0].notes, '欢迎来到第四季度复盘汇报。');
   assert.equal(parsed.slides[5].layout, 'table');
@@ -306,12 +331,18 @@ test('ob_synth(mode="ppt")：多端产出（.pptx / .html / .mp4 / timeline.json
   assert.ok(fs.existsSync(pptxOut));
   assert.equal(parsePptxBuffer(fs.readFileSync(pptxOut)).slides.length, 2);
 
-  // 2. deckPath -> .html
+  // 2. deckPath -> .html & contact sheet .jpg
   const htmlOut = path.join(dir, '汇报.html');
   const rHtml = await callTool('ob_synth', { mode: 'ppt', deckPath, out: htmlOut });
   assert.equal(rHtml.format, 'html');
   const htmlText = fs.readFileSync(htmlOut, 'utf8');
   assert.match(htmlText, /data:image\/png;base64,/);
+
+  const sheetOut = path.join(dir, '汇报联系表.jpg');
+  const rSheet = await callTool('ob_synth', { mode: 'ppt', deckPath, out: sheetOut });
+  assert.equal(rSheet.format, 'contact_sheet');
+  assert.equal(rSheet.slideCount, 2);
+  assert.ok(fs.existsSync(sheetOut) && fs.statSync(sheetOut).size > 1000);
 
   // 3. deckPath -> .mp4 (fast silent test with narrate:false)
   const mp4Out = path.join(dir, '汇报视频.mp4');
