@@ -34,7 +34,7 @@ export function takeFinding(piece, transcript) {
     return { code: 'TAKE_REJECTED', severity: whole ? 'error' : 'warn', codes: qc.codes, whole };
   }
   const heard = speechHeard(piece.clip);
-  const codes = qc.codes.filter(c => REVIEW_CODES.has(c) && !(c.startsWith('LINE_') && (transcript || !heard)));
+  const codes = qc.codes.filter(c => REVIEW_CODES.has(c) && !(c.startsWith('LINE_') && (transcript || !heard)) && !(c === 'LOUD_AUDIO' && !heard));
   return codes.length ? { code: 'TAKE_FLAGGED', severity: codes.includes('LINE_UNHEARD') ? 'error' : 'warn', codes } : null;
 }
 

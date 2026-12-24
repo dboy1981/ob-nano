@@ -34,6 +34,14 @@ OB-Nano has **no web console, no database, and no state machine**. Keep all crea
 7. `ob_synth` — Zero-video-API synthesis (`25d`, `html`, `animatic`, `tts`, `score`, `sfx`). `tts` uses Kokoro (offline; voices like `zf_xiaobei`, `zm_yunxi`, `af_heart`), edge-tts (`zh-CN-YunxiNeural`…) or macOS `say` — the voice name picks the engine; one line per sentence returns `segments` ([start, end] per line) for subtitles and cut points.
 8. `ob_render` — Hardware-accelerated render from declarative `timeline.json` in cached, resumable segments (`pending:true` → call again with the same arguments; `preview=true` → fast 540p draft) (+ transitions, framing, push-in/pan, speed ramps, text layers, grades/LUTs, VAD SRT/ASS, -16 LUFS, BGM ducking, optional FCPXML/OTIO/Jianying export) + post-flight verification.
 
+## Review Rules
+1. **Riskiest thing first.** Before a full render, make the smallest still, clip or `preview` that can prove the riskiest requirement wrong, and look at it.
+2. **Check the user's words.** Quote each requirement from the request and say what must be seen or heard. Your own additions are choices, not requirements: failing one is no reason to redo work.
+3. **Evidence or "uncertain".** Every pass or fail names the file and the second. A few sampled frames cannot prove something never happens; a still cannot prove timing or sound. If you did not see or hear it, say uncertain and look closer: `ob_frame` `times` with `crop` works on source pixels, so small text, hands and contact points stay sharp.
+4. **Fix only what failed.** Change that clip, field or function, never the whole timeline or script: rewrites lose details that were already right. If shared code changed, recheck every shot that uses it.
+5. **Recheck the same spot.** Keep the old render, then `ob_frame({mode:"pair", src:<before>, compareSrc:<after>, times:[t1,t2], crop, out})`. `warnings` means nothing changed: render again or look for the real cause. Then look at the neighbouring shots.
+6. **Judge the delivered file.** `qcWarnings` of the final `ob_render` lists black gaps, freezes, missing sound, strobing and overload with times and clip numbers. Look at each: it is a fault or a choice. In the handover, name what stays open or unchecked.
+
 ## Token-Saving Iron Laws
 - Reuse known preferences. Read a targeted wiki entry only when context is missing.
 - Prefer file paths and `detail:"summary"` for ob_compile, ob_inspect and ob_render. Use full for inline edits. Keep the goal, rev, exceptions and reportPath for handoff. On reportError, verify committed changes before retrying.

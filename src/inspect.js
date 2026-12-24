@@ -35,64 +35,105 @@ function sumIntervals(intervals) {
   return intervals.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0);
 }
 
-export async function measureVideoSignals(file, info) {
+const BLACK_GAP_SEC = 0.4;
+const FREEZE_GAP_SEC = 1;
+const SOUND_GAP_SEC = 1.5;
+export const TOO_LOUD_LUFS = -6; // even loud pop masters stay below this
+
+const LUMA_STEP = 38;        // average brightness change (0-255) that reads as a flash or a cut
+const STROBE_WINDOW = 1.25;  // three such changes back and forth within this many seconds is strobing
+
+// One cut or fade changes the brightness once. Strobing goes up, down and up again.
+export function lumaChanges(samples) {
+  const swings = [];
+  const jumps = [];
+  let maxJump = 0;
+  let dir = 0;
+  let hi = samples[0]?.y;
+  let lo = hi;
+  for (let i = 1; i < samples.length; i++) {
+    const { t, y } = samples[i];
+    const step = y - samples[i - 1].y;
+    maxJump = Math.max(maxJump, Math.abs(step));
+    if (Math.abs(step) >= LUMA_STEP) jumps.push(t);
+    hi = Math.max(hi, y);
+    lo = Math.min(lo, y);
+    if (dir >= 0 && y <= hi - LUMA_STEP) { swings.push(t); dir = -1; lo = y; }
+    else if (dir <= 0 && y >= lo + LUMA_STEP) { swings.push(t); dir = 1; hi = y; }
+  }
+  const at = swings.findIndex((t, i) => i + 2 < swings.length && swings[i + 2] - t <= STROBE_WINDOW);
+  return { maxJump: Math.round(maxJump * 10) / 10, jumps, strobe: at < 0 ? null : [swings[at], swings[at + 2]] };
+}
+
+// film: true checks a finished render: decoding and all detectors in a single pass at reduced size.
+export async function measureVideoSignals(file, info, { film = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   // 1) Strict decode check (-xerror)
   let decodeOk = true;
   let decodeError = null;
+  if (!film) {
+    try {
+      await runFfmpeg([
+        '-nostdin', '-v', 'error', '-xerror', '-threads', '1',
+        '-i', file, '-map', '0:v:0', '-map', '0:a?', '-f', 'null', '-'
+      ], { step: 'xerror_decode', timeoutMs });
+    } catch (err) {
+      decodeOk = false;
+      decodeError = err.message;
+    }
+  }
+
+  // 2) Black + freeze + brightness per frame + audio silence + ebur128 loudness in one pass
+  const small = 'scale=480:-2:flags=fast_bilinear';
+  const vf = [
+    ...(film ? [small] : []),
+    'blackdetect=d=0.1:pix_th=0.10', 'freezedetect=n=-50dB:d=0.35',
+    ...(film ? [] : ['scale=240:-2']),
+    'format=yuv420p', 'signalstats', 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-'
+  ].join(',');
+  // "gap" finds sound that is really gone; the first detector also counts quiet pauses.
+  const af = info.audio ? `silencedetect=n=-40dB:d=0.30,silencedetect@gap=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet` : null;
+  const args = ['-nostdin', '-hide_banner', ...(film ? ['-xerror'] : []), '-i', file, '-vf', vf];
+  if (af) args.push('-af', af);
+  else args.push('-an');
+  args.push('-f', 'null', '-');
+  let stdout = '';
+  let stderr = '';
   try {
-    await runFfmpeg([
-      '-nostdin', '-v', 'error', '-xerror', '-threads', '1',
-      '-i', file, '-map', '0:v:0', '-map', '0:a?', '-f', 'null', '-'
-    ], { step: 'xerror_decode', timeoutMs: 90_000 });
+    const scan = await runFfmpeg(args, { step: 'l1_scan', timeoutMs });
+    stdout = scan.stdout.toString('utf8');
+    stderr = scan.stderr;
   } catch (err) {
+    if (!film || err.details?.exitCode == null) throw err;
     decodeOk = false;
     decodeError = err.message;
   }
 
-  // 2) Black + freeze + audio silence + ebur128 loudness in one lightweight pass
-  const vf = 'blackdetect=d=0.1:pix_th=0.10,freezedetect=n=-50dB:d=0.35';
-  const af = info.audio ? 'silencedetect=n=-40dB:d=0.30,ebur128=framelog=quiet' : null;
-  const args = ['-nostdin', '-hide_banner', '-i', file, '-vf', vf];
-  if (af) args.push('-af', af);
-  else args.push('-an');
-  args.push('-f', 'null', '-');
-  const { stderr } = await runFfmpeg(args, { step: 'l1_scan', timeoutMs: 90_000 });
-
-  const blackIntervals = parseIntervals(stderr, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
-  const freezeIntervals = parseIntervals(stderr, /freeze_start:\s*([\d.]+)/, /freeze_end:\s*([\d.]+)/, dur);
-  const silenceIntervals = info.audio
-    ? parseIntervals(stderr, /silence_start:\s*([\d.]+)/, /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/, dur)
-    : [];
+  const lines = stderr.split(/\r?\n/);
+  const gapLog = lines.filter(l => l.includes('silencedetect@gap')).join('\n');
+  const mainLog = lines.filter(l => !l.includes('silencedetect@gap')).join('\n');
+  const silences = log => (info.audio
+    ? parseIntervals(log, /silence_start:\s*(-?[\d.]+)/, /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/, dur)
+    : []);
+  const blackIntervals = parseIntervals(mainLog, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
+  const freezeIntervals = parseIntervals(mainLog, /freeze_start:\s*([\d.]+)/, /freeze_end:\s*([\d.]+)/, dur);
 
   let lufs = null;
-  const lufsMatches = [...stderr.matchAll(/I:\s*(-?[\d.]+)\s*LUFS/g)];
+  const lufsMatches = [...mainLog.matchAll(/I:\s*(-?[\d.]+)\s*LUFS/g)];
   if (lufsMatches.length) {
     const val = Number(lufsMatches.at(-1)[1]);
     if (Number.isFinite(val)) lufs = Math.round(val * 10) / 10;
   }
 
-  // 3) Temporal flicker probe (2fps signalstats YAVG delta)
-  let maxLumaJump = 0;
-  let flickerAlert = false;
-  try {
-    const { stdout } = await runFfmpeg([
-      '-nostdin', '-hide_banner', '-v', 'error', '-i', file,
-      '-vf', 'fps=2,scale=240:-2,signalstats,metadata=mode=print:file=-',
-      '-an', '-f', 'null', '-'
-    ], { step: 'flicker_probe', timeoutMs: 45_000 });
-    const yVals = [];
-    for (const line of stdout.toString('utf8').split(/\r?\n/)) {
-      const m = /lavfi\.signalstats\.YAVG=([-\d.]+)/.exec(line);
-      if (m) yVals.push(Number(m[1]));
-    }
-    for (let i = 1; i < yVals.length; i++) {
-      const jump = Math.abs(yVals[i] - yVals[i - 1]);
-      if (jump > maxLumaJump) maxLumaJump = jump;
-    }
-    maxLumaJump = Math.round(maxLumaJump * 10) / 10;
-    flickerAlert = maxLumaJump >= 38;
-  } catch {}
+  const samples = [];
+  let t = 0;
+  for (const line of stdout.split(/\r?\n/)) {
+    const at = /pts_time:\s*(-?[\d.]+)/.exec(line);
+    if (at) t = Number(at[1]);
+    const y = /lavfi\.signalstats\.YAVG=([-\d.]+)/.exec(line);
+    if (y) samples.push({ t, y: Number(y[1]) });
+  }
+  const luma = lumaChanges(samples);
 
   return {
     decodeOk,
@@ -101,12 +142,32 @@ export async function measureVideoSignals(file, info) {
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
     freezeIntervals,
-    silenceIntervals,
+    silenceIntervals: silences(mainLog),
+    soundGaps: silences(gapLog),
     lufs,
-    maxLumaJump,
-    flickerAlert
+    maxLumaJump: luma.maxJump,
+    lumaJumps: luma.jumps,
+    strobe: luma.strobe
   };
 }
+
+const EDGE_SEC = 0.12;
+const overlaps = ([a, b], [c, d]) => a < d && c < b;
+
+// Faults between the first and last picture. Heads and tails belong to computeSafeAutoTrim.
+export function midFaults(signals) {
+  const inside = ([a, b]) => a > EDGE_SEC && b < signals.duration - EDGE_SEC;
+  const longer = (list, min) => (list || []).filter(r => inside(r) && r[1] - r[0] >= min);
+  const black = longer(signals.blackIntervals, BLACK_GAP_SEC);
+  return {
+    black,
+    // A black picture is frozen too: report it once.
+    freeze: longer(signals.freezeIntervals, FREEZE_GAP_SEC).filter(r => !(signals.blackIntervals || []).some(b => overlaps(b, r))),
+    sound: longer(signals.soundGaps, SOUND_GAP_SEC)
+  };
+}
+
+export const spanText = ([a, b]) => `${a.toFixed(1)}–${b.toFixed(1)} 秒`;
 
 export function computeSafeAutoTrim(signals, { minKeepSec = 0.7, breathHead = 0.15, breathTail = 0.22 } = {}) {
   const dur = signals.duration || 0;
@@ -200,7 +261,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
-  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT']);
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO']);
 const withReview = (verdict, issues) => (verdict === 'ok' && issues.some(i => REVIEW_CODES.has(i.code)) ? 'review' : verdict);
 
 const INLINE_SEGMENTS = 40;
@@ -400,9 +461,9 @@ export async function inspectBatch(input = {}) {
         verdict = 'hard_fail';
         issues.push({ code: 'BLACK_FRAME', msg: `黑场占比 ${Math.round(signals.blackShare * 100)}%，直接重拍勿送审` });
       }
-      if (signals.flickerAlert) {
+      if (signals.strobe) {
         verdict = 'hard_fail';
-        issues.push({ code: 'FLICKER_STROBE', msg: `高频异常闪烁 ΔY=${signals.maxLumaJump}，直接重拍勿送审` });
+        issues.push({ code: 'FLICKER_STROBE', range: signals.strobe, msg: `${spanText(signals.strobe)}明暗反复闪烁，直接重拍勿送审` });
       }
     }
 
@@ -419,6 +480,17 @@ export async function inspectBatch(input = {}) {
       if (signals.lufs != null && signals.lufs < -42) {
         issues.push({ code: 'LOW_AUDIO', msg: `音频响度极低（${signals.lufs} LUFS），接近静音` });
       }
+      if (signals.lufs != null && signals.lufs > TOO_LOUD_LUFS) {
+        issues.push({ code: 'LOUD_AUDIO', msg: `音量过大（${signals.lufs} LUFS），很可能爆音，请听一下` });
+      }
+      const mid = midFaults(signals);
+      const spans = list => list.slice(0, 5).map(spanText).join('、');
+      if (mid.black.length && !item.titleCard) issues.push({ code: 'BLACK_GAP', range: mid.black[0], msg: `中间有黑场：${spans(mid.black)}` });
+      if (mid.freeze.length) issues.push({ code: 'FREEZE_MID', range: mid.freeze[0], msg: `中间画面定格：${spans(mid.freeze)}，若不是有意停留请剪掉` });
+      if (mid.sound.length) issues.push({ code: 'SOUND_GAP', range: mid.sound[0], msg: `中间完全没有声音：${spans(mid.sound)}` });
+      // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
+      const jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
+      if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
     }
 
     const asr = verdict !== 'hard_fail' && info.audio ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration) : null;

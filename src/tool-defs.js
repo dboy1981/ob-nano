@@ -150,7 +150,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. ' +
+    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen parts, bad audio, length, identity/seam drift, lines and lip-sync. ' +
       'Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
       'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
@@ -207,7 +207,7 @@ export const TOOLS = Object.freeze([
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
-        crop: list('tail/times: [x, y, width, height] in source pixels', 'number'),
+        crop: list('tail/times/pair: [x, y, width, height] in source pixels', 'number'),
         range: list('scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
@@ -221,7 +221,7 @@ export const TOOLS = Object.freeze([
       out: str('File written'),
       frames: any('times: time and path per image'),
       panels: any('slice_grid: row, col and path per panel'),
-      warnings: any('slice_grid: panels do not have the shape in grid.aspect'),
+      warnings: any('slice_grid: wrong panel shape; pair: nothing changed'),
       seamMetric: any('seam: meanAbsDiff (0-255) and seamless'),
       characters: any('cast_sheet: per-character ref and shot drift metrics'),
       scenes: any('scenes: start and end per shot'),

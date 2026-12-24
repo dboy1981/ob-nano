@@ -1,5 +1,6 @@
 // ob_frame: Deterministic pixel & audio extractor (tail frame, timed/cropped frames, voice sample, grid slice, pair, seam)
 // plus footage analysis (shot changes, similar frames, audio sync between takes).
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
@@ -22,14 +23,50 @@ function buildCropFilter(crop, width) {
   return parts.join(',');
 }
 
-async function extractRawRgb(file, seconds, side = 160) {
+async function extractRawRgb(file, seconds, { side = 160, crop = '' } = {}) {
   const args = ['-nostdin', '-v', 'error', '-threads', '1'];
   if (seconds > 0) args.push('-ss', seconds.toFixed(3));
-  args.push('-i', file, '-an', '-map', '0:v:0', '-vf', `scale=${side}:${side}:flags=bilinear,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-');
+  args.push('-i', file, '-an', '-map', '0:v:0', '-vf', `${crop}scale=${side}:${side}:flags=bilinear,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-');
   const { stdout } = await runFfmpeg(args, { step: 'rgb_patch', timeoutMs: 25_000 });
   const expected = side * side * 3;
   return stdout.length >= expected ? stdout.subarray(0, expected) : null;
 }
+
+async function sameBytes(a, b) {
+  if (fs.statSync(a).size !== fs.statSync(b).size) return false;
+  const hash = async file => {
+    const h = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) h.update(chunk);
+    return h.digest('hex');
+  };
+  const [x, y] = await Promise.all([hash(a), hash(b)]);
+  return x === y;
+}
+
+// The same region in both files: crop is in src pixels and follows the size of compareSrc (e.g. a preview).
+function pairCrops(crop, a, b) {
+  if (crop == null) return ['', ''];
+  need(Array.isArray(crop) && crop.length === 4 && crop.every(n => Number.isFinite(Number(n))), 'crop 须为 [x, y, 宽, 高]');
+  need(a && b, 'crop 需要两个文件都有画面');
+  const [x, y, w, h] = crop.map(n => Math.round(Number(n)));
+  need(x >= 0 && y >= 0 && w >= 2 && h >= 2 && x + w <= a.width && y + h <= a.height, `crop 超出 src 画面（${a.width}x${a.height}）`);
+  const filter = (sx, sy) => {
+    const cw = Math.max(2, Math.round(w * sx));
+    const ch = Math.max(2, Math.round(h * sy));
+    return `crop=${cw}:${ch}:${Math.round(x * sx)}:${Math.round(y * sy)}:exact=1,`;
+  };
+  return [filter(1, 1), filter(b.width / a.width, b.height / a.height)];
+}
+
+// Before/after checks: catch a fix that never reached the picture.
+async function unchangedWarnings(a, b) {
+  if (await sameBytes(a.file, b.file)) return ['两个文件完全相同；如果这是改前改后对比，改动没有生效，请确认已重新渲染'];
+  const [x, y] = await Promise.all([a, b].map(m => extractRawRgb(m.file, m.at, { crop: m.crop })));
+  if (!x || !y || x.some((v, i) => Math.abs(v - y[i]) > 12)) return [];
+  return ['这两帧看不出差别；如果这是改前改后对比，问题可能还在，或用 crop 放大出问题的区域再看'];
+}
+
+const evenHeight = (crop, w) => Math.max(2, Math.round((w * crop[3]) / crop[2] / 2) * 2);
 
 const ASPECT_TOLERANCE = 0.05;
 
@@ -236,17 +273,23 @@ export async function extractFrame(input = {}) {
     const timeA = input.times?.[0] ?? Math.max(0, (info.duration || 0) * 0.5);
     const timeB = input.times?.[1] ?? input.times?.[0] ?? Math.max(0, (compInfo.duration || 0) * 0.5);
     const w = Math.max(160, Math.min(1080, Number(input.width) || 480));
+    const [cropA, cropB] = pairCrops(input.crop, info.video, compInfo.video);
     const tmp = tempOutputSibling(out, path.extname(out) || '.jpg');
     try {
       await runFfmpeg([
         '-nostdin', '-v', 'error', '-y',
         '-ss', Number(timeA).toFixed(3), '-i', src,
         '-ss', Number(timeB).toFixed(3), '-i', compareSrc,
-        '-filter_complex', `[0:v]scale=${w}:-2[a];[1:v]scale=${w}:-2[b];[a][b]hstack=inputs=2[out]`,
+        '-filter_complex', cropA
+          // Rounding may leave the two crops a pixel apart in height, and hstack needs them equal.
+          ? `[0:v]${cropA}scale=${w}:${evenHeight(input.crop, w)},setsar=1[a];[1:v]${cropB}scale=${w}:${evenHeight(input.crop, w)},setsar=1[b];[a][b]hstack=inputs=2[out]`
+          : `[0:v]scale=${w}:-2[a];[1:v]scale=${w}:-2[b];[a][b]hstack=inputs=2[out]`,
         '-map', '[out]', '-frames:v', '1', '-q:v', '3', tmp
       ], { step: 'pair_compare', timeoutMs: 30_000 });
       commitTempOutput(tmp, out);
-      return { mode: 'pair', out, times: [timeA, timeB] };
+      const warnings = src === compareSrc ? [] : await unchangedWarnings(
+        { file: src, at: Number(timeA), crop: cropA }, { file: compareSrc, at: Number(timeB), crop: cropB });
+      return { mode: 'pair', out, times: [timeA, timeB], ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
       try { fs.rmSync(tmp, { force: true }); } catch {}
       throw err;

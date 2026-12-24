@@ -7,7 +7,7 @@ updated: 2026-12-22
 ---
 
 ## Deterministic Triage (`ob_inspect`)
-- `hard_fail`: Decode error, ≥50% black frames, or strobe flicker (`ΔY >= 38`). Excluded from contact sheet; retake immediately with 0 vision tokens.
+- `hard_fail`: Decode error, ≥50% black frames, or strobing (brightness swings of 38+ back and forth three times within 1.25 s; a normal dark-to-bright cut does not count). Excluded from contact sheet; retake immediately with 0 vision tokens.
 - `auto_trim`: Leading/trailing black frames or dead freeze tail (`>= 0.75s`) outside speech intervals. Rescue locally with `ob_fix(autoTrim=true)` in under 1 second.
 - `ok`: Included in the wave's single contact sheet JPEG for rapid visual continuity review.
 
