@@ -14,8 +14,8 @@
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json"
   },
-  "version": "0.2.6",
-  "releaseNotes": "OpenBacklot Nano v0.2.6: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
+  "version": "0.2.7",
+  "releaseNotes": "OpenBacklot Nano v0.2.7: studio-grade PPT visual engine (Bento, Hero Stat, 6 themes, soft shadows, dark/light pacing, contact-sheet visual QA) and art-director PPT skill.",
   "entry": "main.js",
   "command": "ob-nano",
   "settingsHtml": "settings.html",
