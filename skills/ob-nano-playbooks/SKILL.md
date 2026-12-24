@@ -1,6 +1,6 @@
 ---
 name: ob-nano-playbooks
-description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage. Use when a user asks for a finished video of one of these kinds.
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves. Use when a user asks for a finished video of one of these kinds.
 ---
 
 # OB-Nano Playbooks
@@ -82,3 +82,47 @@ Follow `ob-nano-remake`: break the reference down, keep its structure or adapt i
 1. Generate a zero-dependency animated transparent overlay with `ob_synth`: pass `mode:"html"`, `transparent:true`, `animate:true` (or define `window.__obSeek(t, frame, total, fps)` in the page; CSS `@keyframes` also sync automatically), and save to `.mov` (ProRes 4444) or `.webm` (VP9 alpha).
 2. External Remotion transparent renders (ProRes 4444 `.mov` / VP9 `yuva420p` `.webm`) work the exact same way.
 3. Attach the transparent video to any clip's `overlays` array in `timeline.json`, and set `output.exportNle:"jianying"` (`nleCopyMedia:true` for portable macOS sandbox drafts). `ob_render` composites it in the MP4 and places it on an editable PiP overlay track in the Jianying draft package.
+
+## 11. 3D clay previs (白模预演)
+
+Block a shot in code, agree on it, then let a video model add the realism. Worth it when position, timing or camera path decide the shot: fights, chases, orbits, long moves, several people crossing. Skip it for close-ups, dialogue and still shots; a first frame and a prompt are enough.
+
+1. **One page per shot**, e.g. `previs/s03.html`, with Three.js beside it. Copy `three.module.js` and `three.core.js` from the `build/` folder of the `three` npm package into `previs/lib/` (OB-Nano does not bundle it). Pass the page as `htmlPath`: scripts load only from the page's own folder and its subfolders. With inline `html` there is no folder.
+
+```html
+<!doctype html><meta charset="utf-8"><style>body{margin:0;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.js"}}</script>
+<body><script type="module">
+import * as THREE from 'three';
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight, false);
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfd4da);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x889099, 3));
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 200);
+const clay = color => new THREE.MeshStandardMaterial({ color, roughness: 1 });
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), clay(0xb8bec6));
+ground.rotation.x = -Math.PI / 2;
+const lead = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 1.1), clay(0xd9534f)); // 1.7 m tall
+scene.add(ground, lead);
+for (let i = 0; i < 12; i++) {     // boxes along the path make speed readable
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, 3, 1), clay(0xe2e5e9));
+  box.position.set(i % 2 ? 3 : -3, 1.5, -2 * i);
+  scene.add(box);
+}
+window.__obSeek = t => {            // everything is a function of t (seconds)
+  lead.position.set(0, 0.85, -4 * t);
+  camera.position.set(1.5, 1.6, 5 - 4 * t);
+  camera.lookAt(lead.position);
+  renderer.render(scene, camera);
+};
+</script></body>
+```
+
+2. **Keep it seekable.** Compute every position from `t`. No clocks, `requestAnimationFrame` loops, `Math.random()` or state carried over from the last frame. Work in metres, give each character one flat colour, use boxes for sets, and add no text or texture.
+3. **Render:** `ob_synth({mode:"html", htmlPath:"previs/s03.html", out:"previs/s03.mp4", duration:5, resolution:"720p"})`, with `duration` and `aspect` matching the shot. `warnings` in the reply means the script or WebGL failed: fix that before looking further.
+4. **Check the riskiest moment first.** `ob_frame({mode:"times", src, times:[...], out})` at the contact, the crossing and the end of the move. Look at who is where, screen direction, headroom and whether anyone is hidden. Change the numbers, render again, and compare the same times. Then show the user before spending on generation.
+5. **Hand over.** Give the video model three things: the previs as a *motion and camera reference*, a first frame in the final look, and the `ob_compile` prompt. Attach the previs yourself; `ob_compile` does not list it in `refs`. Say what to take from each, e.g. "参考视频只用于走位、动作节奏和运镜；人物外观、材质和光线以首帧为准，不要出现灰色模型". Name which colour is which character.
+6. **If the clay look leaks through**, strengthen the first frame and that sentence, or lower the reference strength if the model has one. If the model takes no video reference, use previs frames to compose the first (and last) frame, and describe the move in words.
+7. `ob_inspect` the takes, then `ob_frame({mode:"pair", src:previs, compareSrc:take, times:[t, t]})` at the moments from step 4 to see whether the blocking held.

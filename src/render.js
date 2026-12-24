@@ -10,6 +10,7 @@ import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { filmFindings, scanFilm } from './film-check.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
@@ -816,6 +817,9 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     }
   }
 
+  // Leave time to watch the result: about 1/10 of its length for 1080p.
+  if (rendered > 0 && Date.now() - startedAt + totalDuration * 100 > budgetMs) return pending('check');
+
   // Mux: concat video segments without re-encoding, add the mixed audio. The list is opened by name from
   // its own folder: FFmpeg resolves entries against the list's path and drops everything after a '#' in it.
   const tmpOut = tempOutputSibling(outPath, '.mp4');
@@ -905,6 +909,28 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
   }
+  let decodeOk = true;
+  if (finalInfo.video) {
+    try {
+      // Same segments and sound: same film, so an unchanged re-render is not watched twice.
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 1, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+        const seen = await scanFilm(outPath, { timeoutMs: finish ? 15 * 60_000 : 90_000 });
+        decodeOk = seen.decodeOk;
+        need(decodeOk, seen.decodeError); // never cache a broken file
+        return seen;
+      });
+      qcWarnings.push(...filmFindings(signals, {
+        clips: resolvedClips.map(c => ({
+          start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio,
+          mute: c.audioMode === 'mute', dipIn: c.transitionIn?.type === 'dipblack' || c.transitionIn?.type === 'fadeblack'
+        })),
+        texts,
+        expectsAudio: Boolean(bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub || (c.hasAudio && c.audioMode !== 'mute')))
+      }));
+    } catch (err) {
+      qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
+    }
+  }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
   qcWarnings.push(...unresolvedTakeWarnings(resolvedClips.map((c, i) => ({
     clip: tl.clips[i], absSrc: c.absSrc, a: c.trimStart, b: c.trimEnd, sourceDuration: c.sourceDuration
@@ -912,7 +938,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
 
   return {
     done: true,
-    ok: Boolean(finalInfo.video && finalInfo.audio && finalInfo.duration > 0),
+    ok: Boolean(finalInfo.video && finalInfo.audio && finalInfo.duration > 0 && decodeOk),
     preview,
     outputPath: outPath,
     srtPath,
@@ -925,7 +951,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     subtitleEngine,
     cueCount: allCues.length,
     segments: { total: segFiles.length, renderedThisCall: rendered, reused: segFiles.length - rendered },
-    verified: Boolean(finalInfo.video && finalInfo.audio),
+    verified: Boolean(finalInfo.video && finalInfo.audio && decodeOk),
     qcWarnings
   };
 }

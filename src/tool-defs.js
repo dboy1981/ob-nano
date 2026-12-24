@@ -150,7 +150,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. ' +
+    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen parts, bad audio, length, identity/seam drift, lines and lip-sync. ' +
       'Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
       'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
@@ -207,7 +207,7 @@ export const TOOLS = Object.freeze([
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
-        crop: list('tail/times: [x, y, width, height] in source pixels', 'number'),
+        crop: list('tail/times/pair: [x, y, width, height] in source pixels', 'number'),
         range: list('scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
@@ -221,7 +221,7 @@ export const TOOLS = Object.freeze([
       out: str('File written'),
       frames: any('times: time and path per image'),
       panels: any('slice_grid: row, col and path per panel'),
-      warnings: any('slice_grid: panels do not have the shape in grid.aspect'),
+      warnings: any('slice_grid: wrong panel shape; pair: nothing changed'),
       seamMetric: any('seam: meanAbsDiff (0-255) and seamless'),
       characters: any('cast_sheet: per-character ref and shot drift metrics'),
       scenes: any('scenes: start and end per shot'),
@@ -275,7 +275,7 @@ export const TOOLS = Object.freeze([
     title: 'Create clips, voice and sound',
     description: 'Create a clip or sound locally without a paid video model:\n' +
       '- 25d: camera move over image. animatic: slideshow (slides).\n' +
-      '- html: web card or CDP alpha motion (html/htmlPath + Chrome; animate=true or __obSeek).\n' +
+      '- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n' +
       '- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\n' +
       'To repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.',
     inputSchema: {
@@ -288,18 +288,18 @@ export const TOOLS = Object.freeze([
         audio: str('25d: sound to add'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
         duration: num('Seconds: 25d 0.5-30 (default 3.5), html 0.5-30 (3), sfx 0.2-30 (1.2), score 1-180 (15)'),
-        fps: int('25d/html: 12-60 fps (default 24)'),
+        fps: int('25d/html: 12-60 (default 24)'),
         aspect: oneOf(['9:16', '16:9', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16)'),
         resolution: oneOf(['720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
         html: str('html: page source'),
-        htmlPath: str('html: page file, instead of html'),
-        transparent: bool('html: alpha channel (.mov ProRes 4444 or .webm VP9)'),
-        animate: bool('html: CDP frame-by-frame motion (auto on with __obSeek)'),
+        htmlPath: str('html: page file; may use files in its folder'),
+        transparent: bool('html: alpha (.mov ProRes 4444 or .webm VP9)'),
+        animate: bool('html: frame-by-frame motion (auto on with __obSeek)'),
         slides: list('animatic: [{image, audio, duration (0.5-20 s, default 3)}]', 'object'),
-        text: str('tts: text to speak, one sentence per line for per-line timings (max 200 lines)'),
-        shotsPath: str('tts: shots.json for batch per-shot dubbing using cast voices'),
-        castPath: str('tts: optional cast.json mapping speaker -> ttsVoice/voice'),
-        voice: str('tts: default voice name, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
+        text: str('tts: text, one sentence per line for per-line timings (max 200 lines)'),
+        shotsPath: str('tts: shots.json, to dub every shot'),
+        castPath: str('tts: cast.json mapping speaker -> ttsVoice/voice'),
+        voice: str('tts: default voice, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
         sfxKind: oneOf(['heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
@@ -312,7 +312,8 @@ export const TOOLS = Object.freeze([
       duration: num('Length in seconds'),
       res: str('Video size, e.g. 1080x1920'),
       engine: str('tts: engine used'),
-      segments: list('tts: [start, end] seconds per line, when text has several lines')
+      warnings: list('html: script or WebGL failed', 'string'),
+      segments: list('tts: [start, end] seconds per line of text')
     }),
     annotations: hints(true, true, true)
   },

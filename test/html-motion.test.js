@@ -4,13 +4,17 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import {
   CdpClient,
+  buildChromeCdpArgs,
   buildHtmlMotionFfmpegArgs,
   buildSeekExpression,
   hasHtmlSeekHook,
+  needsCdpPage,
+  renderHtmlMotion,
+  resolvePageScript,
   shouldAnimateHtml
 } from '../src/html-motion.js';
 import { locateTools, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
@@ -199,4 +203,121 @@ test('标准 MCP stdio：ob_synth CDP 逐帧透明动效（ProRes 4444 .mov + VP
   const draft = JSON.parse(fs.readFileSync(path.join(rendered.nlePath, 'draft_info.json'), 'utf8'));
   const ovMat = draft.materials.videos.find(v => v.material_name === 'motion_alpha.mov');
   assert.ok(ovMat && ovMat.type === 'video', 'animated transparent .mov should appear as editable video overlay in Jianying draft');
+});
+
+test('本地脚本只放行网页所在文件夹内的 .js / .mjs（含空格、中文、# 与 % 的文件名）', t => {
+  const dir = mkTmp(t);
+  const page = path.join(dir, 'page');
+  fs.mkdirSync(path.join(page, '库 #1%'), { recursive: true });
+  const inside = path.join(page, '库 #1%', "three's.module.js");
+  const outside = path.join(dir, 'outside.js');
+  const sibling = path.join(dir, 'page-2.js');
+  const secret = path.join(page, '.env');
+  for (const f of [inside, outside, sibling, secret]) fs.writeFileSync(f, 'export const x = 1;');
+  const url = f => pathToFileURL(f).href;
+  assert.equal(resolvePageScript(`${url(inside)}?v=1`, page), fs.realpathSync(inside));
+  for (const f of [outside, sibling, secret, path.join(page, 'missing.js'), page]) assert.equal(resolvePageScript(url(f), page), null, f);
+  assert.equal(resolvePageScript(`${url(page)}/../outside.js`, page), null);
+  assert.equal(resolvePageScript('https://example.com/a.js', page), null);
+});
+
+test('html 静态卡片：只有 WebGL 或模块页面才走 CDP，且 Chrome 始终启用软件 WebGL', () => {
+  assert.equal(needsCdpPage('<div>price card</div>'), false);
+  assert.equal(needsCdpPage('<p>Three products, THREE colours</p>'), false);
+  assert.equal(needsCdpPage('<script type="module" src="./a.js"></script>'), true);
+  assert.equal(needsCdpPage("<script>c.getContext('webgl')</script>"), true);
+  const args = buildChromeCdpArgs({ profileDir: 'p', width: 10, height: 20 });
+  assert.ok(args.includes('--enable-unsafe-swiftshader'));
+  assert.ok(!args.some(a => /allow-file-access|disable-web-security/.test(a)), '不得放开全盘文件读取');
+});
+
+// Mean RGB of the area given by an FFmpeg crop, for one frame of a clip.
+async function meanRgb(src, frame, crop, dir) {
+  const raw = path.join(dir, `rgb-${path.parse(src).name}-${frame}.raw`);
+  await runFfmpeg(['-y', '-v', 'error', '-i', src, '-vf', `select=eq(n\\,${frame}),crop=${crop},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+  return [...fs.readFileSync(raw)];
+}
+
+test('标准 MCP 与 CLI：3D 预演渲染 WebGL、加载同文件夹模块、逐帧准确并铺满画面', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  const scene = path.join(dir, '预演 1');
+  fs.mkdirSync(path.join(scene, 'lib'), { recursive: true });
+  // Default drawing buffer settings, sized once from the window, like a normal Three.js page.
+  fs.writeFileSync(path.join(scene, 'lib', 'gl.js'), `import { level } from './level.js';
+    const c = document.createElement('canvas');
+    c.width = innerWidth; c.height = innerHeight; c.style.display = 'block';
+    document.body.append(c);
+    const gl = c.getContext('webgl2');
+    export const draw = f => { gl.clearColor(0, level(f), 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); };`);
+  fs.writeFileSync(path.join(scene, 'lib', 'level.js'), 'export const level = f => (f + 1) * 40 / 255;');
+  const htmlPath = path.join(scene, 'previs.html');
+  fs.writeFileSync(htmlPath, `<!doctype html><body style="margin:0;background:#f00">
+    <script type="module">import { draw } from './lib/gl.js'; draw(0); window.__obSeek = (t, f) => draw(f);</script></body>`);
+
+  const mcpOut = path.join(dir, 'mcp.mp4');
+  const stillOut = path.join(dir, 'still.mp4');
+  const cliOut = path.join(dir, 'cli.mp4');
+  const args = { mode: 'html', htmlPath, duration: 0.5, fps: 12, aspect: '9:16', resolution: '720p' };
+  const replies = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ob_synth', arguments: { ...args, out: mcpOut } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ob_synth', arguments: { ...args, out: stillOut, animate: false, duration: 1 } } }
+  ]);
+  const argsFile = path.join(dir, 'args.json');
+  fs.writeFileSync(argsFile, JSON.stringify({ ...args, out: cliOut }));
+  const cli = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [BIN, 'call', 'ob_synth', argsFile], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', d => { err += d; });
+    child.on('error', reject);
+    child.on('close', code => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(err))));
+  });
+
+  for (const [res, out] of [[JSON.parse(replies.find(r => r.id === 2).result.content[0].text), mcpOut], [cli, cliOut]]) {
+    assert.equal(res.animated, true);
+    assert.equal(res.frames, 6);
+    assert.equal(res.warnings, undefined, JSON.stringify(res.warnings));
+    for (const f of [0, 2, 5]) {
+      // The bottom strip turns red if the page was sized after it loaded.
+      for (const crop of ['iw:ih/2:0:0', 'iw:16:0:ih-16']) {
+        const [r, g] = await meanRgb(out, f, crop, dir);
+        assert.ok(r < 25 && Math.abs(g - (f + 1) * 40) < 14, `frame ${f} ${crop}: r=${r} g=${g}`);
+      }
+    }
+  }
+  const still = JSON.parse(replies.find(r => r.id === 3).result.content[0].text);
+  assert.equal(still.animated, false);
+  assert.equal(still.warnings, undefined);
+  const [r, g] = await meanRgb(stillOut, 6, 'iw:ih:0:0', dir);
+  assert.ok(r < 25 && Math.abs(g - 40) < 14, `still: r=${r} g=${g}`);
+});
+
+test('3D 预演：WebGL 不可用或脚本没有加载时，回执给出提醒而不是静默成功', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  const base = { width: 320, height: 320, fps: 12, duration: 0.5 };
+  const glHtml = `<body><canvas id="c"></canvas><script>
+    const gl = document.getElementById('c').getContext('webgl2') || document.getElementById('c').getContext('webgl');
+    window.__obSeek = () => { if (gl) gl.clear(gl.COLOR_BUFFER_BIT); };</script></body>`;
+  const off = await renderHtmlMotion({ ...base, htmlContent: glHtml, outPath: path.join(dir, 'off.mp4'), chromeArgs: ['--disable-3d-apis'] });
+  assert.equal(off.warnings.length, 1);
+  assert.match(off.warnings[0], /WebGL/);
+
+  const page = path.join(dir, 'page');
+  fs.mkdirSync(page);
+  fs.writeFileSync(path.join(dir, 'outside.js'), 'export const x = 1;');
+  const htmlFile = path.join(page, 'p.html');
+  fs.writeFileSync(htmlFile, '<body><script type="module">import "../outside.js"; window.__obSeek = () => {};</script></body>');
+  const blocked = await renderHtmlMotion({ ...base, htmlFile, htmlContent: fs.readFileSync(htmlFile, 'utf8'), outPath: path.join(dir, 'blocked.mp4') });
+  assert.equal(blocked.warnings.length, 1);
+  assert.match(blocked.warnings[0], /__obSeek/);
 });

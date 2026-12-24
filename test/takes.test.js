@@ -235,7 +235,10 @@ test('标准 MCP：无台词镜头的环境声不进字幕、不建议剪停顿�
   assert.deepEqual(review([s2]).issues, []);
   const levels = write('levels.json', { output: { path: 'levels.mp4', resolution: '540p' }, subtitles: { mode: 'none' }, audio: { loudnorm: false },
     clips: [{ src: 'takes/s1.mp4', dialogue: '签了它。' }, { src: 'takes/s2.mp4' }] });
-  assert.deepEqual(rpc('ob_render', { timelinePath: levels, finish: true }).qcWarnings, []);
+  // Nothing about speech levels; the three seconds without any sound are named by the film check.
+  const { qcWarnings } = rpc('ob_render', { timelinePath: levels, finish: true });
+  assert.equal(qcWarnings.length, 1, JSON.stringify(qcWarnings));
+  assert.match(qcWarnings[0], /完全没有声音：4\.\d–7\.\d 秒（第 2 段）/);
 });
 
 test('黑底白字的片尾卡不算黑屏；普通镜头黑屏仍判重拍', async t => {

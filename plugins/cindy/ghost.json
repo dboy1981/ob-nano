@@ -268,7 +268,7 @@
     },
     {
       "name": "ob_inspect",
-      "description": "Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen heads/tails, low audio, length, identity/seam drift, lines and lip-sync. Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.",
+      "description": "Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen parts, bad audio, length, identity/seam drift, lines and lip-sync. Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -400,7 +400,7 @@
             "items": {
               "type": "number"
             },
-            "description": "tail/times: [x, y, width, height] in source pixels"
+            "description": "tail/times/pair: [x, y, width, height] in source pixels"
           },
           "range": {
             "type": "array",
@@ -525,7 +525,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create a clip or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card or CDP alpha motion (html/htmlPath + Chrome; animate=true or __obSeek).\n- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\nTo repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.",
+      "description": "Create a clip or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- tts: speech from text, or batch per-shot dubs from shotsPath + castPath. score/sfx: music or sound effect.\nTo repair footage use ob_fix; to assemble the film use ob_render. Without voice, tts picks Kokoro (offline), edge-tts (online), then macOS say. Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -573,7 +573,7 @@
           },
           "fps": {
             "type": "integer",
-            "description": "25d/html: 12-60 fps (default 24)"
+            "description": "25d/html: 12-60 (default 24)"
           },
           "aspect": {
             "enum": [
@@ -598,15 +598,15 @@
           },
           "htmlPath": {
             "type": "string",
-            "description": "html: page file, instead of html"
+            "description": "html: page file; may use files in its folder"
           },
           "transparent": {
             "type": "boolean",
-            "description": "html: alpha channel (.mov ProRes 4444 or .webm VP9)"
+            "description": "html: alpha (.mov ProRes 4444 or .webm VP9)"
           },
           "animate": {
             "type": "boolean",
-            "description": "html: CDP frame-by-frame motion (auto on with __obSeek)"
+            "description": "html: frame-by-frame motion (auto on with __obSeek)"
           },
           "slides": {
             "type": "array",
@@ -617,19 +617,19 @@
           },
           "text": {
             "type": "string",
-            "description": "tts: text to speak, one sentence per line for per-line timings (max 200 lines)"
+            "description": "tts: text, one sentence per line for per-line timings (max 200 lines)"
           },
           "shotsPath": {
             "type": "string",
-            "description": "tts: shots.json for batch per-shot dubbing using cast voices"
+            "description": "tts: shots.json, to dub every shot"
           },
           "castPath": {
             "type": "string",
-            "description": "tts: optional cast.json mapping speaker -> ttsVoice/voice"
+            "description": "tts: cast.json mapping speaker -> ttsVoice/voice"
           },
           "voice": {
             "type": "string",
-            "description": "tts: default voice name, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)"
+            "description": "tts: default voice, e.g. zf_xiaobei (Kokoro) or zh-CN-YunxiNeural (edge-tts)"
           },
           "style": {
             "enum": [
