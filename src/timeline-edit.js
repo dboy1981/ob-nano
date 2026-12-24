@@ -17,7 +17,7 @@ const MAX_OPS = 100;
 const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'partial', 'replace']);
-const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '21:9', '1:1', '4:5']);
+const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
 const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
 
 const clone = v => JSON.parse(JSON.stringify(v));

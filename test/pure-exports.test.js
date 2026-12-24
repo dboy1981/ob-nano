@@ -14,7 +14,8 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./jianying-draft', 'src/jianying-draft.js'],
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
-    ['./appearance-shift', 'src/appearance-shift.js']
+    ['./appearance-shift', 'src/appearance-shift.js'],
+    ['./pptx', 'src/pptx.js']
   ];
   for (const [key, relPath] of pureExports) {
     assert.equal(pkg.exports[key], `./${relPath}`, `package.json exports should expose ${key}`);

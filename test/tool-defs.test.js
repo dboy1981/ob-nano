@@ -170,6 +170,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
     assert.match(broken.warnings[0], /boom/);
   }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
+  await call('ob_synth', { mode: 'ppt', deck: { title: 'Deck', slides: [{ layout: 'cover', title: 'Deck' }] }, out: file('deck.pptx') });
   await call('ob_frame', { mode: 'beats', src: file('score.wav') });
 
   const timelinePath = writeJson('timeline.json', {

@@ -24,7 +24,8 @@
     "./identity-core": "./src/identity-core.js",
     "./lipsync-core": "./src/lipsync-core.js",
     "./appearance-shift": "./src/appearance-shift.js",
-    "./html-motion": "./src/html-motion.js"
+    "./html-motion": "./src/html-motion.js",
+    "./pptx": "./src/pptx.js"
   },
   "files": [
     "assets/logo.svg",
