@@ -378,7 +378,10 @@ test('标准 MCP：HTML 成片按 BT.709 编码，颜色与网页一致，经 ob
     const res = JSON.parse(replies.find(r => r.id === i + 1).result.content[0].text);
     assert.equal(res.animated, j.animate);
     const { stdout } = await runFfprobe(['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=color_range,color_space,color_primaries,color_transfer', '-of', 'json', j.out]);
-    assert.deepEqual(JSON.parse(stdout.toString('utf8')).streams[0], { color_range: 'tv', color_space: 'bt709', color_transfer: 'bt709', color_primaries: 'bt709' }, j.out);
+    const { color_range: range, ...tags } = JSON.parse(stdout.toString('utf8')).streams[0];
+    assert.deepEqual(tags, { color_space: 'bt709', color_transfer: 'bt709', color_primaries: 'bt709' }, j.out);
+    // ProRes stores no range; older FFmpeg versions leave it out instead of reporting the implied tv.
+    assert.ok(range === 'tv' || (j.ext === 'mov' && range === undefined), `${j.out}: color_range=${range}`);
     near(await colorAt(j.out, 0.5), path.basename(j.out));
     if (j.ext !== 'mp4') assert.equal((await colorAt(j.out, 0.5, '8:8:0:0'))[3], 0, `${j.out} 的空白处应保持透明`);
   }
