@@ -29,6 +29,14 @@ Never mix random colors. Pick a theme that matches the audience (60% calm canvas
 | Film / Short-Drama Pitch / Storyboard | `cinema` (`dark` / `pitch`) | Theater night black + cinema gold + widescreen framing |
 | Modern SaaS / Growth / Startup | `mint_modern` (`saas`) | Clean crisp white + forest pine + fresh emerald |
 | Consumer Brand / Marketing / Creative | `terracotta` (`brand`) | Soft warm cream + burnt sienna + deep espresso hero |
+| **Personal Review / Work Diary / Lifestyle / Design** | **`diary`** (`scrapbook` / `pastel` / `work_diary`) | **Non-corporate handcraft**: pastel lavender canvas, ultra-rounded cream cards with solid offset shadows, tilted butter-yellow washi tape, mint/blush sticker tags, purple `01/02/03` hairline lists, light airy covers |
+| **Warm Notebook / Education / Craft / Wellness** | **`matcha_diary`** (`cream` / `fresh` / `notebook`) | **Non-corporate notebook**: warm oat-cream paper, matcha green + apricot stickers, soft sand offset shadows, cozy light pacing |
+| **Indie Zine / Anime / Gaming / Youth / Portfolio** | **`pop_zine`** (`zine` / `neo_brutal` / `playful`) | **Non-corporate risograph poster**: warm poster paper, crisp `2px` ink outlines, hard ink offset shadows, canary/mint/coral pop stickers |
+
+> **Non-Corporate Craft Tips (`diary` / `matcha_diary` / `pop_zine`)**:
+> - Set deck-level `"eyebrow": "2026 / WORK DIARY"` (renders as a quiet top-right label opposite the tilted washi tape) and `"footer": "主题 / 2026 年度述职"`.
+> - On `two_col` cards, add `"tag": "经验复用"` / `"tag": "流程提效"` — each card automatically gets a tilted pastel sticker tag and clean `01 / 02 / 03` hairline rows (no boring bullets!).
+> - Cover, section, and closing stay light and playful (`lightHero: true`) instead of dark corporate navy; only set `"invert": true` if you intentionally want one deep-plum accent page.
 
 ### Rule 2 — Choreograph Visual Pacing (Never Repeat Layouts Back-to-Back)
 - **Never put two identical layouts next to each other** (especially never `bullets` → `bullets` → `bullets`).

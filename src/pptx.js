@@ -146,6 +146,111 @@ export const PPT_THEMES = Object.freeze({
     dark: false,
     font: 'Georgia',
     eastAsianFont: 'PingFang SC'
+  }),
+  // Non-corporate scrapbook / work-diary aesthetic (pastel lavender + warm cream cards + washi tape & tilted stickers)
+  diary: Object.freeze({
+    name: 'diary',
+    style: 'scrapbook',
+    lightHero: true,
+    bg: '#EFEAF9',
+    surface: '#FFFDF8',
+    surfaceAlt: '#F6F2FC',
+    border: '#E5DFEF',
+    offsetShadow: '#DDD5EA',
+    text: '#231F32',
+    muted: '#66607B',
+    accent: '#7C3AED',
+    accentSoft: '#EDE9FE',
+    accent2: '#F472B6',
+    onAccent: '#FFFFFF',
+    tape: '#FEF08A',
+    tape2: '#FBCFE8',
+    stickers: Object.freeze([
+      Object.freeze({ bg: '#C6F1DC', fg: '#1E5B42' }),
+      Object.freeze({ bg: '#FADCE9', fg: '#7C2D53' }),
+      Object.freeze({ bg: '#FEF08A', fg: '#6B5300' }),
+      Object.freeze({ bg: '#D6EBFF', fg: '#1E4E79' })
+    ]),
+    heroBg: '#E6DDFB',
+    heroSurface: '#FFFDF8',
+    heroBorder: '#D5C7F4',
+    heroText: '#231F32',
+    heroMuted: '#5B4E7A',
+    heroAccent: '#7C3AED',
+    heroSoft: '#FFFDF8',
+    dark: false,
+    font: 'Helvetica Neue',
+    eastAsianFont: 'PingFang SC'
+  }),
+  // Warm cream notebook & matcha sticker aesthetic
+  matcha_diary: Object.freeze({
+    name: 'matcha_diary',
+    style: 'scrapbook',
+    lightHero: true,
+    bg: '#F4EFE4',
+    surface: '#FFFDF8',
+    surfaceAlt: '#EFE9DB',
+    border: '#E3DAC8',
+    offsetShadow: '#DFD6C2',
+    text: '#1F2922',
+    muted: '#5E6B61',
+    accent: '#2F6F4E',
+    accentSoft: '#DCF2E4',
+    accent2: '#E07A5F',
+    onAccent: '#FFFFFF',
+    tape: '#FDE68A',
+    tape2: '#FED7AA',
+    stickers: Object.freeze([
+      Object.freeze({ bg: '#D5F0DF', fg: '#1B4D35' }),
+      Object.freeze({ bg: '#FDE2D2', fg: '#8A3B1E' }),
+      Object.freeze({ bg: '#FEF3C7', fg: '#78500E' }),
+      Object.freeze({ bg: '#E0ECF8', fg: '#1F4B75' })
+    ]),
+    heroBg: '#E1EFE4',
+    heroSurface: '#FFFDF8',
+    heroBorder: '#C7DFCD',
+    heroText: '#1F2922',
+    heroMuted: '#4A6352',
+    heroAccent: '#2F6F4E',
+    heroSoft: '#FFFDF8',
+    dark: false,
+    font: 'Helvetica Neue',
+    eastAsianFont: 'PingFang SC'
+  }),
+  // Risograph indie zine / playful neo-brutalist sticker poster aesthetic
+  pop_zine: Object.freeze({
+    name: 'pop_zine',
+    style: 'zine',
+    lightHero: true,
+    bg: '#FFF9EC',
+    surface: '#FFFFFF',
+    surfaceAlt: '#FEF3C7',
+    border: '#18181B',
+    offsetShadow: '#18181B',
+    text: '#18181B',
+    muted: '#52525B',
+    accent: '#F43F5E',
+    accentSoft: '#FFE4E6',
+    accent2: '#3B82F6',
+    onAccent: '#FFFFFF',
+    tape: '#FDE047',
+    tape2: '#86EFAC',
+    stickers: Object.freeze([
+      Object.freeze({ bg: '#86EFAC', fg: '#14532D' }),
+      Object.freeze({ bg: '#FDE047', fg: '#18181B' }),
+      Object.freeze({ bg: '#F9A8D4', fg: '#18181B' }),
+      Object.freeze({ bg: '#93C5FD', fg: '#1E3A8A' })
+    ]),
+    heroBg: '#FDE047',
+    heroSurface: '#FFFFFF',
+    heroBorder: '#18181B',
+    heroText: '#18181B',
+    heroMuted: '#3F3F46',
+    heroAccent: '#E11D48',
+    heroSoft: '#FFFFFF',
+    dark: false,
+    font: 'Helvetica Neue',
+    eastAsianFont: 'PingFang SC'
   })
 });
 
@@ -162,7 +267,20 @@ const THEME_ALIASES = {
   mint: 'mint_modern',
   saas: 'mint_modern',
   brand: 'terracotta',
-  creative: 'terracotta'
+  creative: 'terracotta',
+  scrapbook: 'diary',
+  pastel: 'diary',
+  lavender: 'diary',
+  handcraft: 'diary',
+  work_diary: 'diary',
+  cream: 'matcha_diary',
+  fresh: 'matcha_diary',
+  notebook: 'matcha_diary',
+  matcha: 'matcha_diary',
+  zine: 'pop_zine',
+  neo_brutal: 'pop_zine',
+  playful: 'pop_zine',
+  poster: 'pop_zine'
 };
 
 export const PPT_LAYOUTS = Object.freeze([
@@ -232,18 +350,22 @@ export function resolveTheme(themeInput) {
     || String(themeInput.base || themeInput.name || 'business').toLowerCase();
   const base = PPT_THEMES[baseKey] || PPT_THEMES.business;
   const out = { ...base };
-  for (const k of ['bg', 'surface', 'surfaceAlt', 'border', 'text', 'muted', 'accent', 'accentSoft', 'accent2', 'onAccent', 'heroBg', 'heroSurface', 'heroBorder', 'heroText', 'heroMuted', 'heroAccent', 'heroSoft']) {
+  for (const k of ['bg', 'surface', 'surfaceAlt', 'border', 'offsetShadow', 'tape', 'tape2', 'text', 'muted', 'accent', 'accentSoft', 'accent2', 'onAccent', 'heroBg', 'heroSurface', 'heroBorder', 'heroText', 'heroMuted', 'heroAccent', 'heroSoft']) {
     if (typeof themeInput[k] === 'string' && themeInput[k].trim()) {
       out[k] = '#' + cleanHex(themeInput[k], cleanHex(base[k]));
     }
   }
+  if (typeof themeInput.style === 'string' && ['clean', 'scrapbook', 'zine'].includes(themeInput.style.trim())) {
+    out.style = themeInput.style.trim();
+  }
+  if (typeof themeInput.lightHero === 'boolean') out.lightHero = themeInput.lightHero;
   if (typeof themeInput.font === 'string' && themeInput.font.trim()) out.font = themeInput.font.trim();
   if (typeof themeInput.eastAsianFont === 'string' && themeInput.eastAsianFont.trim()) out.eastAsianFont = themeInput.eastAsianFont.trim();
   return out;
 }
 
 function paletteForSlide(slide, theme) {
-  const defaultInverted = slide.layout === 'cover' || slide.layout === 'section' || slide.layout === 'closing';
+  const defaultInverted = !theme.lightHero && (slide.layout === 'cover' || slide.layout === 'section' || slide.layout === 'closing');
   const inverted = slide.invert === true || (slide.invert !== false && defaultInverted);
   if (!inverted) {
     return {
@@ -259,6 +381,22 @@ function paletteForSlide(slide, theme) {
       accentSoft: theme.accentSoft,
       accent2: theme.accent2,
       onAccent: theme.onAccent
+    };
+  }
+  if (theme.lightHero) {
+    return {
+      inverted: true,
+      dark: true,
+      bg: slide.bg || '#231F32',
+      surface: '#2F2942',
+      surfaceAlt: '#39324F',
+      border: '#4C4366',
+      text: '#FFFDF8',
+      muted: '#C8BFE0',
+      accent: theme.tape || theme.accent,
+      accentSoft: '#3D3556',
+      accent2: theme.accent2,
+      onAccent: '#231F32'
     };
   }
   return {
@@ -640,6 +778,7 @@ export function normalizeDeck(deckInput = {}) {
   return {
     title,
     subtitle: String(deckInput.subtitle || '').trim(),
+    eyebrow: String(deckInput.eyebrow || deckInput.kicker || '').trim(),
     author,
     date: String(deckInput.date || '').trim(),
     footer,
@@ -685,6 +824,7 @@ function makeShapeXml(id, name, {
   x, y, w, h,
   geom = 'rect',
   roundAdj = 7000,
+  rotDeg = 0,
   fill = null,
   fillAlpha = null,
   border = null,
@@ -706,10 +846,11 @@ function makeShapeXml(id, name, {
     ? `<a:ln w="${Math.round(borderWidthPt * 12700)}"><a:solidFill><a:srgbClr val="${cleanHex(border)}">${bAlpha}</a:srgbClr></a:solidFill></a:ln>`
     : '<a:ln><a:noFill/></a:ln>';
   const effXml = shadow ? makeShadowXml(darkShadow) : '';
+  const rotAttr = rotDeg ? ` rot="${Math.round(rotDeg * 60000)}"` : '';
   const bodyXml = paragraphs.length
     ? `<p:txBody><a:bodyPr wrap="square" lIns="${emu(pad.l)}" tIns="${emu(pad.t)}" rIns="${emu(pad.r)}" bIns="${emu(pad.b)}" anchor="${valign}"/><a:lstStyle/>${paragraphs.join('')}</p:txBody>`
     : '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="zh-CN"/></a:p></p:txBody>';
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xmlEsc(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(1, Math.round(w))}" cy="${Math.max(1, Math.round(h))}"/></a:xfrm>${prst}${fillXml}${lnXml}${effXml}</p:spPr>${bodyXml}</p:sp>`;
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${xmlEsc(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${rotAttr}><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.max(1, Math.round(w))}" cy="${Math.max(1, Math.round(h))}"/></a:xfrm>${prst}${fillXml}${lnXml}${effXml}</p:spPr>${bodyXml}</p:sp>`;
 }
 
 function makePictureXml(id, name, relId, { x, y, w, h, srcRect = null, border = null, shadow = false }) {
@@ -779,8 +920,105 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   const uid = () => nextId++;
 
   const run = (text, opts = {}) => makeRunXml(text, { font: theme.font, eastAsianFont: theme.eastAsianFont, color: pal.text, ...opts });
+  const craftStyle = theme.style === 'scrapbook' || theme.style === 'zine' ? theme.style : 'clean';
+  const isCraft = craftStyle !== 'clean';
+  const stickers = Array.isArray(theme.stickers) && theme.stickers.length
+    ? theme.stickers
+    : [{ bg: pal.accentSoft, fg: pal.accent }];
+  const stickerAt = i => stickers[((i % stickers.length) + stickers.length) % stickers.length];
 
-  const addPill = (text, x, y, { fill = pal.accentSoft, color = pal.accent, sizePt = 10.5, align = 'ctr', maxW = Math.round(contentW * 0.45) } = {}) => {
+  const addWashiTape = (x, y, w, h, { fill = theme.tape || '#FEF08A', rotDeg = -2.2 } = {}) => {
+    shapes.push(makeShapeXml(uid(), 'WashiTape', {
+      x, y, w, h,
+      geom: 'roundRect', roundAdj: 12000,
+      fill,
+      fillAlpha: craftStyle === 'zine' ? 100 : 92,
+      border: craftStyle === 'zine' ? theme.border : null,
+      borderAlpha: 100,
+      borderWidthPt: 1.25,
+      rotDeg
+    }));
+  };
+
+  const addStickerPill = (text, x, y, stickerIdx = 0, { rotDeg = -1.6, sizePt = 10.5, maxW = Math.round(contentW * 0.48), uppercase = false } = {}) => {
+    const label = String(text || '').trim();
+    if (!label) return 0;
+    const st = stickerAt(stickerIdx);
+    let units = 0;
+    for (const ch of label) units += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1.05 : 0.62;
+    const pillW = Math.min(maxW, Math.max(emu(1.05), Math.round(((units * sizePt) / 72 + 0.46) * EMU_PER_INCH)));
+    const pillH = emu(0.36);
+    shapes.push(makeShapeXml(uid(), 'StickerPill', {
+      x, y, w: pillW, h: pillH,
+      geom: 'roundRect', roundAdj: 18000,
+      fill: st.bg,
+      border: craftStyle === 'zine' ? theme.border : null,
+      borderAlpha: 100,
+      borderWidthPt: 1.25,
+      rotDeg,
+      paragraphs: [makeParagraphXml([run(uppercase ? label.toUpperCase() : label, { sizePt, bold: true, color: st.fg })], { align: 'ctr', spaceAfterPt: 0, linePct: 100 })],
+      valign: 'ctr', pad: { l: 0.12, r: 0.12, t: 0.02, b: 0.02 }
+    }));
+    return pillH;
+  };
+
+  const addStyledCard = (name, {
+    x, y, w, h,
+    fill = pal.surface,
+    border = pal.border,
+    borderAlpha = 70,
+    borderWidthPt = 0.75,
+    roundAdj = 8000,
+    shadow = true,
+    darkShadow = pal.dark,
+    paragraphs = [],
+    valign = 't',
+    pad = { l: 0.08, r: 0.08, t: 0.06, b: 0.06 }
+  }) => {
+    if (craftStyle === 'scrapbook') {
+      const rAdj = Math.max(roundAdj, 11000);
+      if (shadow !== false) {
+        shapes.push(makeShapeXml(uid(), 'CardShadow', {
+          x: x + emu(0.06), y: y + emu(0.085), w, h,
+          geom: 'roundRect', roundAdj: rAdj,
+          fill: pal.dark ? '#171422' : (theme.offsetShadow || '#DDD5EA')
+        }));
+      }
+      shapes.push(makeShapeXml(uid(), name, {
+        x, y, w, h,
+        geom: 'roundRect', roundAdj: rAdj,
+        fill, border: pal.dark ? pal.border : null, borderAlpha: 55, borderWidthPt: 0.75,
+        shadow: false, paragraphs, valign, pad
+      }));
+      return;
+    }
+    if (craftStyle === 'zine') {
+      const rAdj = Math.min(roundAdj, 6500);
+      if (shadow !== false) {
+        shapes.push(makeShapeXml(uid(), 'CardShadow', {
+          x: x + emu(0.075), y: y + emu(0.075), w, h,
+          geom: 'roundRect', roundAdj: rAdj,
+          fill: theme.offsetShadow || '#18181B'
+        }));
+      }
+      shapes.push(makeShapeXml(uid(), name, {
+        x, y, w, h,
+        geom: 'roundRect', roundAdj: rAdj,
+        fill, border: theme.border || '#18181B', borderAlpha: 100, borderWidthPt: 1.75,
+        shadow: false, paragraphs, valign, pad
+      }));
+      return;
+    }
+    shapes.push(makeShapeXml(uid(), name, {
+      x, y, w, h,
+      geom: 'roundRect', roundAdj,
+      fill, border, borderAlpha, borderWidthPt,
+      shadow, darkShadow, paragraphs, valign, pad
+    }));
+  };
+
+  const addPill = (text, x, y, { fill = pal.accentSoft, color = pal.accent, sizePt = 10.5, align = 'ctr', maxW = Math.round(contentW * 0.45), stickerIdx = 0, rotDeg = -1.5 } = {}) => {
+    if (isCraft) return addStickerPill(text, x, y, stickerIdx, { rotDeg, sizePt, maxW });
     const label = String(text || '').trim();
     if (!label) return 0;
     let units = 0;
@@ -797,6 +1035,7 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   };
 
   const addAmbientDecor = (variant = 'hero') => {
+    if (isCraft) return;
     if (variant === 'hero') {
       shapes.push(makeShapeXml(uid(), 'GlowOrb1', {
         x: Math.round(W * 0.72), y: -Math.round(H * 0.18), w: Math.round(W * 0.46), h: Math.round(W * 0.46),
@@ -816,12 +1055,24 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
 
   const addHeader = (eyebrow, title, subtitle) => {
     let curY = topY;
-    if (eyebrow) {
+    if (isCraft) {
+      // Signature scrapbook/zine top-left tilted washi tape + quiet top-right diary kicker
+      addWashiTape(marginX, curY - emu(0.08), Math.round(W * 0.13), emu(0.24), { fill: theme.tape, rotDeg: -2.2 });
+      const kicker = eyebrow || deck.eyebrow || '';
+      if (kicker) {
+        shapes.push(makeShapeXml(uid(), 'DiaryKicker', {
+          x: marginX + Math.round(contentW * 0.56), y: curY - emu(0.06), w: Math.round(contentW * 0.44), h: emu(0.28),
+          paragraphs: [makeParagraphXml([run(kicker.toUpperCase(), { sizePt: 10.5, bold: true, color: pal.muted })], { align: 'r', spaceAfterPt: 0 })],
+          valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
+        }));
+      }
+      curY += emu(0.28);
+    } else if (eyebrow) {
       const ph = addPill(eyebrow, marginX, curY, { sizePt: isPortrait ? 11.5 : 10 });
       curY += ph + emu(0.14);
     }
     if (title) {
-      const titlePt = isPortrait ? 28 : 27;
+      const titlePt = isPortrait ? 28 : (isCraft ? 28 : 27);
       const lines = Math.min(2, Math.max(1, estimateLines(title, contentW, titlePt)));
       const titleH = Math.round(((titlePt * 1.24 * lines) / 72 + 0.06) * EMU_PER_INCH);
       shapes.push(makeShapeXml(uid(), 'Title', {
@@ -840,9 +1091,9 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
         paragraphs: [makeParagraphXml([run(subtitle, { sizePt: subPt, color: pal.muted })], { spaceAfterPt: 0, linePct: 125 })],
         pad: { l: 0, r: 0, t: 0, b: 0 }
       }));
-      curY += subH + emu(0.12);
+      curY += subH + emu(0.14);
     } else {
-      curY += emu(0.1);
+      curY += emu(0.12);
     }
     return curY;
   };
@@ -850,14 +1101,22 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   const addFooter = () => {
     if (slide.layout === 'cover' || slide.layout === 'section' || slide.layout === 'closing') return;
     const fy = H - footerH;
-    // Subtle progress bar along the bottom edge
-    const pct = Math.max(0.04, (slideIdx + 1) / Math.max(1, totalSlides));
-    shapes.push(makeShapeXml(uid(), 'ProgressTrack', {
-      x: 0, y: H - emu(0.045), w: W, h: emu(0.045), fill: pal.border, fillAlpha: 55
-    }));
-    shapes.push(makeShapeXml(uid(), 'ProgressFill', {
-      x: 0, y: H - emu(0.045), w: Math.round(W * pct), h: emu(0.045), fill: pal.accent
-    }));
+    if (isCraft) {
+      // Quiet hairline divider instead of corporate progress bar
+      shapes.push(makeShapeXml(uid(), 'DiaryFooterRule', {
+        x: marginX, y: fy - emu(0.04), w: contentW, h: emu(0.012),
+        fill: pal.border, fillAlpha: craftStyle === 'zine' ? 40 : 100
+      }));
+    } else {
+      // Subtle progress bar along the bottom edge
+      const pct = Math.max(0.04, (slideIdx + 1) / Math.max(1, totalSlides));
+      shapes.push(makeShapeXml(uid(), 'ProgressTrack', {
+        x: 0, y: H - emu(0.045), w: W, h: emu(0.045), fill: pal.border, fillAlpha: 55
+      }));
+      shapes.push(makeShapeXml(uid(), 'ProgressFill', {
+        x: 0, y: H - emu(0.045), w: Math.round(W * pct), h: emu(0.045), fill: pal.accent
+      }));
+    }
     if (deck.footer) {
       shapes.push(makeShapeXml(uid(), 'FooterText', {
         x: marginX, y: fy + emu(0.04), w: Math.round(contentW * 0.76), h: footerH - emu(0.1),
@@ -868,7 +1127,7 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     if (deck.showSlideNumbers) {
       shapes.push(makeShapeXml(uid(), 'SlideNumber', {
         x: marginX + Math.round(contentW * 0.78), y: fy + emu(0.04), w: Math.round(contentW * 0.22), h: footerH - emu(0.1),
-        paragraphs: [makeParagraphXml([run(`${String(slideIdx + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`, { sizePt: 9.5, bold: true, color: pal.muted })], { align: 'r', spaceAfterPt: 0 })],
+        paragraphs: [makeParagraphXml([run(`${String(slideIdx + 1).padStart(2, '0')} / ${String(totalSlides).padStart(2, '0')}`, { sizePt: isCraft ? 10.5 : 9.5, bold: true, color: isCraft ? pal.accent : pal.muted })], { align: 'r', spaceAfterPt: 0 })],
         pad: { l: 0, r: 0, t: 0, b: 0 }
       }));
     }
@@ -890,18 +1149,20 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
 
     items.forEach((b, i) => {
       const ry = startY + i * (rowH + gap);
-      shapes.push(makeShapeXml(uid(), `InsightCard_${i}`, {
+      addStyledCard(`InsightCard_${i}`, {
         x: box.x, y: ry, w: box.w, h: rowH,
-        geom: 'roundRect', roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+        roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
         shadow: true, darkShadow: pal.dark
-      }));
+      });
       // Accent number badge
-      const bx = box.x + emu(0.16);
+      const bx = box.x + emu(0.18);
       const by = ry + Math.round((rowH - badgeSize) / 2);
+      const badgeSt = isCraft ? stickerAt(i) : { bg: pal.accentSoft, fg: pal.accent };
       shapes.push(makeShapeXml(uid(), `InsightNum_${i}`, {
         x: bx, y: by, w: badgeSize, h: badgeSize,
-        geom: 'roundRect', roundAdj: 30000, fill: pal.accentSoft,
-        paragraphs: [makeParagraphXml([run(String(i + 1).padStart(2, '0'), { sizePt: 11, bold: true, color: pal.accent })], { align: 'ctr', spaceAfterPt: 0, linePct: 100 })],
+        geom: 'roundRect', roundAdj: 30000, fill: badgeSt.bg,
+        border: craftStyle === 'zine' ? theme.border : null, borderWidthPt: 1.25,
+        paragraphs: [makeParagraphXml([run(String(i + 1).padStart(2, '0'), { sizePt: 11, bold: true, color: badgeSt.fg })], { align: 'ctr', spaceAfterPt: 0, linePct: 100 })],
         valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
       }));
       const tx = bx + badgeSize + emu(0.16);
@@ -931,17 +1192,65 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   // ---- COVER ----
   if (slide.layout === 'cover') {
     addAmbientDecor('hero');
+    const hasImg = Boolean(slide.image);
+    const titleText = slide.title || deck.title;
+    const subText = slide.subtitle || deck.subtitle;
+    if (isCraft) {
+      const cardX = marginX;
+      const cardY = Math.round(H * 0.13);
+      const cardW = contentW;
+      const cardH = Math.round(H * 0.74);
+      addStyledCard('CoverCard', { x: cardX, y: cardY, w: cardW, h: cardH, fill: pal.surface, roundAdj: 12000, shadow: true });
+      addWashiTape(cardX + emu(0.36), cardY - emu(0.14), emu(1.85), emu(0.32), { fill: theme.tape, rotDeg: -2.6 });
+      addWashiTape(cardX + cardW - emu(1.7), cardY + cardH - emu(0.18), emu(1.35), emu(0.28), { fill: theme.tape2 || theme.tape, rotDeg: -3.2 });
+      const innerX = cardX + emu(0.56);
+      const innerW = hasImg && !isPortrait ? Math.round((cardW - emu(1.12)) * 0.56) : cardW - emu(1.12);
+      let curY = cardY + emu(0.55);
+      const coverTag = slide.eyebrow || deck.eyebrow;
+      if (coverTag) {
+        const ph = addStickerPill(coverTag, innerX, curY, 0, { rotDeg: -1.6, sizePt: 11, maxW: innerW });
+        curY += ph + emu(0.32);
+      }
+      const titlePt = isPortrait ? 38 : (titleText.length > 18 ? 36 : 44);
+      const titleLines = Math.min(3, Math.max(1, estimateLines(titleText, innerW, titlePt)));
+      const titleH = Math.round(((titlePt * 1.18 * titleLines) / 72 + 0.12) * EMU_PER_INCH);
+      shapes.push(makeShapeXml(uid(), 'CoverTitle', {
+        x: innerX, y: curY, w: innerW, h: titleH,
+        paragraphs: [makeParagraphXml([run(titleText, { sizePt: titlePt, bold: true, color: pal.text })], { spaceAfterPt: 0, linePct: 114 })],
+        pad: { l: 0, r: 0.04, t: 0, b: 0 }
+      }));
+      curY += titleH + emu(0.22);
+      if (subText) {
+        shapes.push(makeShapeXml(uid(), 'CoverSub', {
+          x: innerX, y: curY, w: innerW, h: emu(1.0),
+          paragraphs: [makeParagraphXml([run(subText, { sizePt: isPortrait ? 17 : 18, color: pal.muted })], { spaceAfterPt: 0, linePct: 136 })],
+          pad: { l: 0, r: 0.04, t: 0, b: 0 }
+        }));
+      }
+      if (slide.meta) {
+        shapes.push(makeShapeXml(uid(), 'CoverMeta', {
+          x: innerX, y: cardY + cardH - emu(0.72), w: innerW, h: emu(0.42),
+          paragraphs: [makeParagraphXml([run(slide.meta, { sizePt: 12.5, bold: true, color: pal.accent })], { spaceAfterPt: 0 })],
+          pad: { l: 0, r: 0, t: 0, b: 0 }
+        }));
+      }
+      if (hasImg) {
+        const imgBox = isPortrait
+          ? { x: innerX, y: cardY + Math.round(cardH * 0.56), w: cardW - emu(1.12), h: Math.round(cardH * 0.36) }
+          : { x: innerX + innerW + emu(0.32), y: cardY + emu(0.45), w: cardW - emu(1.44) - innerW, h: cardH - emu(0.9) };
+        placeImage(slide.image, imgBox, slide.fit || 'cover', { border: pal.border, shadow: false });
+      }
+      return shapes;
+    }
     shapes.push(makeShapeXml(uid(), 'CoverTopBar', {
       x: 0, y: 0, w: W, h: emu(0.08), fill: pal.accent
     }));
-    const hasImg = Boolean(slide.image);
     const textW = hasImg && !isPortrait ? Math.round(contentW * 0.54) : Math.round(contentW * 0.88);
     let curY = Math.round(H * (hasImg && isPortrait ? 0.1 : 0.2));
     if (slide.eyebrow) {
       const ph = addPill(slide.eyebrow, marginX, curY, { fill: pal.accentSoft, color: pal.accent, sizePt: 11 });
       curY += ph + emu(0.26);
     }
-    const titleText = slide.title || deck.title;
     const titlePt = isPortrait ? 40 : (titleText.length > 18 ? 38 : 46);
     const titleLines = Math.min(3, Math.max(1, estimateLines(titleText, textW, titlePt)));
     const titleH = Math.round(((titlePt * 1.18 * titleLines) / 72 + 0.12) * EMU_PER_INCH);
@@ -952,7 +1261,6 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     }));
     curY += titleH + emu(0.2);
 
-    const subText = slide.subtitle || deck.subtitle;
     if (subText) {
       const subH = emu(1.0);
       shapes.push(makeShapeXml(uid(), 'CoverSub', {
@@ -986,6 +1294,31 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   if (slide.layout === 'section') {
     addAmbientDecor('hero');
     const numLabel = String(slide.number || String(slideIdx + 1).padStart(2, '0'));
+    if (isCraft) {
+      const cardX = marginX;
+      const cardY = Math.round(H * 0.2);
+      const cardW = contentW;
+      const cardH = Math.round(H * 0.6);
+      addStyledCard('SectionCard', { x: cardX, y: cardY, w: cardW, h: cardH, fill: pal.surface, roundAdj: 12000, shadow: true });
+      addWashiTape(cardX + emu(0.42), cardY - emu(0.13), emu(1.65), emu(0.3), { fill: theme.tape, rotDeg: -2.4 });
+      shapes.push(makeShapeXml(uid(), 'SectionWatermark', {
+        x: cardX + Math.round(cardW * 0.6), y: cardY + emu(0.18), w: Math.round(cardW * 0.34), h: cardH - emu(0.36),
+        paragraphs: [makeParagraphXml([run(numLabel, { sizePt: 128, bold: true, color: pal.accent, alpha: 14 })], { align: 'r', spaceAfterPt: 0, linePct: 100 })],
+        valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
+      }));
+      addStickerPill(slide.eyebrow || `PART ${numLabel}`, cardX + emu(0.56), cardY + emu(0.58), slideIdx % stickers.length, { rotDeg: -1.5, sizePt: 11.5 });
+      const ps = [
+        makeParagraphXml([run(slide.title, { sizePt: isPortrait ? 36 : 42, bold: true, color: pal.text })], { spaceAfterPt: 14, linePct: 114 })
+      ];
+      if (slide.subtitle) {
+        ps.push(makeParagraphXml([run(slide.subtitle, { sizePt: 17, color: pal.muted })], { spaceAfterPt: 0, linePct: 136 }));
+      }
+      shapes.push(makeShapeXml(uid(), 'SectionBody', {
+        x: cardX + emu(0.56), y: cardY + emu(1.22), w: Math.round(cardW * 0.7), h: cardH - emu(1.6),
+        paragraphs: ps, pad: { l: 0, r: 0, t: 0, b: 0 }
+      }));
+      return shapes;
+    }
     // Subtle oversized watermark number on the right
     shapes.push(makeShapeXml(uid(), 'SectionWatermark', {
       x: Math.round(W * 0.58), y: Math.round(H * 0.14), w: Math.round(W * 0.38), h: Math.round(H * 0.65),
@@ -1010,11 +1343,36 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
   // ---- CLOSING ----
   if (slide.layout === 'closing') {
     addAmbientDecor('hero');
+    const mainText = slide.quote || slide.title || 'Thank You';
+    if (isCraft) {
+      const cardX = Math.round(W * 0.12);
+      const cardY = Math.round(H * 0.18);
+      const cardW = Math.round(W * 0.76);
+      const cardH = Math.round(H * 0.64);
+      addStyledCard('ClosingCard', { x: cardX, y: cardY, w: cardW, h: cardH, fill: pal.surface, roundAdj: 12000, shadow: true });
+      addWashiTape(cardX + emu(0.32), cardY - emu(0.14), emu(1.55), emu(0.3), { fill: theme.tape, rotDeg: -3.5 });
+      addWashiTape(cardX + cardW - emu(1.85), cardY + cardH - emu(0.16), emu(1.45), emu(0.28), { fill: theme.tape2 || theme.tape, rotDeg: -2.8 });
+      const ps = [
+        makeParagraphXml([run(slide.quote ? `“${mainText}”` : mainText, { sizePt: slide.quote ? 28 : 40, bold: true, italic: Boolean(slide.quote), color: pal.text })], { align: 'ctr', spaceAfterPt: 16, linePct: 126 })
+      ];
+      if (slide.subtitle) {
+        ps.push(makeParagraphXml([run(slide.subtitle, { sizePt: 16.5, color: pal.muted })], { align: 'ctr', spaceAfterPt: 10 }));
+      }
+      shapes.push(makeShapeXml(uid(), 'ClosingText', {
+        x: cardX + emu(0.55), y: cardY + emu(0.55), w: cardW - emu(1.1), h: cardH - emu(1.55),
+        paragraphs: ps, valign: 'ctr'
+      }));
+      if (slide.meta || slide.attribution) {
+        const mText = String(slide.meta || slide.attribution);
+        const approxW = Math.min(Math.round(cardW * 0.65), Math.max(emu(1.8), Math.round((mText.length * 0.14 + 0.6) * EMU_PER_INCH)));
+        addStickerPill(mText, Math.round((W - approxW) / 2), cardY + cardH - emu(0.82), 0, { rotDeg: -1.4, sizePt: 11.5, maxW: Math.round(cardW * 0.72) });
+      }
+      return shapes;
+    }
     shapes.push(makeShapeXml(uid(), 'ClosingAccent', {
       x: Math.round(W * 0.45), y: Math.round(H * 0.24), w: Math.round(W * 0.1), h: emu(0.065),
       geom: 'roundRect', roundAdj: 50000, fill: pal.accent
     }));
-    const mainText = slide.quote || slide.title || 'Thank You';
     const ps = [
       makeParagraphXml([run(slide.quote ? `“${mainText}”` : mainText, { sizePt: slide.quote ? 30 : 44, bold: true, italic: Boolean(slide.quote), color: pal.text })], { align: 'ctr', spaceAfterPt: 16, linePct: 124 })
     ];
@@ -1058,14 +1416,18 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
         const cBg = pal.dark ? pal.surface : theme.heroBg;
         const cInk = pal.dark ? pal.text : theme.heroText;
         const cAccent = pal.dark ? pal.accent : theme.heroAccent;
-        shapes.push(makeShapeXml(uid(), 'CalloutCard', {
+        addStyledCard('CalloutCard', {
           x: rightX, y: bodyY, w: rightW, h: bodyH,
-          geom: 'roundRect', roundAdj: 8000, fill: cBg, shadow: true, darkShadow: true
-        }));
-        shapes.push(makeShapeXml(uid(), 'CalloutBar', {
-          x: rightX + emu(0.28), y: bodyY + emu(0.32), w: emu(0.72), h: emu(0.065),
-          geom: 'roundRect', roundAdj: 50000, fill: cAccent
-        }));
+          roundAdj: 10000, fill: cBg, border: pal.dark ? pal.border : null, shadow: true, darkShadow: !isCraft
+        });
+        if (isCraft) {
+          addWashiTape(rightX + emu(0.28), bodyY - emu(0.11), emu(1.2), emu(0.24), { fill: theme.tape2 || theme.tape, rotDeg: 2.1 });
+        } else {
+          shapes.push(makeShapeXml(uid(), 'CalloutBar', {
+            x: rightX + emu(0.28), y: bodyY + emu(0.32), w: emu(0.72), h: emu(0.065),
+            geom: 'roundRect', roundAdj: 50000, fill: cAccent
+          }));
+        }
         const ps = [];
         if (cTitle) ps.push(makeParagraphXml([run(cTitle, { sizePt: 17, bold: true, color: cAccent })], { spaceAfterPt: 12 }));
         ps.push(makeParagraphXml([run(cText, { sizePt: 16.5, color: cInk })], { linePct: 142, spaceAfterPt: 0 }));
@@ -1097,11 +1459,14 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     const heroAccent = pal.dark ? pal.accent : theme.heroAccent;
     const heroSoft = pal.dark ? pal.accentSoft : theme.heroSoft;
 
-    shapes.push(makeShapeXml(uid(), 'HeroStatCard', {
+    addStyledCard('HeroStatCard', {
       x: marginX, y: bodyY, w: leftW, h: leftH,
-      geom: 'roundRect', roundAdj: 8000, fill: heroBg, border: pal.dark ? pal.border : null,
-      shadow: true, darkShadow: true
-    }));
+      roundAdj: 10000, fill: heroBg, border: pal.dark ? pal.border : null,
+      shadow: true, darkShadow: !isCraft
+    });
+    if (isCraft) {
+      addWashiTape(marginX + emu(0.32), bodyY - emu(0.11), emu(1.35), emu(0.25), { fill: theme.tape2 || theme.tape, rotDeg: -2.5 });
+    }
     const statPs = [];
     if (stat.label) statPs.push(makeParagraphXml([run(stat.label.toUpperCase(), { sizePt: 13, bold: true, color: heroMuted })], { spaceAfterPt: 10 }));
     const valPt = stat.value.length > 7 ? 46 : (stat.value.length > 4 ? 58 : 70);
@@ -1112,7 +1477,7 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
       paragraphs: statPs, valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
     }));
     if (stat.delta) {
-      addPill(stat.delta, marginX + emu(0.32), bodyY + leftH - emu(0.62), { fill: heroSoft, color: heroAccent, sizePt: 11.5, maxW: leftW - emu(0.64) });
+      addPill(stat.delta, marginX + emu(0.32), bodyY + leftH - emu(0.62), { fill: heroSoft, color: heroAccent, sizePt: 11.5, maxW: leftW - emu(0.64), stickerIdx: 0, rotDeg: -1.4 });
     }
 
     const rightBox = isPortrait
@@ -1121,11 +1486,11 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     if (slide.bullets.length) {
       addInsightRows(slide.bullets, rightBox, { compact: true, maxRows: 4 });
     } else if (slide.text) {
-      shapes.push(makeShapeXml(uid(), 'HeroNarrative', {
-        ...rightBox, geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, shadow: true,
+      addStyledCard('HeroNarrative', {
+        ...rightBox, roundAdj: 10000, fill: pal.surface, border: pal.border, shadow: true,
         paragraphs: [makeParagraphXml([run(String(slide.text), { sizePt: 16, color: pal.text })], { linePct: 142 })],
         valign: 'ctr', pad: { l: 0.28, r: 0.28, t: 0.22, b: 0.22 }
-      }));
+      });
     }
   }
 
@@ -1141,14 +1506,17 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     const heroMuted = !pal.dark || hero.accent ? theme.heroMuted : pal.muted;
     const heroAcc = !pal.dark ? theme.heroAccent : pal.accent;
 
-    shapes.push(makeShapeXml(uid(), 'BentoHeroBg', {
+    addStyledCard('BentoHeroBg', {
       x: marginX, y: bodyY, w: leftW, h: leftH,
-      geom: 'roundRect', roundAdj: 7000, fill: heroBg, border: pal.dark ? pal.border : null,
-      shadow: true, darkShadow: true
-    }));
+      roundAdj: 10000, fill: heroBg, border: pal.dark ? pal.border : null,
+      shadow: true, darkShadow: !isCraft
+    });
+    if (isCraft) {
+      addWashiTape(marginX + leftW - emu(1.45), bodyY - emu(0.1), emu(1.15), emu(0.24), { fill: theme.tape, rotDeg: 2.2 });
+    }
     let hy = bodyY + emu(0.26);
     if (hero.tag) {
-      const ph = addPill(hero.tag, marginX + emu(0.26), hy, { fill: theme.heroSoft, color: heroAcc, sizePt: 10.5 });
+      const ph = addPill(hero.tag, marginX + emu(0.26), hy, { fill: theme.heroSoft, color: heroAcc, sizePt: 10.5, stickerIdx: 0, rotDeg: -1.6 });
       hy += ph + emu(0.18);
     }
     const heroImgH = hero.image ? Math.round(leftH * 0.42) : 0;
@@ -1183,19 +1551,24 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
 
       rightItems.forEach((it, i) => {
         const b = rBoxes[i];
-        shapes.push(makeShapeXml(uid(), `BentoCard_${i}`, {
+        addStyledCard(`BentoCard_${i}`, {
           x: b.x, y: b.y, w: b.w, h: b.h,
-          geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 75,
+          roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 75,
           shadow: true, darkShadow: pal.dark
-        }));
+        });
+        let ty = b.y + emu(0.18);
+        if (it.tag && isCraft) {
+          const ph = addStickerPill(it.tag, b.x + emu(0.22), ty, i + 1, { rotDeg: i % 2 === 0 ? -1.4 : 1.3, sizePt: 9.5, maxW: b.w - emu(0.44) });
+          ty += ph + emu(0.1);
+        }
         const ps = [];
-        if (it.tag) ps.push(makeParagraphXml([run(String(it.tag).toUpperCase(), { sizePt: 10, bold: true, color: pal.accent })], { spaceAfterPt: 4 }));
+        if (it.tag && !isCraft) ps.push(makeParagraphXml([run(String(it.tag).toUpperCase(), { sizePt: 10, bold: true, color: pal.accent })], { spaceAfterPt: 4 }));
         if (it.value) ps.push(makeParagraphXml([run(String(it.value), { sizePt: 26, bold: true, color: pal.accent })], { spaceAfterPt: 4, linePct: 105 }));
         if (it.title) ps.push(makeParagraphXml([run(String(it.title), { sizePt: 15.5, bold: true, color: pal.text })], { spaceAfterPt: 5, linePct: 118 }));
         if (it.text) ps.push(makeParagraphXml([run(String(it.text), { sizePt: 12.5, color: pal.muted })], { spaceAfterPt: 0, linePct: 126 }));
         shapes.push(makeShapeXml(uid(), `BentoText_${i}`, {
-          x: b.x + emu(0.22), y: b.y + emu(0.16), w: b.w - emu(0.44), h: b.h - emu(0.32),
-          paragraphs: ps, valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
+          x: b.x + emu(0.22), y: ty, w: b.w - emu(0.44), h: Math.max(emu(0.4), b.y + b.h - ty - emu(0.14)),
+          paragraphs: ps, valign: isCraft && it.tag ? 't' : 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
         }));
       });
     }
@@ -1206,12 +1579,82 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     const cols = Array.isArray(slide.columns) && slide.columns.length >= 2
       ? slide.columns.slice(0, 2)
       : [slide.left || {}, slide.right || {}];
-    const gap = Math.round(contentW * 0.03);
+    const gap = Math.round(contentW * 0.032);
     const colW = isPortrait ? contentW : Math.round((contentW - gap) / 2);
     const colH = isPortrait ? Math.round((bodyH - gap) / 2) : bodyH;
     cols.forEach((col, i) => {
       const cx = isPortrait ? marginX : marginX + i * (colW + gap);
       const cy = isPortrait ? bodyY + i * (colH + gap) : bodyY;
+      if (isCraft) {
+        addStyledCard(`ColCard_${i}`, {
+          x: cx, y: cy, w: colW, h: colH,
+          roundAdj: 12000, fill: pal.surface, shadow: true
+        });
+        let innerY = cy + emu(0.28);
+        const innerX = cx + emu(0.32);
+        const innerW = colW - emu(0.64);
+        const colTag = col.tag || col.badge || '';
+        if (colTag) {
+          const ph = addStickerPill(colTag, innerX, innerY, i, { rotDeg: i === 0 ? -1.6 : 1.5, sizePt: 11, maxW: innerW });
+          innerY += ph + emu(0.2);
+        } else {
+          addWashiTape(innerX, innerY, emu(1.05), emu(0.18), { fill: stickerAt(i).bg, rotDeg: i === 0 ? -1.8 : 1.6 });
+          innerY += emu(0.32);
+        }
+        if (col.title) {
+          const tLines = Math.min(2, Math.max(1, estimateLines(col.title, innerW, 19)));
+          const tH = Math.round(((19 * 1.25 * tLines) / 72 + 0.06) * EMU_PER_INCH);
+          shapes.push(makeShapeXml(uid(), `ColTitle_${i}`, {
+            x: innerX, y: innerY, w: innerW, h: tH,
+            paragraphs: [makeParagraphXml([run(col.title, { sizePt: 19, bold: true, color: pal.text })], { spaceAfterPt: 0, linePct: 118 })],
+            pad: { l: 0, r: 0, t: 0, b: 0 }
+          }));
+          innerY += tH + emu(0.12);
+        }
+        if (col.text) {
+          const pLines = Math.min(2, Math.max(1, estimateLines(col.text, innerW, 13.5)));
+          const pH = Math.round(((13.5 * 1.32 * pLines) / 72 + 0.04) * EMU_PER_INCH);
+          shapes.push(makeShapeXml(uid(), `ColLead_${i}`, {
+            x: innerX, y: innerY, w: innerW, h: pH,
+            paragraphs: [makeParagraphXml([run(col.text, { sizePt: 13.5, color: pal.muted })], { spaceAfterPt: 0, linePct: 130 })],
+            pad: { l: 0, r: 0, t: 0, b: 0 }
+          }));
+          innerY += pH + emu(0.12);
+        }
+        const imgH = col.image ? Math.round(colH * 0.36) : 0;
+        const items = normalizeBullets(col.bullets || col.items);
+        if (items.length) {
+          const availH = Math.max(emu(0.8), cy + colH - imgH - innerY - emu(0.24));
+          const rowH = Math.min(emu(0.95), Math.floor(availH / items.length));
+          const numW = emu(0.42);
+          items.forEach((b, j) => {
+            const ry = innerY + j * rowH;
+            if (j > 0) {
+              shapes.push(makeShapeXml(uid(), `DiaryRule_${i}_${j}`, {
+                x: innerX, y: ry - emu(0.03), w: innerW, h: emu(0.012),
+                fill: pal.border, fillAlpha: craftStyle === 'zine' ? 35 : 100
+              }));
+            }
+            shapes.push(makeShapeXml(uid(), `DiaryNum_${i}_${j}`, {
+              x: innerX, y: ry + emu(0.04), w: numW, h: rowH - emu(0.08),
+              paragraphs: [makeParagraphXml([run(String(j + 1).padStart(2, '0'), { sizePt: 12, bold: true, color: pal.accent })], { spaceAfterPt: 0 })],
+              pad: { l: 0, r: 0, t: 0.04, b: 0 }
+            }));
+            const runs = [];
+            if (b.lead) runs.push(run(b.text ? `${b.lead}：` : b.lead, { sizePt: 13.5, bold: true, color: pal.text }));
+            if (b.text) runs.push(run(b.text, { sizePt: 13.5, color: pal.text }));
+            shapes.push(makeShapeXml(uid(), `ColItem_${i}_${j}`, {
+              x: innerX + numW, y: ry + emu(0.04), w: innerW - numW, h: rowH - emu(0.08),
+              paragraphs: [makeParagraphXml(runs, { spaceAfterPt: 0, linePct: 132 })],
+              pad: { l: 0, r: 0, t: 0.02, b: 0 }
+            }));
+          });
+        }
+        if (col.image) {
+          placeImage(col.image, { x: innerX, y: cy + colH - imgH - emu(0.18), w: innerW, h: imgH }, col.fit || 'contain', { shadow: false });
+        }
+        return;
+      }
       const highlight = i === 1 && !col.muted;
       const accentBar = i === 0 ? pal.muted : pal.accent;
       shapes.push(makeShapeXml(uid(), `ColCard_${i}`, {
@@ -1265,15 +1708,19 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
       const c = i % cols;
       const x = marginX + c * (cw + gap);
       const y = startY + r * (ch + gap);
-      shapes.push(makeShapeXml(uid(), `MetricBg_${i}`, {
+      addStyledCard(`MetricBg_${i}`, {
         x, y, w: cw, h: ch,
-        geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+        roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
         shadow: true, darkShadow: pal.dark
-      }));
-      shapes.push(makeShapeXml(uid(), `MetricTop_${i}`, {
-        x: x + emu(0.22), y: y + emu(0.18), w: emu(0.42), h: emu(0.055),
-        geom: 'roundRect', roundAdj: 50000, fill: i === 0 ? pal.accent : pal.accent2
-      }));
+      });
+      if (isCraft) {
+        addWashiTape(x + emu(0.22), y + emu(0.16), emu(0.68), emu(0.14), { fill: stickerAt(i).bg, rotDeg: i % 2 === 0 ? -2.0 : 1.8 });
+      } else {
+        shapes.push(makeShapeXml(uid(), `MetricTop_${i}`, {
+          x: x + emu(0.22), y: y + emu(0.18), w: emu(0.42), h: emu(0.055),
+          geom: 'roundRect', roundAdj: 50000, fill: i === 0 ? pal.accent : pal.accent2
+        }));
+      }
       const ps = [
         makeParagraphXml([run(String(m.label || ''), { sizePt: 12.5, bold: true, color: pal.muted })], { spaceAfterPt: 8 }),
         makeParagraphXml([run(String(m.value ?? ''), { sizePt: count > 3 ? 32 : 38, bold: true, color: pal.text })], { spaceAfterPt: 8, linePct: 104 })
@@ -1323,11 +1770,11 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
       const c = i % cols;
       const x = marginX + c * (cw + gap);
       const y = bodyY + r * (ch + gap);
-      shapes.push(makeShapeXml(uid(), `CardBg_${i}`, {
+      addStyledCard(`CardBg_${i}`, {
         x, y, w: cw, h: ch,
-        geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+        roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
         shadow: true, darkShadow: pal.dark
-      }));
+      });
       let innerY = y + emu(0.16);
       const innerX = x + emu(0.18);
       const innerW = cw - emu(0.36);
@@ -1337,7 +1784,7 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
         innerY += imgH + emu(0.1);
       }
       if (card.tag) {
-        const ph = addPill(card.tag, innerX, innerY, { sizePt: 9.5, maxW: innerW });
+        const ph = addPill(card.tag, innerX, innerY, { sizePt: 9.5, maxW: innerW, stickerIdx: i, rotDeg: i % 2 === 0 ? -1.5 : 1.4 });
         innerY += ph + emu(0.08);
       }
       const ps = [];
@@ -1374,11 +1821,11 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
       const x = marginX + c * (cw + gap);
       const y = bodyY + r * (ch + gap);
       const capH = obj.caption ? emu(0.42) : 0;
-      shapes.push(makeShapeXml(uid(), `ImgFrame_${i}`, {
+      addStyledCard(`ImgFrame_${i}`, {
         x, y, w: cw, h: ch - capH,
-        geom: 'roundRect', roundAdj: 6000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+        roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 70,
         shadow: true, darkShadow: pal.dark
-      }));
+      });
       placeImage(obj.src, { x: x + emu(0.08), y: y + emu(0.08), w: cw - emu(0.16), h: ch - capH - emu(0.16) }, obj.fit || slide.fit || 'contain', { shadow: false });
       if (obj.caption) {
         shapes.push(makeShapeXml(uid(), `Caption_${i}`, {
@@ -1408,11 +1855,11 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
           makeParagraphXml([run([st.time, st.title].filter(Boolean).join(' · '), { sizePt: 15, bold: true, color: pal.text })], { spaceAfterPt: 4 }),
           ...(st.desc ? [makeParagraphXml([run(String(st.desc), { sizePt: 12.5, color: pal.muted })], { spaceAfterPt: 0, linePct: 122 })] : [])
         ];
-        shapes.push(makeShapeXml(uid(), `StepBody_${i}`, {
+        addStyledCard(`StepBody_${i}`, {
           x: marginX + emu(0.64), y, w: contentW - emu(0.64), h: rowH - emu(0.14),
-          geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+          roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
           shadow: true, darkShadow: pal.dark, paragraphs: ps, pad: { l: 0.18, r: 0.18, t: 0.12, b: 0.12 }
-        }));
+        });
       });
     } else {
       const lineY = bodyY + Math.round(bodyH * 0.24);
@@ -1427,7 +1874,7 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
         const cx = x + Math.round(cw * 0.5);
         shapes.push(makeShapeXml(uid(), `StepRing_${i}`, {
           x: cx - emu(0.3), y: lineY - emu(0.27), w: emu(0.6), h: emu(0.6),
-          geom: 'ellipse', fill: pal.accentSoft
+          geom: 'ellipse', fill: isCraft ? stickerAt(i).bg : pal.accentSoft
         }));
         shapes.push(makeShapeXml(uid(), `StepBadge_${i}`, {
           x: cx - emu(0.22), y: lineY - emu(0.19), w: emu(0.44), h: emu(0.44),
@@ -1436,16 +1883,16 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
           valign: 'ctr', pad: { l: 0, r: 0, t: 0, b: 0 }
         }));
         if (st.time) {
-          addPill(st.time, cx - Math.round(Math.min(cw * 0.72, emu(1.4)) / 2), bodyY + emu(0.12), { sizePt: 10.5, maxW: Math.round(cw * 0.85) });
+          addPill(st.time, cx - Math.round(Math.min(cw * 0.72, emu(1.4)) / 2), bodyY + emu(0.12), { sizePt: 10.5, maxW: Math.round(cw * 0.85), stickerIdx: i, rotDeg: i % 2 === 0 ? -1.8 : 1.6 });
         }
         const ps = [];
         if (st.title) ps.push(makeParagraphXml([run(String(st.title), { sizePt: count > 4 ? 13.5 : 15.5, bold: true, color: pal.text })], { align: 'ctr', spaceAfterPt: 8 }));
         if (st.desc) ps.push(makeParagraphXml([run(String(st.desc), { sizePt: count > 4 ? 11.5 : 12.5, color: pal.muted })], { align: 'ctr', spaceAfterPt: 0, linePct: 126 }));
-        shapes.push(makeShapeXml(uid(), `StepCard_${i}`, {
+        addStyledCard(`StepCard_${i}`, {
           x, y: lineY + emu(0.48), w: cw, h: Math.min(emu(2.5), Math.max(emu(1.6), bodyY + bodyH - (lineY + emu(0.48)))),
-          geom: 'roundRect', roundAdj: 8000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+          roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
           shadow: true, darkShadow: pal.dark, paragraphs: ps, valign: 'ctr', pad: { l: 0.16, r: 0.16, t: 0.18, b: 0.16 }
-        }));
+        });
       });
     }
   }
@@ -1456,11 +1903,11 @@ function buildSlideElements(slide, slideIdx, totalSlides, deck, addImage) {
     const maxVal = Math.max(1, ...bars.map(b => Number(b.max) || Number(b.value) || 0));
     const hasBottom = slide.bullets.length > 0;
     const chartH = Math.round(bodyH * (hasBottom ? 0.62 : 0.94));
-    shapes.push(makeShapeXml(uid(), 'ChartCard', {
+    addStyledCard('ChartCard', {
       x: marginX, y: bodyY, w: contentW, h: chartH,
-      geom: 'roundRect', roundAdj: 6000, fill: pal.surface, border: pal.border, borderAlpha: 70,
+      roundAdj: 10000, fill: pal.surface, border: pal.border, borderAlpha: 70,
       shadow: true, darkShadow: pal.dark
-    }));
+    });
     const innerX = marginX + emu(0.28);
     const innerW = contentW - emu(0.56);
     const innerY = bodyY + emu(0.22);
@@ -1953,7 +2400,7 @@ export function parsePptxBuffer(buf, { extractMediaDir = null } = {}) {
     const paragraphs = [];
     for (const sp of xmlWithoutTables.matchAll(/<p:sp\b[^>]*>([\s\S]*?)<\/p:sp>/g)) {
       const name = /\bname="([^"]*)"/.exec(sp[1])?.[1] || '';
-      if (/^(FooterText|SlideNumber|SectionWatermark|InsightNum_\d+|StepBadge_\d+|StepDot_\d+|BadgePill)$/i.test(name)) continue;
+      if (/^(FooterText|SlideNumber|SectionWatermark|InsightNum_\d+|StepBadge_\d+|StepDot_\d+|BadgePill|WashiTape|CardShadow|StickerPill|DiaryKicker|DiaryNum_\d+_\d+|DiaryRule_\d+_\d+|DiaryFooterRule)$/i.test(name)) continue;
       for (const p of extractParagraphsFromXml(sp[1])) paragraphs.push(p);
     }
 
@@ -2138,6 +2585,9 @@ function slideCss(theme, pxW, pxH) {
       --hero-muted: ${theme.heroMuted};
       --hero-accent: ${theme.heroAccent};
       --hero-soft: ${theme.heroSoft};
+      --offset-shadow: ${theme.offsetShadow || '#DDD5EA'};
+      --tape: ${theme.tape || '#FEF08A'};
+      --tape2: ${theme.tape2 || '#FBCFE8'};
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     .slide {
@@ -2250,6 +2700,71 @@ function slideCss(theme, pxW, pxH) {
     .closing-bar { width: ${Math.round(pxW * 0.08)}px; height: 8px; border-radius: 999px; background: var(--accent); position: relative; z-index: 2; }
     .closing-main { font-size: ${Math.round(pxH * 0.072)}px; font-weight: 800; line-height: 1.18; max-width: 80%; position: relative; z-index: 2; }
     .closing-quote { font-size: ${Math.round(pxH * 0.048)}px; font-weight: 700; font-style: italic; line-height: 1.38; max-width: 82%; position: relative; z-index: 2; }
+
+    /* Non-corporate Scrapbook / Work-Diary & Pop-Zine visual system */
+    .diary-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: ${Math.round(pxH * 0.02)}px; }
+    .washi-tape { display: inline-block; width: ${Math.round(pxW * 0.135)}px; height: ${Math.round(pxH * 0.032)}px; background: var(--tape); border-radius: 5px; transform: rotate(-2.2deg); opacity: 0.94; flex: 0 0 auto; }
+    .washi-tape.sm { width: ${Math.round(pxW * 0.072)}px; height: ${Math.round(pxH * 0.019)}px; border-radius: 4px; }
+    .washi-tape.corner-tl { position: absolute; left: ${Math.round(pxW * 0.028)}px; top: -${Math.round(pxH * 0.016)}px; width: ${Math.round(pxW * 0.125)}px; height: ${Math.round(pxH * 0.034)}px; transform: rotate(-2.6deg); z-index: 4; }
+    .washi-tape.corner-tr { position: absolute; right: ${Math.round(pxW * 0.03)}px; top: -${Math.round(pxH * 0.014)}px; width: ${Math.round(pxW * 0.095)}px; height: ${Math.round(pxH * 0.028)}px; transform: rotate(2.4deg); z-index: 4; }
+    .washi-tape.corner-br { position: absolute; right: ${Math.round(pxW * 0.032)}px; bottom: -${Math.round(pxH * 0.015)}px; width: ${Math.round(pxW * 0.105)}px; height: ${Math.round(pxH * 0.03)}px; background: var(--tape2); transform: rotate(-3.2deg); z-index: 4; }
+    .diary-kicker { font-size: ${Math.round(pxH * 0.0175)}px; font-weight: 800; color: var(--muted); letter-spacing: 0.09em; text-transform: uppercase; }
+    .sticker-pill { display: inline-flex; align-items: center; align-self: flex-start; padding: ${Math.round(pxH * 0.01)}px ${Math.round(pxW * 0.017)}px; border-radius: 10px; font-size: ${Math.round(pxH * 0.02)}px; font-weight: 800; letter-spacing: 0.02em; transform: rotate(-1.6deg); }
+    .sticker-pill.tilt-r { transform: rotate(1.4deg); }
+    .diary-list { list-style: none; display: flex; flex-direction: column; margin-top: ${Math.round(pxH * 0.008)}px; }
+    .diary-list li { display: grid; grid-template-columns: ${Math.round(pxW * 0.03)}px 1fr; gap: ${Math.round(pxW * 0.008)}px; align-items: start; padding: ${Math.round(pxH * 0.022)}px 0; border-top: 1px solid var(--border); font-size: ${Math.round(pxH * 0.0235)}px; line-height: 1.5; }
+    .diary-list li:first-child { border-top: none; padding-top: ${Math.round(pxH * 0.008)}px; }
+    .diary-num { font-weight: 800; color: var(--accent); font-size: ${Math.round(pxH * 0.021)}px; padding-top: 0.08em; }
+    .craft-card-frame { position: relative; background: var(--surface); border-radius: 38px; box-shadow: 10px 12px 0 var(--offset-shadow); padding: ${Math.round(pxH * 0.068)}px ${Math.round(pxW * 0.048)}px; display: flex; flex-direction: column; justify-content: center; flex: 1; margin: ${Math.round(pxH * 0.05)}px 0; }
+    .craft-closing-frame { position: relative; background: var(--surface); border-radius: 38px; box-shadow: 10px 12px 0 var(--offset-shadow); padding: ${Math.round(pxH * 0.07)}px ${Math.round(pxW * 0.06)}px; width: 84%; min-height: 62%; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 24px; text-align: center; }
+
+    .slide.is-scrapbook .card-elev,
+    .slide.is-scrapbook .panel,
+    .slide.is-scrapbook .hero-stat-card,
+    .slide.is-scrapbook .bento-hero,
+    .slide.is-scrapbook .callout-dark,
+    .slide.is-scrapbook table.tbl {
+      border-radius: 36px; border: none; box-shadow: 10px 12px 0 var(--offset-shadow);
+    }
+    .slide.is-scrapbook .panel,
+    .slide.is-scrapbook .panel.hi {
+      background: var(--surface); justify-content: flex-start; padding: ${Math.round(pxH * 0.04)}px ${Math.round(pxW * 0.03)}px; gap: ${Math.round(pxH * 0.02)}px;
+    }
+    .slide.is-scrapbook .hero-stat-card,
+    .slide.is-scrapbook .bento-hero,
+    .slide.is-scrapbook .callout-dark { position: relative; overflow: visible; }
+    .slide.is-scrapbook .insight-row { border-radius: 26px; box-shadow: 7px 9px 0 var(--offset-shadow); }
+    .slide.is-scrapbook .step-card { border-radius: 28px; }
+    .slide.is-scrapbook .footer { border-top: 1px solid var(--border); padding-top: ${Math.round(pxH * 0.014)}px; bottom: ${Math.round(pxH * 0.022)}px; }
+    .slide.is-scrapbook .footer-num { color: var(--accent); font-weight: 800; }
+    .slide.is-scrapbook .progress-track,
+    .slide.is-scrapbook .progress-fill { display: none; }
+
+    .slide.is-zine .card-elev,
+    .slide.is-zine .panel,
+    .slide.is-zine .hero-stat-card,
+    .slide.is-zine .bento-hero,
+    .slide.is-zine .callout-dark,
+    .slide.is-zine table.tbl,
+    .slide.is-zine .craft-card-frame,
+    .slide.is-zine .craft-closing-frame {
+      border-radius: 20px; border: 2.5px solid var(--border); box-shadow: 9px 9px 0 var(--offset-shadow);
+    }
+    .slide.is-zine .panel,
+    .slide.is-zine .panel.hi {
+      background: var(--surface); justify-content: flex-start; padding: ${Math.round(pxH * 0.04)}px ${Math.round(pxW * 0.03)}px; gap: ${Math.round(pxH * 0.02)}px;
+    }
+    .slide.is-zine .hero-stat-card,
+    .slide.is-zine .bento-hero,
+    .slide.is-zine .callout-dark { position: relative; overflow: visible; }
+    .slide.is-zine .insight-row { border-radius: 16px; border: 2.5px solid var(--border); box-shadow: 6px 6px 0 var(--offset-shadow); }
+    .slide.is-zine .washi-tape,
+    .slide.is-zine .sticker-pill { border: 2px solid var(--border); opacity: 1; }
+    .slide.is-zine .diary-list li { border-top-color: rgba(24,24,27,0.18); }
+    .slide.is-zine .footer { border-top: 2px solid var(--border); padding-top: ${Math.round(pxH * 0.012)}px; bottom: ${Math.round(pxH * 0.02)}px; }
+    .slide.is-zine .footer-num { color: var(--accent); font-weight: 900; }
+    .slide.is-zine .progress-track,
+    .slide.is-zine .progress-fill { display: none; }
   `;
 }
 
@@ -2261,20 +2776,51 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
   const isPortrait = deck.aspect === '9:16';
   const pal = paletteForSlide(slide, deck.theme);
   const imgUrl = src => resolveImgUrlForHtml(src, opts);
-  const darkCls = pal.dark ? ' is-dark' : '';
+  const craftStyle = deck.theme.style === 'scrapbook' || deck.theme.style === 'zine' ? deck.theme.style : 'clean';
+  const isCraft = craftStyle !== 'clean';
+  const stickers = Array.isArray(deck.theme.stickers) && deck.theme.stickers.length
+    ? deck.theme.stickers
+    : [{ bg: pal.accentSoft, fg: pal.accent }];
+  const stickerAt = i => stickers[((i % stickers.length) + stickers.length) % stickers.length];
+  const stickerHtml = (text, i = 0, extraStyle = '') => {
+    const label = String(text || '').trim();
+    if (!label) return '';
+    const st = stickerAt(i);
+    const tilt = i % 2 === 1 ? ' tilt-r' : '';
+    return `<div class="sticker-pill${tilt}" style="background:${st.bg};color:${st.fg};${extraStyle}">${htmlEsc(label)}</div>`;
+  };
+  const cls = `${pal.dark ? ' is-dark' : ''}${craftStyle === 'scrapbook' ? ' is-scrapbook' : (craftStyle === 'zine' ? ' is-zine' : '')}`;
   const styleAttr = ` style="${slideVarsStyle(pal)}"`;
 
-  const insightsHtml = list => !list.length ? '' : `<div class="insights">${list.slice(0, 6).map((b, i) =>
-    `<div class="insight-row card-elev"><div class="insight-num">${String(i + 1).padStart(2, '0')}</div><div>${b.lead ? `<div class="insight-lead">${htmlEsc(b.lead)}</div>` : ''}${b.text ? `<div class="${b.lead ? 'insight-text' : 'insight-lead'}">${htmlEsc(b.text)}</div>` : ''}</div></div>`
-  ).join('')}</div>`;
+  const insightsHtml = list => !list.length ? '' : `<div class="insights">${list.slice(0, 6).map((b, i) => {
+    const st = isCraft ? stickerAt(i) : null;
+    const numStyle = st ? ` style="background:${st.bg};color:${st.fg};${craftStyle === 'zine' ? 'border:2px solid var(--border);' : ''}"` : '';
+    return `<div class="insight-row card-elev"><div class="insight-num"${numStyle}>${String(i + 1).padStart(2, '0')}</div><div>${b.lead ? `<div class="insight-lead">${htmlEsc(b.lead)}</div>` : ''}${b.text ? `<div class="${b.lead ? 'insight-text' : 'insight-lead'}">${htmlEsc(b.text)}</div>` : ''}</div></div>`;
+  }).join('')}</div>`;
 
   const plainBulletsHtml = list => !list.length ? '' : `<ul class="plain-list">${list.map(b =>
     `<li><div>${b.lead ? `<strong>${htmlEsc(b.lead)}${b.text ? '：' : ''}</strong>` : ''}${b.text ? `<span style="color:${b.lead ? 'var(--muted)' : 'var(--text)'}">${htmlEsc(b.text)}</span>` : ''}</div></li>`
   ).join('')}</ul>`;
 
+  const diaryListHtml = list => !list.length ? '' : `<ul class="diary-list">${list.map((b, i) =>
+    `<li><span class="diary-num">${String(i + 1).padStart(2, '0')}</span><div>${b.lead ? `<strong>${htmlEsc(b.lead)}${b.text ? '：' : ''}</strong>` : ''}${b.text ? `<span>${htmlEsc(b.text)}</span>` : ''}</div></li>`
+  ).join('')}</ul>`;
+
   if (slide.layout === 'cover') {
     const hero = imgUrl(slide.image);
-    return `<section class="slide cover${darkCls}"${styleAttr}><div class="cover-top"></div><div class="glow-1"></div><div class="glow-2"></div><div class="${hero && !isPortrait ? 'cover-grid' : ''}" style="${hero && isPortrait ? 'display:flex;flex-direction:column;gap:36px;height:100%;justify-content:center;position:relative;z-index:2;' : 'position:relative;z-index:2;'}">
+    if (isCraft) {
+      const coverTag = slide.eyebrow || deck.eyebrow;
+      return `<section class="slide cover${cls}"${styleAttr}><div class="craft-card-frame"><div class="washi-tape corner-tl"></div><div class="washi-tape corner-br"></div><div class="${hero && !isPortrait ? 'cover-grid' : ''}" style="${hero && isPortrait ? 'display:flex;flex-direction:column;gap:32px;height:100%;justify-content:center;' : ''}">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          ${coverTag ? stickerHtml(coverTag, 0, 'margin-bottom:8px') : ''}
+          <div class="cover-title">${htmlEsc(slide.title || deck.title)}</div>
+          ${(slide.subtitle || deck.subtitle) ? `<div class="cover-sub" style="margin-top:6px">${htmlEsc(slide.subtitle || deck.subtitle)}</div>` : ''}
+          ${slide.meta ? `<div style="margin-top:28px;font-size:22px;font-weight:800;color:var(--accent)">${htmlEsc(slide.meta)}</div>` : ''}
+        </div>
+        ${hero ? `<img class="cover-img" style="box-shadow:none;height:100%;max-height:560px" src="${htmlEsc(hero)}" alt=""/>` : ''}
+      </div></div></section>`;
+    }
+    return `<section class="slide cover${cls}"${styleAttr}><div class="cover-top"></div><div class="glow-1"></div><div class="glow-2"></div><div class="${hero && !isPortrait ? 'cover-grid' : ''}" style="${hero && isPortrait ? 'display:flex;flex-direction:column;gap:36px;height:100%;justify-content:center;position:relative;z-index:2;' : 'position:relative;z-index:2;'}">
       <div>
         ${slide.eyebrow ? `<div class="pill">${htmlEsc(slide.eyebrow)}</div>` : ''}
         <div class="cover-title">${htmlEsc(slide.title || deck.title)}</div>
@@ -2287,7 +2833,16 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
 
   if (slide.layout === 'section') {
     const numLabel = String(slide.number || String(idx + 1).padStart(2, '0'));
-    return `<section class="slide cover${darkCls}"${styleAttr}><div class="glow-1"></div><div class="glow-2"></div>
+    if (isCraft) {
+      return `<section class="slide cover${cls}"${styleAttr}><div class="craft-card-frame" style="margin:12% 0"><div class="washi-tape corner-tl"></div><div class="section-watermark" style="right:48px">${htmlEsc(numLabel)}</div>
+        <div style="position:relative;z-index:2;max-width:74%;display:flex;flex-direction:column;gap:14px">
+          ${stickerHtml(slide.eyebrow || `PART ${numLabel}`, idx)}
+          <div class="cover-title">${htmlEsc(slide.title)}</div>
+          ${slide.subtitle ? `<div class="cover-sub" style="margin-top:4px">${htmlEsc(slide.subtitle)}</div>` : ''}
+        </div>
+      </div></section>`;
+    }
+    return `<section class="slide cover${cls}"${styleAttr}><div class="glow-1"></div><div class="glow-2"></div>
       <div class="section-watermark">${htmlEsc(numLabel)}</div>
       <div style="position:relative;z-index:2;max-width:78%">
         <div class="pill">${htmlEsc(slide.eyebrow || `SECTION ${numLabel}`)}</div>
@@ -2298,7 +2853,14 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
   }
 
   if (slide.layout === 'closing') {
-    return `<section class="slide closing${darkCls}"${styleAttr}><div class="glow-1"></div><div class="glow-2"></div>
+    if (isCraft) {
+      return `<section class="slide closing${cls}"${styleAttr}><div class="craft-closing-frame"><div class="washi-tape corner-tl"></div><div class="washi-tape corner-br"></div>
+        <div class="${slide.quote ? 'closing-quote' : 'closing-main'}" style="max-width:90%">${htmlEsc(slide.quote ? `“${slide.quote}”` : (slide.title || 'Thank You'))}</div>
+        ${slide.subtitle ? `<div class="cover-sub" style="margin-top:0">${htmlEsc(slide.subtitle)}</div>` : ''}
+        ${(slide.meta || slide.attribution) ? stickerHtml(slide.meta || slide.attribution, 0, 'align-self:center;margin-top:8px') : ''}
+      </div></section>`;
+    }
+    return `<section class="slide closing${cls}"${styleAttr}><div class="glow-1"></div><div class="glow-2"></div>
       <div class="closing-bar"></div>
       <div class="${slide.quote ? 'closing-quote' : 'closing-main'}">${htmlEsc(slide.quote ? `“${slide.quote}”` : (slide.title || 'Thank You'))}</div>
       ${slide.subtitle ? `<div class="cover-sub" style="margin-top:0;position:relative;z-index:2">${htmlEsc(slide.subtitle)}</div>` : ''}
@@ -2306,19 +2868,26 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
     </section>`;
   }
 
-  const header = `<div class="header">
-    ${slide.eyebrow ? `<div class="pill">${htmlEsc(slide.eyebrow)}</div>` : ''}
-    ${slide.title ? `<div class="h1">${htmlEsc(slide.title)}</div>` : ''}
-    ${slide.subtitle ? `<div class="sub">${htmlEsc(slide.subtitle)}</div>` : ''}
-  </div>`;
+  const diaryKicker = slide.eyebrow || deck.eyebrow || '';
+  const header = isCraft
+    ? `<div class="header">
+        <div class="diary-top"><div class="washi-tape"></div>${diaryKicker ? `<div class="diary-kicker">${htmlEsc(diaryKicker)}</div>` : ''}</div>
+        ${slide.title ? `<div class="h1">${htmlEsc(slide.title)}</div>` : ''}
+        ${slide.subtitle ? `<div class="sub">${htmlEsc(slide.subtitle)}</div>` : ''}
+      </div>`
+    : `<div class="header">
+        ${slide.eyebrow ? `<div class="pill">${htmlEsc(slide.eyebrow)}</div>` : ''}
+        ${slide.title ? `<div class="h1">${htmlEsc(slide.title)}</div>` : ''}
+        ${slide.subtitle ? `<div class="sub">${htmlEsc(slide.subtitle)}</div>` : ''}
+      </div>`;
 
   let body = '';
   if (slide.layout === 'bullets') {
     const sideImg = imgUrl(slide.image);
     if ((sideImg || slide.callout) && !isPortrait) {
       const right = sideImg
-        ? `<img src="${htmlEsc(sideImg)}" style="width:100%;height:100%;object-fit:${slide.fit === 'cover' ? 'cover' : 'contain'};border-radius:20px;border:1px solid var(--border);box-shadow:0 14px 36px rgba(15,23,42,0.12)" alt=""/>`
-        : `<div class="callout-dark"><div class="callout-bar"></div>${typeof slide.callout === 'object' && slide.callout.title ? `<div class="callout-title">${htmlEsc(slide.callout.title)}</div>` : ''}<div class="callout-text">${htmlEsc(typeof slide.callout === 'object' ? (slide.callout.text || '') : String(slide.callout))}</div></div>`;
+        ? `<img src="${htmlEsc(sideImg)}" style="width:100%;height:100%;object-fit:${slide.fit === 'cover' ? 'cover' : 'contain'};border-radius:24px;border:1px solid var(--border);box-shadow:${isCraft ? '9px 11px 0 var(--offset-shadow)' : '0 14px 36px rgba(15,23,42,0.12)'}" alt=""/>`
+        : `<div class="callout-dark">${isCraft ? '<div class="washi-tape corner-tr"></div>' : '<div class="callout-bar"></div>'}${typeof slide.callout === 'object' && slide.callout.title ? `<div class="callout-title">${htmlEsc(slide.callout.title)}</div>` : ''}<div class="callout-text">${htmlEsc(typeof slide.callout === 'object' ? (slide.callout.text || '') : String(slide.callout))}</div></div>`;
       body = `<div class="split">${insightsHtml(slide.bullets)}${right}</div>`;
     } else {
       body = `${insightsHtml(slide.bullets)}${sideImg ? `<img src="${htmlEsc(sideImg)}" style="width:100%;max-height:44%;object-fit:contain;border-radius:18px;border:1px solid var(--border)" alt=""/>` : ''}`;
@@ -2330,10 +2899,11 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
       : `<div class="card-elev" style="padding:36px;display:flex;align-items:center;font-size:28px;line-height:1.5">${htmlEsc(slide.text || '')}</div>`;
     body = `<div class="hero-stat-grid" style="${isPortrait ? 'grid-template-columns:1fr;' : ''}">
       <div class="hero-stat-card">
+        ${isCraft ? '<div class="washi-tape corner-tl" style="background:var(--tape2)"></div>' : ''}
         ${stat.label ? `<div class="hero-stat-label">${htmlEsc(stat.label)}</div>` : ''}
         <div class="hero-stat-val">${htmlEsc(stat.value || '—')}</div>
         ${stat.context ? `<div class="hero-stat-ctx">${htmlEsc(stat.context)}</div>` : ''}
-        ${stat.delta ? `<div class="pill" style="background:var(--hero-soft);color:var(--hero-accent);margin-top:8px;margin-bottom:0">${htmlEsc(stat.delta)}</div>` : ''}
+        ${stat.delta ? (isCraft ? stickerHtml(stat.delta, 0, 'margin-top:8px') : `<div class="pill" style="background:var(--hero-soft);color:var(--hero-accent);margin-top:8px;margin-bottom:0">${htmlEsc(stat.delta)}</div>`) : ''}
       </div>
       ${rightContent}
     </div>`;
@@ -2343,15 +2913,16 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
     const hImg = imgUrl(hero.image);
     body = `<div class="bento-grid" style="${isPortrait ? 'grid-template-columns:1fr;' : ''}">
       <div class="bento-hero">
-        ${hero.tag ? `<div class="pill" style="background:var(--hero-soft);color:var(--hero-accent);margin-bottom:4px">${htmlEsc(hero.tag)}</div>` : ''}
+        ${isCraft ? '<div class="washi-tape corner-tr"></div>' : ''}
+        ${hero.tag ? (isCraft ? stickerHtml(hero.tag, 0, 'margin-bottom:4px') : `<div class="pill" style="background:var(--hero-soft);color:var(--hero-accent);margin-bottom:4px">${htmlEsc(hero.tag)}</div>`) : ''}
         ${hero.value ? `<div class="bento-val">${htmlEsc(hero.value)}</div>` : ''}
         ${hero.title ? `<div class="bento-title">${htmlEsc(hero.title)}</div>` : ''}
         ${hero.text ? `<div class="bento-text">${htmlEsc(hero.text)}</div>` : ''}
         ${hImg ? `<img src="${htmlEsc(hImg)}" alt=""/>` : ''}
       </div>
-      <div class="bento-right${rightItems.length === 3 && !isPortrait ? ' three' : ''}">${rightItems.map(it =>
+      <div class="bento-right${rightItems.length === 3 && !isPortrait ? ' three' : ''}">${rightItems.map((it, i) =>
         `<div class="bento-card card-elev">
-          ${it.tag ? `<div class="pill" style="margin-bottom:2px">${htmlEsc(it.tag)}</div>` : ''}
+          ${it.tag ? (isCraft ? stickerHtml(it.tag, i + 1, 'margin-bottom:4px') : `<div class="pill" style="margin-bottom:2px">${htmlEsc(it.tag)}</div>`) : ''}
           ${it.value ? `<div class="bento-val">${htmlEsc(it.value)}</div>` : ''}
           ${it.title ? `<div class="bento-title">${htmlEsc(it.title)}</div>` : ''}
           ${it.text ? `<div class="bento-text">${htmlEsc(it.text)}</div>` : ''}
@@ -2362,18 +2933,25 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
     const cols = Array.isArray(slide.columns) && slide.columns.length >= 2 ? slide.columns.slice(0, 2) : [slide.left || {}, slide.right || {}];
     body = `<div class="two-col" style="${isPortrait ? 'grid-template-columns:1fr;' : ''}">${cols.map((col, i) => {
       const cImg = imgUrl(col.image);
-      return `<div class="panel${i === 1 ? ' hi' : ''}"><div class="panel-bar"></div>
+      const colTag = col.tag || col.badge || '';
+      const topChrome = isCraft
+        ? (colTag ? stickerHtml(colTag, i) : `<div class="washi-tape sm" style="background:${stickerAt(i).bg};transform:rotate(${i === 0 ? -1.8 : 1.6}deg)"></div>`)
+        : '<div class="panel-bar"></div>';
+      const listMarkup = isCraft
+        ? diaryListHtml(normalizeBullets(col.bullets || col.items))
+        : plainBulletsHtml(normalizeBullets(col.bullets || col.items));
+      return `<div class="panel${i === 1 ? ' hi' : ''}">${topChrome}
         ${col.title ? `<h3>${htmlEsc(col.title)}</h3>` : ''}
         ${col.text ? `<p>${htmlEsc(col.text)}</p>` : ''}
-        ${plainBulletsHtml(normalizeBullets(col.bullets || col.items))}
-        ${cImg ? `<img src="${htmlEsc(cImg)}" style="width:100%;max-height:42%;object-fit:contain;border-radius:12px;margin-top:auto" alt=""/>` : ''}
+        ${listMarkup}
+        ${cImg ? `<img src="${htmlEsc(cImg)}" style="width:100%;max-height:40%;object-fit:contain;border-radius:16px;margin-top:auto" alt=""/>` : ''}
       </div>`;
     }).join('')}</div>`;
   } else if (slide.layout === 'metrics') {
     const metrics = (Array.isArray(slide.metrics) ? slide.metrics : []).slice(0, 4);
     const cols = isPortrait ? Math.min(2, metrics.length || 1) : Math.max(1, metrics.length);
     body = `<div class="metrics" style="grid-template-columns:repeat(${cols},1fr);flex:${slide.bullets.length ? '0 0 54%' : '1'}">${metrics.map((m, i) =>
-      `<div class="metric-card card-elev"><div class="metric-bar${i > 0 ? ' alt' : ''}"></div><div class="metric-label">${htmlEsc(m.label || '')}</div><div class="metric-val">${htmlEsc(m.value ?? '')}</div>${(m.delta || m.note) ? `<div class="metric-note">${htmlEsc(m.delta || m.note)}</div>` : ''}</div>`
+      `<div class="metric-card card-elev">${isCraft ? `<div class="washi-tape sm" style="background:${stickerAt(i).bg};transform:rotate(${i % 2 === 0 ? -2 : 1.8}deg)"></div>` : `<div class="metric-bar${i > 0 ? ' alt' : ''}"></div>`}<div class="metric-label">${htmlEsc(m.label || '')}</div><div class="metric-val">${htmlEsc(m.value ?? '')}</div>${(m.delta || m.note) ? `<div class="metric-note">${htmlEsc(m.delta || m.note)}</div>` : ''}</div>`
     ).join('')}</div>${insightsHtml(slide.bullets.slice(0, 3))}`;
   } else if (slide.layout === 'table') {
     const tbl = slide.table && typeof slide.table === 'object' ? slide.table : { headers: slide.headers, rows: slide.rows };
@@ -2386,14 +2964,14 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
   } else if (slide.layout === 'cards') {
     const cards = (Array.isArray(slide.cards) ? slide.cards : []).slice(0, 6);
     const cols = isPortrait ? (cards.length <= 2 ? 1 : 2) : (cards.length <= 3 ? Math.max(1, cards.length) : (cards.length === 4 ? 2 : 3));
-    body = `<div class="cards-grid" style="grid-template-columns:repeat(${cols},1fr)">${cards.map(c => {
+    body = `<div class="cards-grid" style="grid-template-columns:repeat(${cols},1fr)">${cards.map((c, i) => {
       const cImg = imgUrl(c.image);
       return `<div class="card card-elev">
         ${cImg ? `<img src="${htmlEsc(cImg)}" alt=""/>` : ''}
-        ${c.tag ? `<div class="pill" style="margin-bottom:2px">${htmlEsc(c.tag)}</div>` : ''}
+        ${c.tag ? (isCraft ? stickerHtml(c.tag, i, 'margin-bottom:4px') : `<div class="pill" style="margin-bottom:2px">${htmlEsc(c.tag)}</div>`) : ''}
         ${c.title ? `<div class="card-title">${htmlEsc(c.title)}</div>` : ''}
         ${c.text ? `<div class="card-text">${htmlEsc(c.text)}</div>` : ''}
-        ${plainBulletsHtml(normalizeBullets(c.items || c.bullets))}
+        ${isCraft ? diaryListHtml(normalizeBullets(c.items || c.bullets)) : plainBulletsHtml(normalizeBullets(c.items || c.bullets))}
       </div>`;
     }).join('')}</div>`;
   } else if (slide.layout === 'image') {
@@ -2410,7 +2988,7 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
   } else if (slide.layout === 'timeline') {
     const steps = (Array.isArray(slide.steps) ? slide.steps : []).slice(0, 6);
     body = `<div class="timeline" style="grid-template-columns:repeat(${isPortrait ? 1 : Math.max(1, steps.length)},1fr)">${steps.map((st, i) =>
-      `<div class="step">${st.time ? `<div class="pill" style="align-self:center;margin-bottom:0">${htmlEsc(st.time)}</div>` : ''}<div class="step-ring"><div class="step-dot">${i + 1}</div></div><div class="step-card card-elev"><div class="step-title">${htmlEsc(st.title || '')}</div>${st.desc ? `<div class="step-desc">${htmlEsc(st.desc)}</div>` : ''}</div></div>`
+      `<div class="step">${st.time ? (isCraft ? stickerHtml(st.time, i, 'align-self:center;margin-bottom:0') : `<div class="pill" style="align-self:center;margin-bottom:0">${htmlEsc(st.time)}</div>`) : ''}<div class="step-ring"${isCraft ? ` style="background:${stickerAt(i).bg}"` : ''}><div class="step-dot">${i + 1}</div></div><div class="step-card card-elev"><div class="step-title">${htmlEsc(st.title || '')}</div>${st.desc ? `<div class="step-desc">${htmlEsc(st.desc)}</div>` : ''}</div></div>`
     ).join('')}</div>`;
   } else if (slide.layout === 'bars') {
     const bars = (Array.isArray(slide.bars) ? slide.bars : []).slice(0, 8);
@@ -2422,8 +3000,8 @@ function renderSlideMarkup(slide, idx, total, deck, opts) {
   }
 
   const pct = Math.max(4, ((idx + 1) / Math.max(1, total)) * 100).toFixed(1);
-  const footer = `<div class="footer"><span>${htmlEsc(deck.footer || '')}</span><span>${deck.showSlideNumbers ? `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : ''}</span></div><div class="progress-track"></div><div class="progress-fill" style="width:${pct}%"></div>`;
-  return `<section class="slide${darkCls}"${styleAttr}>${pal.dark ? '<div class="glow-1"></div>' : ''}${header}<div class="body">${body}</div>${footer}</section>`;
+  const footer = `<div class="footer"><span>${htmlEsc(deck.footer || '')}</span><span class="footer-num">${deck.showSlideNumbers ? `${String(idx + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : ''}</span></div><div class="progress-track"></div><div class="progress-fill" style="width:${pct}%"></div>`;
+  return `<section class="slide${cls}"${styleAttr}>${pal.dark && !isCraft ? '<div class="glow-1"></div>' : ''}${header}<div class="body">${body}</div>${footer}</section>`;
 }
 
 export function renderSlideHtml(deckInput, slideIndex = 0, opts = {}) {
