@@ -1,6 +1,6 @@
 {
   "name": "ob-nano",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "OpenBacklot Nano: stateless, zero-database, zero-dependency MCP video production engine & lightweight grep + LLM wiki memory for any AI Agent platform",
   "license": "MIT",
   "repository": {
