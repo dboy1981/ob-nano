@@ -413,6 +413,12 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
     const chromeChild = killOnCancel(spawn(chrome, buildChromeCdpArgs({ profileDir, width, height, chromeArgs }), {
       stdio: ['ignore', 'ignore', 'pipe']
     }));
+    // Chrome's helper processes share its stderr, so 'close' comes only after the last of them has ended. Until then
+    // they can write the profile folder back after it was deleted.
+    const chromeGone = new Promise(resolve => {
+      chromeChild.once('close', resolve);
+      chromeChild.once('error', resolve);
+    });
 
     let cdp = null;
     try {
@@ -524,11 +530,10 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       if (cdp) cdp.close();
       if (chromeChild.exitCode == null && chromeChild.signalCode == null) {
         try { chromeChild.kill(); } catch {}
-        await new Promise(resolve => {
-          const t = setTimeout(resolve, 2000);
-          chromeChild.once('exit', () => { clearTimeout(t); resolve(); });
-        });
       }
+      let timer;
+      await Promise.race([chromeGone, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
+      clearTimeout(timer);
     }
   });
 }

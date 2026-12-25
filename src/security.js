@@ -159,7 +159,7 @@ export async function withTempDir(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    // Helper processes of a closed Chrome may still write here for a moment.
+    // Windows may keep files of a process that has just ended locked for a moment.
     try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   }
 }
