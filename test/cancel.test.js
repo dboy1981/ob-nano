@@ -30,16 +30,26 @@ const alive = pid => {
   try { process.kill(pid, 0); return true; } catch { return false; }
 };
 
-function tempDir(t) {
+// Windows cannot delete a folder that a program still uses. A clean-up step that throws skips the ones after it, so
+// programs are ended in the same step, before the folder goes: one left running would keep the whole test run waiting.
+function tempDir(t, programs = []) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ob nano 取消 #1 '"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  t.after(async () => {
+    for (const child of programs) {
+      if (child.exitCode != null || child.signalCode != null) continue;
+      child.kill('SIGKILL');
+      await once(child, 'exit');
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
   return dir;
 }
 
 // A project whose render is one segment that takes far longer than the test, and a server that keeps its temporary
 // files in a folder of its own, so leftovers show.
 async function slowProject(t, { framed = false } = {}) {
-  const dir = tempDir(t);
+  const programs = [];
+  const dir = tempDir(t, programs);
   const temp = path.join(dir, 'temp');
   fs.mkdirSync(temp);
   await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=24:duration=20',
@@ -56,7 +66,7 @@ async function slowProject(t, { framed = false } = {}) {
     env: { ...process.env, OB_ROOTS: dir, OB_AUTO_LOG: '0', OB_RENDER_SEGMENT_SEC: '600', TMPDIR: temp, TEMP: temp, TMP: temp },
     stdio: ['pipe', 'pipe', 'inherit']
   });
-  t.after(() => child.kill('SIGKILL'));
+  programs.push(child);
   let text = '';
   child.stdout.setEncoding('utf8').on('data', chunk => { text += chunk; });
   const send = message => {
