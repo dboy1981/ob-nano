@@ -9,8 +9,10 @@ import { findLipSyncBridge, probeMedia, runBinary, runFfmpeg } from '../src/ffmp
 import { fixClip } from '../src/fix.js';
 import { inspectBatch } from '../src/inspect.js';
 import { hasSmallFace } from '../src/takes.js';
+import { findMouthMotion, mouthGrid } from '../src/lipsync-core.js';
 import {
   computeDubFit,
+  computeFaceMotionEnvelopeFromGray,
   evaluateLipSyncEnvelopes,
   extractAudioEnvelope,
   findActiveSpan,
@@ -282,4 +284,59 @@ test('外部程序超时会被强制结束，并说明是超时', async () => {
     /stuck 超过 2 秒未完成/
   );
   assert.ok(Date.now() - started < 15_000);
+});
+
+// A gray close-up on the mouthGrid layout: a mouth, plus an optional hand or head turn.
+function talkingFrames(grid, { mouth = () => 0, hand = () => 0, steps = 50 }) {
+  const w = grid.cols * 4;
+  const h = grid.rows * 4;
+  const frames = [];
+  for (let t = 0; t < steps; t++) {
+    const f = Buffer.alloc(w * h, 90);
+    const paint = (x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) f.fill(v, y * w + x0, y * w + x1); };
+    paint(Math.round(w * 0.44), Math.round(h * 0.38), Math.round(w * 0.56), Math.round(h * 0.44), 90 + mouth(t));
+    if (hand(t)) paint(Math.round(w * 0.2), Math.round(h * 0.15), Math.round(w * 0.6), Math.round(h * 0.48), 90 + hand(t));
+    frames.push(f);
+  }
+  return Buffer.concat(frames);
+}
+
+test('lipsync: 找到持续在动的嘴，按它判断错拍；手和转头不会换来错误的修复值', () => {
+  const grid = mouthGrid({ width: 768, height: 1344 });
+  assert.deepEqual([grid.cols, grid.rows], [24, 42]);
+  assert.deepEqual([mouthGrid({ width: 1920, height: 1080 }).cols, mouthGrid({ width: 1920, height: 1080 }).rows], [43, 24]);
+  assert.equal(mouthGrid({ width: 0, height: 0 }), null);
+
+  // Speech from 1.0 s to 3.4 s with a short pause; the mouth opens and closes along with it.
+  const says = t => t >= 10 && t < 34 && !(t >= 20 && t < 23);
+  const voice = lag => Array.from({ length: 50 }, (_, t) => (says(t - lag) ? 0.2 + 0.05 * (t % 3) : 0.001));
+  const lips = t => (says(t) ? (t % 2 ? 60 : 10 + 10 * (t % 3)) : 0);
+  const judge = (raw, audio, opts) => {
+    const mouth = findMouthMotion(raw, grid, audio);
+    return { mouth, ...evaluateLipSyncEnvelopes(audio, computeFaceMotionEnvelopeFromGray(Buffer.alloc(48 * 48 * 50, 90)), { mouth, ...opts }) };
+  };
+  const codes = r => r.issues.map(i => i.code);
+  const talking = talkingFrames(grid, { mouth: lips });
+
+  const synced = judge(talking, voice(0));
+  assert.deepEqual(codes(synced), [], 'the face around the mouth may stay still');
+  assert.ok(Math.abs(synced.mouth.at[0] - 0.5) < 0.1 && Math.abs(synced.mouth.at[1] - 0.41) < 0.08, JSON.stringify(synced.mouth.at));
+  for (const lag of [-5, 5]) {
+    const off = judge(talking, voice(lag));
+    assert.deepEqual(codes(off), ['AV_OFFSET'], `lag ${lag}`);
+    assert.ok(Math.abs(off.lipSync.suggestedAudioShift + lag / 10) <= 0.11, JSON.stringify(off.lipSync));
+  }
+
+  const closed = judge(talkingFrames(grid, {}), voice(0));
+  assert.deepEqual(codes(closed), ['LIP_STATIC']);
+  // Something big moves at another time than the voice: whatever is said about it, no shift is offered.
+  const waving = judge(talkingFrames(grid, { hand: t => (t >= 3 && t < 12 ? 20 + 8 * (t % 5) : 0) }), voice(0));
+  assert.equal(waving.lipSync.suggestedAudioShift, undefined);
+
+  // One short word is too little to line up, but a frozen picture is still caught.
+  const word = Array.from({ length: 50 }, (_, t) => (t >= 40 && t < 46 ? 0.3 : 0.001));
+  assert.equal(findMouthMotion(talking, grid, word), null);
+  const face = Array.from({ length: 50 }, (_, t) => (t >= 28 && t < 34 ? 9 : 1.2));
+  assert.deepEqual(codes(evaluateLipSyncEnvelopes(word, face, { mouth: null })), []);
+  assert.deepEqual(codes(evaluateLipSyncEnvelopes(word, face.map(() => 0.1), { mouth: null })), ['LIP_STATIC']);
 });
