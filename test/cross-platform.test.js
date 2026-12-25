@@ -150,6 +150,40 @@ test('NLE 导出：素材地址是标准 file URL（空格、#、中文已编码
   assert.equal(target, src);
 });
 
+test('FCPXML 导出：首镜从第 0 帧开始，镜头首尾相接，不重叠也不留空', t => {
+  const dir = tmp(t);
+  const fps = 24;
+  const clipsOf = (durations, trims) => {
+    let at = 0;
+    return durations.map((clipDuration, i) => {
+      const clip = {
+        id: `c${i}`, absSrc: path.join(dir, `c${i}.mp4`), hasAudio: true, sourceDuration: 5,
+        timelineStart: Number(at.toFixed(3)), trimStart: trims[i], clipDuration
+      };
+      at += clipDuration;
+      return clip;
+    });
+  };
+  for (const [durations, trims] of [[[2, 3], [0, 0.5]], [[1.23, 0.77, 1.11, 2.02, 0.98], [0, 0, 0.5, 0, 1]]]) {
+    const total = durations.reduce((a, b) => a + b, 0);
+    const file = exportNle({
+      format: 'fcpxml', baseOutputPath: path.join(dir, 'cut.mp4'), clips: clipsOf(durations, trims),
+      width: 1280, height: 720, fps, totalDuration: total
+    });
+    const xml = fs.readFileSync(file, 'utf8');
+    const rows = [...xml.matchAll(/<asset-clip [^>]*offset="(\d+)\/24s"[^>]*start="(\d+)\/24s" duration="(\d+)\/24s"/g)]
+      .map(m => m.slice(1).map(Number));
+    assert.equal(rows.length, durations.length);
+    let end = 0;
+    rows.forEach(([offset, start, frames], i) => {
+      assert.equal(offset, end, `第 ${i + 1} 镜没有接上前一镜`);
+      assert.equal(start, Math.round(trims[i] * fps), `第 ${i + 1} 镜的源素材入点不对`);
+      end = offset + frames;
+    });
+    assert.equal(end, Math.round(total * fps));
+  }
+});
+
 test('zip-writer：不依赖 zip 命令，目录项、中文名、内容与 CRC 正确', t => {
   const dir = tmp(t);
   const root = path.join(dir, 'pkg');
