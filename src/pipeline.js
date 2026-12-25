@@ -1,11 +1,24 @@
 // Fixed foreground sequence. No generated commands, persistent jobs or unattended retries.
 import path from 'node:path';
+import { cachedJson, fileFingerprint, readTakeQc } from './cache.js';
 import { fixClip } from './fix.js';
 import { inspectBatch } from './inspect.js';
-import { loadTimeline, renderTimeline } from './render.js';
+import { assertAssets, loadTimeline, renderTimeline } from './render.js';
 import { need, resolveSafePath, withTempDir } from './security.js';
+import { cutOffDubs } from './sound.js';
+import { safeTrims } from './take-findings.js';
+import { isScriptedSilent, loadTimelineLayout } from './timeline-edit.js';
 
 const STAGES = ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'];
+
+// Trim a copy and look at it again. Remembered, so continuing a long render does not repeat it.
+const recheckTrim = (file, trim, traits, cacheBase) =>
+  cachedJson(cacheBase, 'analysis', { kind: 'recheck', v: 1, file: fileFingerprint(file), trim, traits }, () => withTempDir('reinspect', async dir => {
+    const out = path.join(dir, 'trim.mp4');
+    await fixClip({ src: file, out, trim });
+    const { items: [{ verdict, issues }] } = await inspectBatch({ inputs: [{ path: out, ...traits }], transcribe: 'false' });
+    return { ok: verdict === 'ok' || verdict === 'review', verdict, issues };
+  }), { keep: r => r.ok });
 
 export async function runRender(input) {
   need(input.finish === undefined || typeof input.finish === 'boolean', 'finish 须为布尔值');
@@ -17,54 +30,63 @@ export async function runRender(input) {
   const tl = structuredClone(loadTimeline(input));
   need(Array.isArray(tl.clips) && tl.clips.length, 'timeline.clips 不能为空');
   const base = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : process.cwd();
+  assertAssets(tl, base);
   const sources = tl.clips.map(c => resolveSafePath(c?.src, { cwd: base, mustExist: true }));
   const unique = [...new Set(sources)];
+  // No clip of this file has a line in the script, so none of its sound is speech.
+  const isSilent = file => tl.clips.every((c, i) => sources[i] !== file || isScriptedSilent(c));
   const results = new Map();
   for (let start = 0; start < unique.length; start += 24) {
     const batch = unique.slice(start, start + 24);
-    const { items } = await inspectBatch({ inputs: batch.map(file => ({ path: file })), transcribe: 'false' });
+    const { items } = await inspectBatch({ inputs: batch.map(file => ({ path: file, silent: isSilent(file) })), transcribe: 'false' });
     batch.forEach((file, i) => results.set(file, items[i]));
   }
 
   const checks = sources.map((file, i) => {
-    const { verdict, issues, suggestedFix, hasAudio, kind } = results.get(file);
-    const c = tl.clips[i];
-    const check = { clip: i + 1, verdict, issues };
-    if (verdict === 'hard_fail' || kind !== 'video') check.blocked = 'SOURCE_FAILED';
-    if (verdict === 'auto_trim') {
-      // Never silently change speech, a locked edit, or a synchronized overlay/track.
-      if (hasAudio || c.locked || c.trim || c.ramp || c.audio || c.dialogue || c.overlays?.length ||
-          c.transitionIn || tl.clips[i + 1]?.transitionIn || tl.texts?.length || tl.sfx?.length ||
-          tl.audio?.bgm || (c.speed != null && c.speed !== 1)) check.blocked = 'REVIEW_TRIM';
-      else check.trim = suggestedFix.keep;
-    }
-    return check;
+    const { verdict, issues, kind } = results.get(file);
+    return { clip: i + 1, verdict, issues, ...(verdict === 'hard_fail' || kind !== 'video' ? { blocked: 'SOURCE_FAILED' } : {}) };
   });
-  const stopped = check => ({ done: false, pending: false, ok: false, phase: 'review',
-    blockedClip: check.clip, reason: check.blocked, checks });
-  const blocked = checks.find(c => c.blocked);
-  if (blocked) return stopped(blocked);
+  // Every blocked clip is marked in checks; blockedClip names the first.
+  const stopped = extra => {
+    const { clip, blocked } = checks.find(c => c.blocked);
+    return { done: false, pending: false, ok: false, phase: 'review', blockedClip: clip, reason: blocked, checks, ...extra };
+  };
+  if (checks.some(c => c.blocked)) return stopped();
 
-  let repaired = 0;
-  for (const check of checks) {
-    if (!check.trim) continue;
-    const index = check.clip - 1;
-    const retry = await withTempDir('reinspect', async dir => {
-      const out = path.join(dir, 'trim.mp4');
-      await fixClip({ src: sources[index], out, trim: check.trim });
-      const result = await inspectBatch({ path: out, transcribe: 'false' });
-      return result.items[0];
-    });
+  const { items } = await loadTimelineLayout({ ...input, timeline: tl });
+  const trims = safeTrims(tl, items, ({ absSrc }) => {
+    const fix = results.get(absSrc).suggestedFix;
+    return fix?.op === 'auto_trim' ? fix.keep : null;
+  });
+  const byHand = trims.filter(({ clip: n, removed }) => {
+    // The trim never touches speech, but it could undo an edit made by hand or shift something synced to the clip.
+    const { clip: c, start, end } = items[n - 1];
+    return c.locked || c.trim || c.ramp || c.audio || c.overlays?.length || c.transitionIn || tl.clips[n]?.transitionIn ||
+      tl.texts?.length || tl.sfx?.length || tl.audio?.bgm || (c.speed != null && c.speed !== 1) || removed > (end - start) / 2;
+  });
+  for (const { clip, trim } of trims) checks[clip - 1].trim = trim;
+  for (const { clip } of byHand) checks[clip - 1].blocked = 'REVIEW_TRIM';
+  const cutOff = cutOffDubs(tl, items, trims);
+  for (const { clip } of cutOff) checks[clip - 1].blocked ??= 'DUB_CUT';
+  if (byHand.length || cutOff.length) {
+    const suggestedOps = [...byHand.reverse().flatMap(t => t.ops), ...cutOff.flatMap(c => c.op ?? [])];
+    return stopped(suggestedOps.length ? { suggestedOps } : {});
+  }
+
+  for (const { clip, trim } of trims) {
+    const check = checks[clip - 1];
+    const file = sources[clip - 1];
+    const { still, titleCard, silent = isSilent(file) } = readTakeQc(file) || {};
+    const retry = await recheckTrim(file, trim, { still, titleCard, silent }, input.timelinePath ? base : null);
     check.recheck = retry.verdict;
-    if (retry.verdict !== 'ok' && retry.verdict !== 'review') {
+    if (!retry.ok) {
       check.blocked = 'RECHECK_FAILED';
       check.recheckIssues = retry.issues;
-      return stopped(check);
+      return stopped();
     }
-    tl.clips[index].trim = check.trim;
-    repaired++;
+    tl.clips[clip - 1].trim = trim;
   }
   const result = await renderTimeline({ ...input, timeline: tl }, options);
   // Keep the native resumable reply small even for long cuts.
-  return result.pending ? result : { ...result, repaired, checks };
+  return result.pending ? result : { ...result, repaired: trims.length, checks };
 }

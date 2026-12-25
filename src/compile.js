@@ -43,7 +43,7 @@ function readJsonInput(objVal, pathVal, label) {
   return null;
 }
 
-function estimateSpeechSeconds(line) {
+export function estimateSpeechSeconds(line) {
   const text = String(line || '').replace(/[\s\p{P}]/gu, '');
   if (!text) return 0;
   const cjk = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;

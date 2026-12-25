@@ -11,11 +11,14 @@ import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJso
 import { pathToFileURL } from 'node:url';
 import { BT709_TAGS, bt709Filter, detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { filmFindings, scanFilm } from './film-check.js';
+import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
+import { preflight } from './preflight.js';
+import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { unresolvedTakeWarnings } from './take-findings.js';
 
 function htmlEscape(s) {
@@ -90,6 +93,7 @@ export function loadTimeline(input) {
 // ---------------------------------------------------------------------------
 
 const RENDER_CACHE_VERSION = 4;
+const SOUND_CACHE_VERSION = 5;
 const EPS = 1e-6;
 
 function envNumber(name, fallback, min, max) {
@@ -402,23 +406,20 @@ async function mixAudioGraph(ctx, outFile) {
 
   clips.forEach((c, i) => {
     const label = `a${i}`;
-    const voice = (ctx.gains[i] ? `,volume=${ctx.gains[i]}dB` : '') + cleanup;
-    const fades = crossfadeSec > 0 && c.clipDuration > crossfadeSec * 3
-      ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(c.clipDuration - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
-      : '';
-    if (c.audioMode === 'dub' && c.absDub) {
-      const dIn = addInput(c.absDub, ['-vn']);
-      parts.push(`[${dIn}:a]atrim=start=0:end=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
-    } else if (c.audioMode === 'original' && c.hasAudio) {
-      if (c.ramp && ctx.rampWavs?.[i]) {
-        // Speed ramp: pre-computed varispeed audio, already exactly clipDuration long.
-        const rIn = addInput(ctx.rampWavs[i]);
-        parts.push(`[${rIn}:a]atrim=end=${c.clipDuration.toFixed(4)},asetpts=PTS-STARTPTS,aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
-      } else {
-        const aIn = addInput(c.absSrc, ['-vn']);
-        const tempo = Math.abs(c.speed - 1) > 0.005 ? `,${buildAtempo(c.speed)}` : '';
-        parts.push(`[${aIn}:a]atrim=start=${c.trimStart.toFixed(3)}:end=${c.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo},aresample=48000${voice},aformat=channel_layouts=stereo${fades}[${label}]`);
-      }
+    const length = c.lead + c.clipDuration + c.tail;
+    // file, the part of it to play, and its speed. A ramped clip has its sound pre-computed at clip length.
+    const [file, from, to, speed] = c.absDub ? [c.absDub, 0, length, 1]
+      : ctx.rampWavs[i] ? [ctx.rampWavs[i], 0, length, 1]
+        : c.audioMode === 'original' && c.hasAudio ? [c.absSrc, c.trimStart - c.lead * c.speed, c.trimEnd + c.tail * c.speed, c.speed] : [];
+    if (file) {
+      const tempo = Math.abs(speed - 1) > 0.005 ? `,${buildAtempo(speed)}` : '';
+      const voice = (ctx.gains[i] ? `,volume=${ctx.gains[i]}dB` : '') + cleanup;
+      const fades = crossfadeSec > 0 && length > crossfadeSec * 3
+        ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(length - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
+        : '';
+      // Sound that starts late or ends early is filled up with silence; else all that follows would come too soon.
+      parts.push(`[${addInput(file, ['-vn'])}:a]atrim=start=${from.toFixed(3)}:end=${to.toFixed(3)},asetpts=PTS-${from.toFixed(3)}/TB,aresample=48000:async=1:first_pts=0` +
+        `${tempo}${voice},aformat=channel_layouts=stereo,apad=whole_dur=${length.toFixed(3)},atrim=end=${length.toFixed(3)}${fades}[${label}]`);
     } else {
       parts.push(`anullsrc=r=48000:cl=stereo,atrim=duration=${c.clipDuration.toFixed(3)},asetpts=PTS-STARTPTS[${label}]`);
     }
@@ -426,7 +427,7 @@ async function mixAudioGraph(ctx, outFile) {
   });
 
   // Dialogue bus: sequential concat, or adelay placement for J/L-cuts and dissolve overlaps.
-  const placed = clips.some(c => c.jCutSec > 0 || c.lCutSec > 0 || c.dissolveDur > 0);
+  const placed = clips.some(c => c.lead > 0 || c.tail > 0 || c.dissolveDur > 0);
   let dialogue;
   if (clips.length === 1) {
     dialogue = clipLabels[0];
@@ -435,7 +436,7 @@ async function mixAudioGraph(ctx, outFile) {
     dialogue = 'adlg';
   } else {
     const delayed = clips.map((c, i) => {
-      const ms = Math.max(0, Math.round((c.timelineStart - c.jCutSec) * 1000));
+      const ms = Math.round((c.timelineStart - c.lead) * 1000);
       parts.push(`[${clipLabels[i]}]adelay=${ms}|${ms}[adel${i}]`);
       return `[adel${i}]`;
     });
@@ -484,7 +485,8 @@ async function mixAudioGraph(ctx, outFile) {
   const run = (filter, outArgs, { quiet = true } = {}) => runFfmpeg([
     '-nostdin', ...(quiet ? ['-v', 'error'] : ['-hide_banner']), '-y',
     ...inputs.flatMap(inp => [...inp.extraArgs, '-i', inp.file]),
-    '-filter_complex', [...parts, `[${master}]${filter}[afinal]`].join(';'),
+    // The mix has no gaps, so its samples count the time: afftdn and loudnorm together leave broken timestamps.
+    '-filter_complex', [...parts, `[${master}]${filter},aresample=48000,asetpts=N/SR/TB[afinal]`].join(';'),
     '-map', '[afinal]', '-t', totalDuration.toFixed(3), ...outArgs
   ], { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
   const encode = filter => run(filter, ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', outFile]);
@@ -500,6 +502,18 @@ async function mixAudioGraph(ctx, outFile) {
     if (!(peak <= -90)) throw err;
     await encode('anull');
   }
+}
+
+// Name every missing file at once, not one per attempt.
+export function assertAssets(tl, cwd) {
+  const all = list => (Array.isArray(list) ? list : []).map(x => x?.src);
+  const files = [
+    ...tl.clips.flatMap(c => [c?.src, c?.audio?.mode === 'dub' && c.audio.dubSrc, c?.look?.lut, ...all(c?.overlays)]),
+    tl.look?.lut, tl.audio?.bgm?.src, ...all(tl.sfx)
+  ];
+  const missing = [...new Set(files)].filter(p => p && typeof p === 'string' && !fs.existsSync(resolveSafePath(p, { cwd })));
+  if (missing.length > 1) throw new NanoError('NOT_FOUND', `找不到 ${missing.length} 个文件：${missing.slice(0, 20).join('、')}`, { missing });
+  if (missing.length) resolveSafePath(missing[0], { cwd, mustExist: true });
 }
 
 export async function renderTimeline(input = {}, { finish = false } = {}) {
@@ -533,6 +547,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   const warnings = [];
   let cursor = 0;
 
+  assertAssets(tl, baseDir);
   for (let i = 0; i < tl.clips.length; i++) {
     const c = tl.clips[i];
     need(c && c.src, `clips[${i}].src 必填`);
@@ -584,12 +599,16 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       });
     }
 
+    const sound = await clipSound({ a: trimStart, b: trimEnd, start: cursor, speed, ramp, sourceDuration: srcDur, hasAudio: Boolean(info.audio) },
+      audioSpec, { dubFile: absDub, cacheBase: projectDir });
+
     resolvedClips.push({
       id: String(c.id || `c${i + 1}`),
       absSrc,
       width: info.video?.width ?? width,
       height: info.video?.height ?? height,
       hasAudio: Boolean(info.audio),
+      traits: takeTraits({ absPath: absSrc }, info),
       sourceDuration: srcDur,
       trimStart,
       trimEnd,
@@ -602,8 +621,9 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       dissolveDur,
       audioMode,
       absDub,
-      jCutSec: Math.max(0, Number(audioSpec.jCutSec) || 0),
-      lCutSec: Math.max(0, Number(audioSpec.lCutSec) || 0),
+      ...sound,
+      jCutSec: sound.lead,
+      lCutSec: sound.tail,
       levelMatch: audioSpec.levelMatch,
       dialogue: c.dialogue ? String(c.dialogue).trim() : '',
       scriptedSilent: isScriptedSilent(c),
@@ -657,11 +677,13 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   let transcriptClips = 0;
   if (subMode !== 'none') {
     for (const c of resolvedClips) {
+      // The part of the file that is heard, and where its seconds land in the clip.
+      const length = c.lead + c.clipDuration + c.tail;
+      const heard = c.absDub ? { file: c.absDub, from: 0, to: length, map: t => t - c.lead }
+        : c.hasAudio ? { file: c.absSrc, from: c.trimStart - c.lead * c.speed, to: c.trimEnd + c.tail * c.speed, map: c.map.out } : null;
       if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
-        const heard = c.audioMode === 'dub' && c.absDub
-          ? { file: c.absDub, from: 0, to: c.clipDuration, speed: 1 }
-          : (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent ? { file: c.absSrc, from: c.trimStart, to: c.trimEnd, map: c.map.out } : null);
-        const tr = heard ? readCachedTranscript(heard.file) : null;
+        const spoken = c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent);
+        const tr = spoken ? readCachedTranscript(heard.file) : null;
         if (tr) {
           const words = tr.segments.flatMap(s => s.words || []);
           const cues = transcriptCues(words, { ...heard, offset: c.timelineStart, maxChars });
@@ -671,18 +693,28 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         }
       }
       if (!c.dialogue) continue;
-      const speechFile = c.absDub || (c.hasAudio ? c.absSrc : null);
-      const ranges = subSpec.vadAlign !== false && speechFile
-        ? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(speechFile), duration: c.sourceDuration },
-          () => detectSpeechRanges(speechFile, c.sourceDuration))
-        : [];
+      const ranges = subSpec.vadAlign === false || !heard ? []
+        : c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
+          () => detectSpeechRanges(c.absSrc, c.sourceDuration));
       const speechRanges = ranges
-        .map(([s, e]) => [Math.max(0, c.map.out(Math.max(s, c.trimStart))), Math.min(c.clipDuration, c.map.out(Math.min(e, c.trimEnd)))])
+        .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
         .filter(([s, e]) => e > s + 0.08);
-      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, c.clipDuration, c.timelineStart, { maxChars }));
+      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, length, c.timelineStart - c.lead, { maxChars }));
     }
   }
+  const pieces = resolvedClips.map((c, i) => ({
+    clip: tl.clips[i], absSrc: c.absSrc, a: c.trimStart, b: c.trimEnd, sourceDuration: c.sourceDuration,
+    map: c.map, start: c.timelineStart, end: c.timelineStart + c.clipDuration, dissolve: c.dissolveDur,
+    dub: c.dub, lead: c.lead, tail: c.tail, voiced: Boolean(c.dub) || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent)
+  }));
+  const burn = allCues.length > 0 && (subMode === 'burn_in' || subMode === 'ass_karaoke');
+  const hasAssFilter = burn ? await hasFfmpegFilter('ass') : false;
+  if (!locateTools().chrome) {
+    if (texts.length) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
+    if (burn && !hasAssFilter) warnings.push('FFmpeg 不含 libass，本机也没有 Chrome，字幕没有烧进画面，只输出 SRT');
+  }
   if (dryRun) {
+    const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview });
     return {
       dryRun: true,
       ok: true,
@@ -698,14 +730,20 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       dialogueClips: resolvedClips.filter(c => c.dialogue).length,
       transcriptClips,
       cueCount: allCues.length,
-      warnings
+      warnings: [...warnings, ...found.warnings],
+      ...(found.suggestedOps.length ? {
+        suggestedOps: found.suggestedOps,
+        next: '确认后用 ob_render({timelinePath, ops: suggestedOps}) 一次应用，可用 undo 撤销'
+      } : {})
     };
   }
 
+  const cutOff = cutOffDubs(tl, pieces);
+  if (cutOff.length) warnings.push(cutOffText(cutOff));
   const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
   const subtitle = {
     mode: subMode,
-    burn: allCues.length > 0 && (subMode === 'burn_in' || subMode === 'ass_karaoke'),
+    burn,
     assOptions: { width, height, fontSize, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
     pngOptions: { width, height, fontSize, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
   };
@@ -723,7 +761,6 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
 
   assertLook(tl.look, 'timeline');
   const timelineLook = { ...(tl.look || {}), absLut: tl.look?.lut ? resolveRel(tl.look.lut, true) : null };
-  const hasAssFilter = subtitle.burn ? await hasFfmpegFilter('ass') : false;
   let voiceChain = null;
   if (tl.audio?.voiceEnhance) {
     voiceChain = 'highpass=f=80';
@@ -737,7 +774,6 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     texts, textDir: path.join(renderDir, 'text')
   };
-  if (texts.length && !locateTools().chrome) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
   const fp = file => fileFingerprint(file);
   const segmentKey = win => hashKey({
     v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames,
@@ -791,7 +827,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         // Hardware encoder failed: switch the whole render to libx264 so every segment matches.
         encoder = 'libx264';
         saveManifest();
-        return renderTimeline(input);
+        return renderTimeline(input, { finish });
       }
       renameSafe(tmp, segFiles[i]);
     } finally {
@@ -810,8 +846,8 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
 
   // Audio: one fast audio-only pass, cached by everything that affects the mix.
   const audioKey = hashKey({
-    v: RENDER_CACHE_VERSION, total: totalDuration,
-    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.jCutSec, l: c.lCutSec, x: c.dissolveDur })),
+    v: SOUND_CACHE_VERSION, total: totalDuration,
+    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.lead, l: c.tail, x: c.dissolveDur })),
     audio: tl.audio || null,
     ...(gains.some(Boolean) ? { gains } : {}),
     bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
@@ -885,9 +921,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       const probeDur = async file => {
         try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
       };
-      nleClips = await Promise.all(resolvedClips.map(async c => (
-        c.absDub ? { ...c, dubDuration: await probeDur(c.absDub) } : c
-      )));
+      nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
       if (bgmSpec?.absSrc) nleBgm = { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) };
       if (sfxList.length) {
         nleSfx = await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })));
@@ -926,7 +960,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
-      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 2, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 3, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
         const seen = await scanFilm(outPath, { timeoutMs: finish ? 15 * 60_000 : 90_000 });
         decodeOk = seen.decodeOk;
         need(decodeOk, seen.decodeError); // never cache a broken file
@@ -934,7 +968,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
       });
       qcWarnings.push(...filmFindings(signals, {
         clips: resolvedClips.map(c => ({
-          start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio,
+          start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio, ...c.traits,
           mute: c.audioMode === 'mute', dipIn: c.transitionIn?.type === 'dipblack' || c.transitionIn?.type === 'fadeblack'
         })),
         texts,
@@ -945,9 +979,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     }
   }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
-  qcWarnings.push(...unresolvedTakeWarnings(resolvedClips.map((c, i) => ({
-    clip: tl.clips[i], absSrc: c.absSrc, a: c.trimStart, b: c.trimEnd, sourceDuration: c.sourceDuration
-  }))));
+  qcWarnings.push(...unresolvedTakeWarnings(pieces));
 
   return {
     done: true,

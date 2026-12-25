@@ -183,6 +183,8 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_render', { timelinePath, ops: [{ op: 'undo' }] });
   await call('ob_render', { timelinePath, ops: [], expect: 'stale' }, true);
   await call('ob_render', { timelinePath, dryRun: true });
+  const barsPath = writeJson('bars.json', { output: { path: 'bars.mp4', aspect: '16:9' }, clips: [{ src: 'a.mp4' }] });
+  for (const detail of ['full', 'summary', 'compact']) await call('ob_render', { timelinePath: barsPath, dryRun: true, detail });
   // No time budget: every call renders one segment and asks to be repeated.
   let draft;
   for (let i = 0; i < 12 && !draft?.done; i++) draft = await call('ob_render', { timelinePath, preview: true, detail: 'summary' });

@@ -12,7 +12,7 @@
       "description": "分镜编译、排期与剪辑审核。compact 按列去重，maxBytes 限制回执。detail=summary 保存报告，handoff 另存阶段交接。只传 handoffPath 恢复，或只传 budgetPath 查询用量。用 reportPath、section 和 id 或 offset/limit 分页读任一报告。"
     },
     "ob_inspect": {
-      "description": "批量 L1 机器质检（解码/黑场/闪烁/冻帧/响度/镜内变脸与定妆照或尾帧漂移/口型音画同步与错拍检测/可选转写与本机比脸）输出 ok/auto_trim/hard_fail 及定妆照并排联系表。compact 略过正常项，summary 只列统计和异常位置，handoff 另存交接。"
+      "description": "批量 L1 机器质检（解码/黑场/闪烁/整条没动/头尾坏段/响度/镜内变脸与定妆照或尾帧漂移/口型音画同步与错拍检测/可选转写与本机比脸）输出 ok/review/auto_trim/hard_fail 及定妆照并排联系表。compact 略过正常项，summary 只列统计和异常位置，handoff 另存交接。"
     },
     "ob_frame": {
       "description": "确定性提取尾帧、指定时刻/裁切帧、24kHz 音色样本、宫格切分、A/B 对照、切点微切片或整集角色比脸总检图 cast_sheet；分析镜头切换、相似镜头、多机位音频对齐与音乐节拍。compact 压缩批量结果。"
@@ -24,7 +24,7 @@
       "description": "零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡、Animatic、TTS（Kokoro/edge-tts/say，支持多行逐句时间与按 shotsPath+castPath 角色音色批量配音）、程序化配乐与音效）。"
     },
     "ob_render": {
-      "description": "声明式 timeline.json 分段可续接硬件加速渲染（转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 beats 按音乐节拍卡点），compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。"
+      "description": "声明式 timeline.json 分段可续接硬件加速渲染（转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。"
     }
   }
 }

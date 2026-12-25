@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, synthTag, writeConcatList } from './ffmpeg.js';
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
-import { loadShots } from './takes.js';
+import { LAST_BREATH, measureDub } from './sound.js';
+import { fileNameOf, loadShots } from './takes.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
   const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
@@ -421,7 +422,7 @@ async function synthPptDeck(input, out) {
                 // Gentle room tone prevents loudnorm NaNs in downstream ob_render audio mix.
                 args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${dur.toFixed(3)}`, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0');
               }
-              args.push(...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), '-movflags', '+faststart', tmpClip);
+              args.push(...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), '-movflags', '+faststart', ...synthTag('ppt'), tmpClip);
               return args;
             }, { hwAccel: input.hwAccel ?? 'auto', step: 'ppt_timeline_clip', timeoutMs: 60_000, cwd: dir });
             commitTempOutput(tmpClip, clipOut);
@@ -502,7 +503,7 @@ async function synthPptDeck(input, out) {
         }
         const listFile = path.join(dir, 'list.txt');
         writeConcatList(listFile, parts);
-        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', tmp],
+        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy', '-movflags', '+faststart', ...synthTag('ppt'), tmp],
           { step: 'ppt_mp4_concat', timeoutMs: 60_000, cwd: dir });
       });
       commitTempOutput(tmp, out);
@@ -554,16 +555,11 @@ export async function synthesizeLocal(input = {}) {
     const tmp = tempOutputSibling(out, '.mp4');
     try {
       await runFfmpegWithCodecFallback(codec => {
-        const args = ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-i', img];
-        if (audio) {
-          args.push('-i', audio);
-          args.push('-vf', vf, '-map', '0:v:0', '-map', '1:a:0', ...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', duration.toFixed(3), '-movflags', '+faststart', tmp);
-        } else {
-          // Gentle room tone so downstream NLE/render always has a valid stereo audio track.
-          args.push('-f', 'lavfi', '-t', duration.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${duration.toFixed(3)}`);
-          args.push('-vf', vf, '-map', '0:v:0', '-map', '1:a:0', ...codec, '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', duration.toFixed(3), '-movflags', '+faststart', tmp);
-        }
-        return args;
+        // Gentle room tone so downstream NLE/render always has a valid stereo audio track.
+        const sound = audio ? ['-i', audio]
+          : ['-f', 'lavfi', '-t', duration.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${duration.toFixed(3)}`];
+        return ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-i', img, ...sound, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0', ...codec,
+          '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', duration.toFixed(3), '-movflags', '+faststart', ...synthTag('25d'), tmp];
       }, { hwAccel: input.hwAccel ?? 'auto', step: 'synth_25d', timeoutMs: 120_000 });
       commitTempOutput(tmp, out);
       const outInfo = await probeMedia(out);
@@ -607,7 +603,7 @@ export async function synthesizeLocal(input = {}) {
         }
         const listFile = path.join(dir, 'list.txt');
         writeConcatList(listFile, parts);
-        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', tmp], { step: 'animatic_concat', timeoutMs: 60_000 });
+        await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', ...synthTag('animatic'), tmp], { step: 'animatic_concat', timeoutMs: 60_000 });
       });
       commitTempOutput(tmp, out);
       const outInfo = await probeMedia(out);
@@ -680,20 +676,20 @@ export async function synthesizeLocal(input = {}) {
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
             '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva420p')}`,
-            '-c:v', 'libvpx-vp9', ...BT709_TAGS, '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', tmp
+            '-c:v', 'libvpx-vp9', ...BT709_TAGS, '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', ...synthTag('html'), tmp
           ], { step: 'html_alpha_webm', timeoutMs: 60_000 });
         } else if (transparent) {
           await runFfmpeg([
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
             '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva444p10le')}`,
-            '-c:v', 'prores_ks', '-profile:v', '4444', ...BT709_TAGS, tmp
+            '-c:v', 'prores_ks', '-profile:v', '4444', ...BT709_TAGS, ...synthTag('html'), tmp
           ], { step: 'html_alpha_mov', timeoutMs: 60_000 });
         } else {
           await runFfmpegWithCodecFallback(codec => [
             '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
             '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo',
             '-vf', `fps=${fps},fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25,${bt709Filter()}`,
-            '-map', '0:v:0', '-map', '1:a:0', ...codec, ...BT709_TAGS, '-c:a', 'aac', '-t', duration.toFixed(3), '-movflags', '+faststart', tmp
+            '-map', '0:v:0', '-map', '1:a:0', ...codec, ...BT709_TAGS, '-c:a', 'aac', '-t', duration.toFixed(3), '-movflags', '+faststart', ...synthTag('html'), tmp
           ], { hwAccel: input.hwAccel ?? 'auto', step: 'html_mp4', timeoutMs: 60_000 });
         }
       });
@@ -748,14 +744,14 @@ export async function synthesizeLocal(input = {}) {
       };
 
       const clips = [];
+      const tooLong = [];
       let lastEngine = null;
       for (const shot of speaking) {
         const line = String(shot.line).trim();
         const { speaker, voice: wantedVoice } = pickVoiceFor(shot);
         const eng = pickTtsEngine({ voice: wantedVoice }, tools);
         lastEngine = eng;
-        const safeId = String(shot.id).replace(/[^a-zA-Z0-9_-]+/g, '_');
-        const clipOut = path.join(outDir, `${safeId}${ext}`);
+        const clipOut = path.join(outDir, `${fileNameOf(shot.id)}${ext}`);
         const tmp = tempOutputSibling(clipOut, ext);
         let usedVoice = wantedVoice;
         try {
@@ -776,13 +772,15 @@ export async function synthesizeLocal(input = {}) {
             await runFfmpeg(args, { step: 'tts_shot_norm', timeoutMs: 60_000 });
           });
           commitTempOutput(tmp, clipOut);
-          const info = await probeMedia(clipOut);
+          const { duration, speech } = await measureDub(clipOut, board.dir);
+          const spoken = speech.at(-1)?.[1] ?? 0;
+          if (spoken > Number(shot.duration) + LAST_BREATH) tooLong.push(`${shot.id} 要说 ${spoken.toFixed(1)} 秒（镜头 ${shot.duration} 秒）`);
           clips.push({
             id: shot.id,
             ...(speaker ? { speaker } : {}),
             ...(usedVoice ? { voice: usedVoice } : {}),
             path: clipOut,
-            duration: Number((info.duration || 0).toFixed(3))
+            duration: Number((duration || 0).toFixed(3))
           });
         } catch (err) {
           try { fs.rmSync(tmp, { force: true }); } catch {}
@@ -794,6 +792,7 @@ export async function synthesizeLocal(input = {}) {
         out: outDir,
         engine: lastEngine,
         duration: Number(clips.reduce((a, c) => a + c.duration, 0).toFixed(3)),
+        ...(tooLong.length ? { warnings: [`配音比镜头长：${tooLong.join('、')}。请加长镜头或缩短台词，最好在生成视频之前`] } : {}),
         clips
       };
     }

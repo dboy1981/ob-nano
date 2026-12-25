@@ -5,7 +5,9 @@ description: Full timeline.json reference for OB-Nano's ob_render — output, cl
 
 # OB-Nano timeline.json Reference
 
-`ob_render` renders a declarative `timeline.json`. Paths are relative to the timeline file. Unknown effect names are rejected before rendering, so a dry run (`ob_render(timelinePath, dryRun=true)`) is a cheap syntax check.
+`ob_render` renders a declarative `timeline.json`. Paths are relative to the timeline file. Unknown effect names are rejected before rendering.
+
+A dry run (`ob_render(timelinePath, dryRun=true)`) encodes nothing and finds what would spoil the film: missing files (all at once), black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, takes with open QC findings. `suggestedOps` repairs whatever has one clear remedy; pass it to `ops`.
 
 Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (see the end of this page) over rewriting the file.
 
@@ -51,7 +53,7 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | `motion` | Push-in / pan keyframes (see Motion) |
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
 | `dialogue` | Subtitle text for this clip; without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
-| `audio` | `{ "mode": "original" \| "dub" \| "mute", "dubSrc", "jCutSec", "lCutSec", "levelMatch" }` — `levelMatch: false` keeps this clip out of level matching (a whisper, a shout); J-cut starts the audio early, L-cut lets it run over the next clip |
+| `audio` | `{ "mode": "original" \| "dub" \| "mute", "dubSrc", "jCutSec", "lCutSec", "levelMatch" }` — `levelMatch: false` keeps this clip out of level matching (a whisper, a shout). `jCutSec` starts the sound that many seconds before the picture, `lCutSec` lets it run on over the next clips. The take's own sound stays in step with the picture, so it can only give what lies outside `trim`. A `dub` starts with its clip and is cut off where the clip ends, unless `lCutSec` carries it on |
 | `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred). Images stay up from `start` to `end`; a video overlay plays from its first frame at `start` and ends when it runs out |
 
 ## Transitions
@@ -171,7 +173,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 - `{ "op": "retime", "factor" }` multiply every unlocked clip's speed
 - `{ "op": "settings", "output" | "look" | "audio" | "subtitles": {...} }` merge project settings; `"sfx"` / `"texts": [...]` replace the list
 - `{ "op": "beats", "every": 4, "src"?, "from"?, "clips"?: [first, last], "tolerance"? }` cut to the music: moves each cut, and the end of the last clip, to the nearest beat grid point by trimming or extending the clip before it (within its source). Grid = every N beats counted from the first bar start (`4` ≈ one bar, `2` = half bar, `1` = every beat). Music defaults to `audio.bgm.src` with its `from`; `clips` limits the range; `tolerance` (seconds) leaves cuts that are further away alone. Locked clips and clips with `ramp` are skipped. Text layers and sfx move with their clip. The reply adds `beats: {bpm, every, confidence, snapped, skipped}`; below 0.5 confidence listen to a preview or try `every` for the other tempo (`altBpm` from `ob_frame` beats)
-- `{ "op": "from_shots", "shotsPath", "takes"?, "partial"?, "replace"? }` (first in a batch) build the clips from a storyboard: one per shot in order, `line` as `dialogue` (`""` for shots without a line). The only op that can create the timeline file. `shotsPath` is relative to the timeline, `takes` (folder or list, default `fixed` then `takes`) to `shots.json`; a shot's own `take` path wins. Missing shots fail the batch unless `partial: true`; an existing cut needs `replace: true` (settings stay, `undo` works)
+- `{ "op": "from_shots", "shotsPath", "takes"?, "dubs"?, "partial"?, "replace"? }` (first in a batch) build the clips from a storyboard: one per shot in order, `line` as `dialogue` (`""` for shots without a line). The only op that can create the timeline file. `shotsPath` is relative to the timeline, `takes` (folder or list, default `fixed` then `takes`) to `shots.json`; a shot's own `take` path wins. Missing shots fail the batch unless `partial: true`; an existing cut needs `replace: true` (settings stay, `undo` works). Results of `ob_inspect` are used: a dead head or tail is trimmed (`fromShots.trimmed`), a `hard_fail` version is skipped when another one is usable, and `warnings` names shots whose check is still open. `dubs` (folder, relative to `shots.json`) puts each voice file named after a shot id, as batch `tts` writes them, on its shot in place of the take's own sound (`fromShots.dubbed`). A line longer than its shot runs on over the next ones if nobody speaks there, else the shot shows as much more of the take as the line needs
 - `{ "op": "undo" }`, `{ "op": "redo" }` (alone in a batch)
 
 `ops: []` just reads the timeline. `ob_compile(timelinePath)` reviews the cut and returns `suggestedOps` in this format.

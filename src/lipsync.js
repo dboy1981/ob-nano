@@ -3,6 +3,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { cachedJson, fileFingerprint } from './cache.js';
 import { runFfmpeg } from './ffmpeg.js';
 import {
   LIPSYNC_AUDIO_SR,
@@ -52,11 +53,13 @@ export async function extractFaceMotionEnvelope(file, { rate = LIPSYNC_ENV_RATE 
 export async function analyzeLipSync(file, { hasAudio = true, smallFace = false } = {}) {
   if (!hasAudio) return { lipSync: null, issues: [] };
   try {
-    const [audioEnv, motionEnv] = await Promise.all([
-      extractAudioEnvelope(file),
-      extractFaceMotionEnvelope(file)
-    ]);
-    return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace });
+    return await cachedJson(path.dirname(file), 'analysis', { kind: 'lipsync', v: 1, file: fileFingerprint(file), smallFace }, async () => {
+      const [audioEnv, motionEnv] = await Promise.all([
+        extractAudioEnvelope(file),
+        extractFaceMotionEnvelope(file)
+      ]);
+      return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace });
+    });
   } catch {
     return { lipSync: null, issues: [] };
   }

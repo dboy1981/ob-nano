@@ -3,20 +3,22 @@
 // so undo/redo work without any database. Times in ops are seconds of the finished cut.
 import fs from 'node:fs';
 import path from 'node:path';
-import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, readTakeQc, writeJsonCache } from './cache.js';
 import { timelineDelta } from './compact.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
 import { analyzeBeats } from './beats.js';
-import { findTakes, loadShots } from './takes.js';
+import { openCodes } from './inspect.js';
+import { clipSound, cutOffDubs, cutOffText } from './sound.js';
+import { findDubs, findTakes, loadShots } from './takes.js';
 import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
 const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
-const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'partial', 'replace']);
+const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
 const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
 
@@ -53,7 +55,7 @@ async function normalizeClip(clip, sourceInfo) {
   const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(info.duration, Number(clip.trim[1])) : info.duration;
   need(b > a + 0.05, `trim 区间无效：${clip.src} [${a}, ${b}]`);
   const { speed, ramp, map } = clipTiming(clip, a, b, 'clip');
-  return { clip, a, b, speed, ramp, map, sourceDuration: info.duration };
+  return { clip, a, b, speed, ramp, map, sourceDuration: info.duration, hasAudio: info.hasAudio };
 }
 
 // Same placement rules as the renderer: overlap transitions (dissolve, wipes, slides…) overlap the previous clip.
@@ -71,14 +73,25 @@ async function layout(tl, sourceInfo) {
   return { items, total: cursor };
 }
 
-// Read-only layout for reviewers: same clip timing as the renderer and the editor.
+// What is heard with each clip. A dub that is not there yet still counts as a voice.
+const withSound = (items, baseDir, cacheBase) => Promise.all(items.map(async it => {
+  const { audio } = it.clip;
+  const dubFile = audio?.mode === 'dub' && audio.dubSrc ? resolveSafePath(audio.dubSrc, { cwd: baseDir }) : null;
+  const sound = await clipSound(it, audio, { dubFile: dubFile && fs.existsSync(dubFile) ? dubFile : null, cacheBase });
+  const ownVoice = it.hasAudio && (audio?.mode ?? 'original') === 'original' && !isScriptedSilent(it.clip);
+  return { ...it, ...sound, voiced: Boolean(dubFile) || ownVoice };
+}));
+
+// Read-only layout for reviewers: same clip timing as the renderer and the editor. As in the renderer, a
+// timeline given along with timelinePath is used in its place.
 export async function loadTimelineLayout(input = {}) {
   const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: true }) : null;
-  need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');
+  const inline = input.timeline && typeof input.timeline === 'object';
+  need(timelineAbs || inline, '必须提供 timelinePath 或 timeline');
   const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
   let tl;
   try {
-    tl = timelineAbs ? readJsonFile(timelineAbs) : input.timeline;
+    tl = inline ? input.timeline : readJsonFile(timelineAbs);
   } catch (err) {
     throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
   }
@@ -90,7 +103,8 @@ export async function loadTimelineLayout(input = {}) {
     baseDir,
     saved: Boolean(timelineAbs),
     total,
-    items: items.map(it => ({ ...it, absSrc: resolveSafePath(it.clip.src, { cwd: baseDir, mustExist: true }) }))
+    items: (await withSound(items, baseDir, timelineAbs ? baseDir : null))
+      .map(it => ({ ...it, absSrc: resolveSafePath(it.clip.src, { cwd: baseDir, mustExist: true }) }))
   };
 }
 
@@ -217,8 +231,9 @@ async function snapToBeats(tl, op, ctx) {
 export const isScriptedSilent = clip => typeof clip.dialogue === 'string' && !clip.dialogue.trim();
 
 // First cut from the storyboard: one clip per shot in script order, with the scripted line as subtitle
-// (an empty one for shots without a line).
-async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fresh }) {
+// (an empty one for shots without a line) and its dub, without the dead head or tail ob_inspect found.
+async function buildFromShots(tl, op, ctx) {
+  const { sourceInfo, warnings, baseDir, notes, fresh } = ctx;
   for (const k of Object.keys(op)) need(FROM_SHOTS_FIELDS.has(k), `from_shots 不支持字段：${k}`);
   if (tl.clips.length) {
     if (op.replace !== true) throw conflict('时间线已有片段，确认重建请加 replace:true（可用 undo 撤销）');
@@ -231,16 +246,35 @@ async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fr
   need(files.size > 0 && (op.partial === true || !missing.length),
     `缺少镜头文件：${missing.join('、')}。文件名须以镜头编号开头${files.size ? '；先看已有镜头请加 partial:true' : ''}`, { missing });
   if (missing.length) warnings.push(`粗剪不完整，缺少镜头：${missing.join('、')}`);
+  const dubs = op.dubs === undefined ? new Map() : findDubs(board, op.dubs);
+  // Forward slashes keep the saved timeline usable on every OS; another Windows drive stays absolute.
+  const stored = file => {
+    const rel = path.relative(baseDir, file);
+    return path.isAbsolute(rel) ? file : rel.split(path.sep).join('/');
+  };
   tl.clips = [];
+  const trimmed = [];
+  const open = [];
   for (const shot of board.shots) {
     const file = files.get(shot.id);
     if (!file) continue;
-    // Forward slashes keep the saved timeline usable on every OS; another Windows drive stays absolute.
-    const rel = path.relative(baseDir, file);
-    const line = String(shot.line || '').trim();
-    const clip = { id: shot.id, src: path.isAbsolute(rel) ? file : rel.split(path.sep).join('/'), dialogue: line };
+    const qc = readTakeQc(file);
+    const dub = dubs.get(shot.id);
+    const codes = openCodes(qc, dub && 'dub');
+    if (codes.length) open.push(`${shot.id}（${qc.verdict === 'hard_fail' ? '需重拍' : '待复核'}：${codes.join('、')}）`);
+    if (qc?.keep) trimmed.push(shot.id);
+    const clip = { id: shot.id, src: stored(file), ...(qc?.keep && { trim: qc.keep }), dialogue: String(shot.line || '').trim(),
+      ...(dub && { audio: { mode: 'dub', dubSrc: stored(dub) } }) };
     await normalizeClip(clip, sourceInfo);
     tl.clips.push(clip);
+  }
+  if (open.length) warnings.push(`质检还有没处理完的镜头：${open.join('、')}`);
+  if (dubs.size) {
+    // No line may lose its end, not even to the trim above.
+    const cutOff = async () => cutOffDubs({}, await withSound((await layout(tl, sourceInfo)).items, baseDir, baseDir));
+    for (const { op: fit } of await cutOff()) if (fit) await applyOp(tl, fit, ctx);
+    const rest = await cutOff();
+    if (rest.length) warnings.push(cutOffText(rest));
   }
   if (fresh) {
     const known = OUTPUT_ASPECTS.has(board.aspect);
@@ -248,7 +282,8 @@ async function buildFromShots(tl, op, { sourceInfo, warnings, baseDir, notes, fr
     tl.output = { path: `${path.basename(baseDir) || 'episode'}_final.mp4`, ...(known ? { aspect: board.aspect } : {}) };
     tl.audio = { levelMatch: true };
   }
-  notes.fromShots = { clips: tl.clips.length, ...(missing.length ? { missing } : {}), ...(picked.length ? { picked } : {}) };
+  notes.fromShots = { clips: tl.clips.length, ...(missing.length ? { missing } : {}), ...(picked.length ? { picked } : {}), ...(trimmed.length ? { trimmed } : {}),
+    ...(dubs.size ? { dubbed: tl.clips.filter(c => c.audio).map(c => c.id) } : {}) };
 }
 
 async function applyOp(tl, op, ctx) {

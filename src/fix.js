@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
-import { computeSafeAutoTrim, measureVideoSignals } from './inspect.js';
+import { findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -192,8 +192,7 @@ export async function fixClip(input = {}) {
     trimRange = [s, e];
     appliedOps.push(`trim(${s.toFixed(2)}-${e.toFixed(2)})`);
   } else if (input.autoTrim) {
-    const signals = await measureVideoSignals(src, info);
-    const computed = computeSafeAutoTrim(signals);
+    const computed = await findSafeTrim(src, info);
     if (computed) {
       trimRange = computed.keep;
       appliedOps.push(`auto_trim(${computed.keep[0].toFixed(2)}-${computed.keep[1].toFixed(2)})`);
@@ -254,7 +253,8 @@ export async function fixClip(input = {}) {
       const [s, e] = keepSegments[i];
       filterParts.push(`[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
       if (useOriginalAudio) {
-        filterParts.push(`[0:a]atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
+        // Sound may start later than the picture or have a hole: silence keeps its place.
+        filterParts.push(`[0:a]atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-${s.toFixed(3)}/TB,aresample=async=1:first_pts=0[a${i}]`);
         concatInputs.push(`[v${i}][a${i}]`);
       } else {
         concatInputs.push(`[v${i}]`);

@@ -15,6 +15,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
     ['./appearance-shift', 'src/appearance-shift.js'],
+    ['./stillness', 'src/stillness.js'],
     ['./pptx', 'src/pptx.js']
   ];
   for (const [key, relPath] of pureExports) {

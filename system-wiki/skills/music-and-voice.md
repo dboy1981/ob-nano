@@ -3,7 +3,7 @@ title: Music, Beat Sync and Voiceover Recipes
 category: skills
 tags: [music, beats, bgm, tts, kokoro, voiceover, montage]
 summary: Cutting to music with ob_frame beats and the beats edit op, BGM start point and fades, and TTS engines with per-line timings.
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 ## Cut to music
@@ -15,4 +15,6 @@ updated: 2026-12-22
 ## Voiceover
 - Engines: Kokoro (offline, `zf_xiaobei` / `zm_yunxi` / `af_heart`) > edge-tts (online, `zh-CN-YunxiNeural`) > macOS `say`. The voice name picks the engine.
 - Write one sentence per line. The reply's `segments` give `[start, end]` per line for subtitles and shot lengths.
+- A dub is cut off where its clip ends. `audio.lCutSec` carries it on over the next clips; `ob_render(dryRun=true)` names dubs that would be cut off and suggests the value.
+- Storyboards: `ob_synth(mode="tts", shotsPath, castPath, out="dubs")` writes one file per shot and names lines longer than their shot. `{op:"from_shots", shotsPath, dubs:"dubs"}` puts every voice on its shot.
 - See the `ob-nano-playbooks` skill for full montage, promo and voiceover recipes.

@@ -37,7 +37,8 @@ export function writeJsonCache(file, value) {
 }
 
 // Memoize an async analysis result as JSON keyed by `key` inside <baseDir>/.ob-cache/<bucket>/.
-export async function cachedJson(baseDir, bucket, key, compute) {
+// keep: false for a result that must not be remembered, such as a check that failed.
+export async function cachedJson(baseDir, bucket, key, compute, { keep = () => true } = {}) {
   if (!baseDir) return compute();
   let file;
   try {
@@ -48,11 +49,14 @@ export async function cachedJson(baseDir, bucket, key, compute) {
   const hit = readJsonCache(file);
   if (hit && Object.hasOwn(hit, 'value')) return hit.value;
   const value = await compute();
-  try { writeJsonCache(file, { value }); } catch {}
+  if (keep(value)) {
+    try { writeJsonCache(file, { value }); } catch {}
+  }
   return value;
 }
 
-// Last ob_inspect verdict of a take, kept beside it so the cut review can tell when a flagged take was used.
+// Last ob_inspect result of a take, kept beside it: { verdict, codes, full, keep?, live?, still?, titleCard?, silent? }.
+// It tells the cut review when a flagged take was used, and later calls what the script says about the take.
 const takeQcFile = absPath => path.join(path.dirname(absPath), CACHE_DIR_NAME, 'qc', `${hashKey(fileFingerprint(absPath))}.json`);
 
 export function readTakeQc(absPath) {
