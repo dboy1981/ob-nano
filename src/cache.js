@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { throwIfCancelled } from './cancel.js';
 import { atomicWriteFile, resolveSafePath } from './security.js';
 
 export const CACHE_DIR_NAME = '.ob-cache';
@@ -32,6 +33,7 @@ export function readJsonCache(file) {
 }
 
 export function writeJsonCache(file, value) {
+  throwIfCancelled(); // a check that was stopped halfway must not be remembered
   atomicWriteFile(file, JSON.stringify(value) + '\n');
   return file;
 }

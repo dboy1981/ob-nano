@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { cancelSignal, killOnCancel, throwIfCancelled } from './cancel.js';
 import { NanoError } from './security.js';
 import { findKokoroPython } from './kokoro.js';
 
@@ -188,6 +189,8 @@ export function locateTools({ refresh = false } = {}) {
 
 export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined, env = undefined, onStdout = null } = {}) {
   return new Promise((resolve, reject) => {
+    throwIfCancelled();
+    const signal = cancelSignal();
     const child = spawn(bin, args, {
       cwd,
       ...(env ? { env } : {}),
@@ -195,6 +198,7 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       timeout: timeoutMs,
       killSignal: 'SIGKILL' // a stuck ffmpeg ignores SIGTERM
     });
+    killOnCancel(child);
     const out = [];
     const err = [];
     let errBytes = 0;
@@ -214,6 +218,7 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     child.on('close', code => {
       const stderr = Buffer.concat(err).toString('utf8');
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
+      if (signal?.aborted) return reject(new NanoError('CANCELLED', '调用已取消', { step }));
       if (child.killed) {
         return reject(new NanoError('TOOL_FAILED', `${step} 超过 ${Math.round(timeoutMs / 1000)} 秒未完成，已终止`, { step, timeoutMs }));
       }
@@ -278,14 +283,17 @@ let cachedFilters = null;
 
 export async function hasFfmpegFilter(filterName, { refresh = false } = {}) {
   if (!cachedFilters || refresh) {
-    cachedFilters = new Set();
+    const found = new Set();
     try {
       const { stdout } = await runFfmpeg(['-hide_banner', '-filters'], { step: 'filters', timeoutMs: 10_000 });
       for (const line of stdout.toString('utf8').split(/\r?\n/)) {
         const m = /^\s*[T.S.C.]+\s+([a-z0-9_]+)\s+/i.exec(line);
-        if (m) cachedFilters.add(m[1]);
+        if (m) found.add(m[1]);
       }
-    } catch {}
+    } catch {
+      throwIfCancelled();
+    }
+    cachedFilters = found;
   }
   return cachedFilters.has(filterName);
 }
@@ -317,6 +325,7 @@ export async function detectHardwareEncoder({ refresh = false } = {}) {
       } catch {}
     }
   } catch {}
+  throwIfCancelled();
   cachedHwEncoder = 'libx264';
   return cachedHwEncoder;
 }

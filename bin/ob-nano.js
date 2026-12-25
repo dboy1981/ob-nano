@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runCancellable, stopOnSignals } from '../src/cancel.js';
 import { inspectEnv } from '../src/ffmpeg.js';
 import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
 import { NanoError, need, readJsonFile, resolveSafePath, stripBom } from '../src/security.js';
@@ -109,7 +110,13 @@ async function main() {
     const args = file === '-' ? await readJsonStdin() : readJsonFile(resolveSafePath(file, { mustExist: true }));
     need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');
     if (finish) args.finish = true;
-    const data = await callTool(tool, args);
+    const controller = new AbortController();
+    const running = runCancellable(controller.signal, () => callTool(tool, args));
+    stopOnSignals(() => {
+      controller.abort();
+      return running.catch(() => {});
+    });
+    const data = await running;
     console.log(JSON.stringify(data));
     if (data.ok === false) process.exitCode = 1;
     return;

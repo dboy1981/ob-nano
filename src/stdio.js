@@ -1,10 +1,13 @@
 // Dual-framing MCP JSON-RPC 2.0 stdio transport (auto-detects newline-delimited JSON vs Content-Length headers).
 // Guarantees stdout carries ONLY protocol messages; diagnostics go strictly to stderr.
 
+import { runCancellable, stopOnSignals } from './cancel.js';
+
 export function attachStdioTransport({ input = process.stdin, output = process.stdout, onMessage }) {
   let buffer = Buffer.alloc(0);
   let framing = 'newline'; // Switches automatically to 'content-length' if header framing is received.
   let chain = Promise.resolve();
+  const calls = new Map(); // tool calls that run or wait for their turn: id -> AbortController
 
   const send = message => {
     const json = JSON.stringify(message);
@@ -26,20 +29,37 @@ export function attachStdioTransport({ input = process.stdin, output = process.s
       send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       return;
     }
+    // Calls run one after another. These two cannot wait: a long render would leave the client without an answer.
+    if (parsed?.method === 'notifications/cancelled') {
+      calls.get(parsed.params?.requestId)?.abort();
+      return;
+    }
+    if (parsed?.method === 'ping') {
+      answer(parsed);
+      return;
+    }
+    const call = new AbortController();
+    if (parsed?.method === 'tools/call') calls.set(parsed.id, call);
     chain = chain.then(async () => {
-      try {
-        const reply = await onMessage(parsed);
-        if (reply !== undefined && reply !== null) send(reply);
-      } catch (err) {
-        if (parsed && parsed.id !== undefined) {
-          send({
-            jsonrpc: '2.0',
-            id: parsed.id,
-            error: { code: -32603, message: String(err?.message || err) }
-          });
-        }
-      }
+      if (!call.signal.aborted) await answer(parsed, call.signal);
+      if (calls.get(parsed?.id) === call) calls.delete(parsed.id);
     });
+  };
+
+  const answer = async (parsed, signal) => {
+    try {
+      const reply = await runCancellable(signal, () => onMessage(parsed));
+      // The client has stopped waiting for a cancelled call.
+      if (reply !== undefined && reply !== null && !signal?.aborted) send(reply);
+    } catch (err) {
+      if (parsed && parsed.id !== undefined && !signal?.aborted) {
+        send({
+          jsonrpc: '2.0',
+          id: parsed.id,
+          error: { code: -32603, message: String(err?.message || err) }
+        });
+      }
+    }
   };
 
   const pump = () => {
@@ -94,6 +114,13 @@ export function attachStdioTransport({ input = process.stdin, output = process.s
       if (rest) dispatch(rest);
     }
   });
+
+  if (input === process.stdin) {
+    stopOnSignals(() => {
+      for (const call of calls.values()) call.abort();
+      return chain;
+    });
+  }
 
   return { send, flush: () => chain };
 }

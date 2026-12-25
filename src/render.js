@@ -9,6 +9,7 @@ import { writeVarispeedWav } from './varispeed.js';
 import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
+import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { filmFindings, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
@@ -824,6 +825,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         await encodeWindow(windows[i], ctx, encoder, tmp);
       } catch (err) {
         if (encoder === 'libx264') throw err;
+        throwIfCancelled();
         // Hardware encoder failed: switch the whole render to libx264 so every segment matches.
         encoder = 'libx264';
         saveManifest();

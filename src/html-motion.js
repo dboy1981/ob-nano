@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cancelSignal, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
 
@@ -371,6 +372,7 @@ async function waitTargetLoaded(cdp, targetId, initialSessionId, { timeoutMs = 1
   let sessionId = initialSessionId;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    throwIfCancelled();
     try {
       const r = await cdp.send('Runtime.evaluate', {
         expression: 'location.protocol === "file:" && document.readyState === "complete"',
@@ -407,9 +409,10 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       fs.writeFileSync(pageFile, htmlContent, 'utf8');
     }
     const source = htmlContent ?? fs.readFileSync(pageFile, 'utf8');
-    const chromeChild = spawn(chrome, buildChromeCdpArgs({ profileDir, width, height, chromeArgs }), {
+    throwIfCancelled();
+    const chromeChild = killOnCancel(spawn(chrome, buildChromeCdpArgs({ profileDir, width, height, chromeArgs }), {
       stdio: ['ignore', 'ignore', 'pipe']
-    });
+    }));
 
     let cdp = null;
     try {
@@ -519,7 +522,7 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       return { ...result, warnings };
     } finally {
       if (cdp) cdp.close();
-      if (chromeChild.exitCode == null) {
+      if (chromeChild.exitCode == null && chromeChild.signalCode == null) {
         try { chromeChild.kill(); } catch {}
         await new Promise(resolve => {
           const t = setTimeout(resolve, 2000);
@@ -592,7 +595,7 @@ export async function renderHtmlMotion({
     htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline
   }, async page => {
     const ffArgs = buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath });
-    const ff = spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
+    const ff = killOnCancel(spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] }));
     try {
       let ffStderr = '';
       let ffFailed = null;
@@ -618,7 +621,7 @@ export async function renderHtmlMotion({
         first ??= pngBuf;
         if (frozen && f > 0) frozen = pngBuf.equals(first);
         if (!ff.stdin.write(pngBuf)) {
-          await once(ff.stdin, 'drain');
+          await once(ff.stdin, 'drain', { signal: cancelSignal() });
         }
       }
 

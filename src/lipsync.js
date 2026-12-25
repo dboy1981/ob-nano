@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
+import { cancelSignal } from './cancel.js';
 import { runFfmpeg } from './ffmpeg.js';
 import {
   LIPSYNC_AUDIO_SR,
@@ -69,7 +70,7 @@ export async function analyzeLipSync(file, { hasAudio = true, smallFace = false 
 export function runLipSyncBridge(bridge, { src, dub, out, timeoutMs = 10 * 60_000 } = {}) {
   return new Promise((resolve, reject) => {
     const argv = [...bridge.args, '--video', src, '--audio', dub, '--out', out];
-    execFile(bridge.bin, argv, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(bridge.bin, argv, { timeout: timeoutMs, signal: cancelSignal(), windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         return reject(new Error(`外部对口型命令执行失败：${String(stderr || err.message || err).trim()}`));
       }
