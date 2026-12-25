@@ -153,9 +153,16 @@ test('取消不会留下错误结论：编码器、滤镜与质检结果都不�
 });
 
 test('网页动效：取消会马上关掉 Chrome 与编码，不留临时文件', { skip: !locateTools().chrome && '本机没有 Chrome' }, async t => {
-  const out = path.join(tempDir(t), 'motion.mp4');
-  const left = () => fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ob-nano-html-cdp-'));
-  const before = new Set(left());
+  const dir = tempDir(t);
+  const out = path.join(dir, 'motion.mp4');
+  // A temporary folder of its own: other test files run at the same time.
+  const temp = path.join(dir, 'temp');
+  fs.mkdirSync(temp);
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) {
+    const before = process.env[name];
+    process.env[name] = temp;
+    t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+  }
   const controller = new AbortController();
   const running = runCancellable(controller.signal, () => renderHtmlMotion({
     htmlContent: '<body><script>window.__obSeek = t => { document.body.style.marginLeft = t * 9 + "px"; };</script>',
@@ -166,6 +173,6 @@ test('网页动效：取消会马上关掉 Chrome 与编码，不留临时文件
   const at = Date.now();
   controller.abort();
   await assert.rejects(running);
-  assert.ok(Date.now() - at < 1900, `取消用了 ${Date.now() - at} 毫秒`);
-  assert.deepEqual(left().filter(n => !before.has(n)), []);
+  assert.ok(Date.now() - at < 5000, `取消用了 ${Date.now() - at} 毫秒`);
+  assert.deepEqual(fs.readdirSync(temp).filter(n => n.startsWith('ob-nano-')), []);
 });

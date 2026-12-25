@@ -159,7 +159,8 @@ export async function withTempDir(prefix, fn) {
   try {
     return await fn(dir);
   } finally {
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    // Helper processes of a closed Chrome may still write here for a moment.
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   }
 }
 
