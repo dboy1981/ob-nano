@@ -1,6 +1,6 @@
 ---
 name: ob-nano-prompt-craft
-description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering composition, physics-first action, and dialogue pacing.
+description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering composition, physics-first action, dialogue pacing, and character view sheets (角色三视图, 多视图, 表情图).
 ---
 
 # OB-Nano Prompt Craft Quick Reference
@@ -19,3 +19,31 @@ description: On-demand prompt craft guidelines for AI video generation models (S
   - `veo`: Clean English camera/framing terminology + explicit spoken quote + SFX.
   - `kling` / `vidu` / `hailuo`: Lead with framing + camera motion, keep wardrobe/lighting locked to first frame, explicitly forbid baked-in subtitles/watermarks.
 - **Cost Discipline**: Reserve I2V budget for character acting, dialogue, and kinetic combat; route establishing/empty/title shots to `ob_synth(mode="25d"|"html")`.
+
+## Character Views (front, side, back)
+
+Make these for a lead who is seen from behind or in profile, turns around, fights, or wears something distinctive on the back. With only a front portrait the video model has to guess the rest. Supporting roles and mostly face-on dialogue need one clear front picture, nothing more.
+
+1. **Lock the front portrait first**, then give it to the image tool as the reference and ask for one 2x2 sheet at the largest size it offers. Fill in the brackets from `look` and the outfit:
+
+   > 参考图中的同一个人，2×2 四宫格角色设定图，整图画幅 9:16，四格大小相等，无边框、无间隙。左上：正面半身，平视镜头，表情自然；右上：正面全身，双臂自然下垂；左下：正侧面全身，朝向画面左侧；右下：背面全身，看不到脸。四格是同一个人：[外貌]，穿同一套衣服：[服装]，发型、配饰、身材比例完全一致。纯浅灰背景，均匀柔光，无道具，无文字、标签和水印。[画风]
+
+2. **Slice it**, one file per view (order: top left, top right, bottom left, bottom right):
+
+   ```json
+   { "mode": "slice_grid", "src": "assets/lin-sheet.png", "grid": { "cols": 2, "rows": 2, "aspect": "9:16" },
+     "outPaths": ["assets/lin-front.png", "assets/lin-full.png", "assets/lin-side.png", "assets/lin-back.png"] }
+   ```
+
+3. **Look at all four before using them**: same face, hair, clothes and marks, nothing cut off at the panel edge. Redo the sheet if one differs; a wrong view is worse than none. Judge the side and back by eye, since `ob_inspect` compares with a front picture.
+4. **Register them in `cast.json`**. `ref` is always the front view, because `ob_inspect` checks takes against `ref` only. The others go in `refs`:
+
+   ```json
+   { "林晚": { "look": "26岁女性，黑长直发，左眉尾有痣，白衬衫、灰西裤", "ref": "assets/lin-front.png",
+     "refs": ["assets/lin-full.png", "assets/lin-side.png", "assets/lin-back.png"] } }
+   ```
+
+   An outfit's pictures replace the base ones, so an outfit that needs these views needs its own sheet, with `ref` and `refs` inside that outfit.
+5. **Too many pictures for the model?** Keep the front, then the side or back that the shots need. Shorten `refs` in `cast.json` and run `ob_compile` again. Do not drop a picture from a compiled shot: the `@图N` numbers would point at the wrong ones.
+
+**Expressions** go on a separate sheet, and only for a lead with many emotional close-ups. Same prompt, with the four panels replaced by: 四格均为正面头肩特写，依次为平静、微笑、愤怒、含泪. Use a panel to draw that shot's first frame. Keep it out of `refs`, or that expression can leak into other shots.
