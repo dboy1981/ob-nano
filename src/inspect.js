@@ -89,6 +89,9 @@ export function lumaChanges(samples) {
 
 // Everything in one strict decode. film: true checks a finished render at reduced size; a take is decoded
 // by a single thread, because parallel decoding can miss a damaged frame.
+// Damage that the decoder paints over: FFmpeg shows smeared blocks and, depending on its version, still reports success.
+const DAMAGED = /error while decoding MB|Invalid NAL unit size|concealing \d+ DC/;
+
 export async function measureVideoSignals(file, info, { film = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
@@ -111,6 +114,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     if (err.details?.exitCode == null) throw err; // not the file's fault: timed out, killed or not started
     decodeError = err.message;
   }
+  if (!decodeError && DAMAGED.test(stderr)) decodeError = '画面数据损坏，播放时会花屏，请重新下载或导出';
 
   const { samples, still } = grid.finish(dur);
   const { pauses, gaps } = splitSilences(stderr, dur);
@@ -144,7 +148,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 3, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 4, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
