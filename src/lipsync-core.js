@@ -6,6 +6,9 @@ export const LIPSYNC_ENV_RATE = 10; // 10 Hz envelopes (100 ms steps)
 export const LIPSYNC_AUDIO_SR = 8000;
 export const LIPSYNC_ROI_SIDE = 48;
 export const LIPSYNC_MAX_LAG_SEC = 1.2;
+export const MOUTH_MAX_SEC = 30;
+const CELLS = 24; // grid cells along the short side; a close-up mouth covers a few of them
+const CELL_PX = 4;
 
 const round = (x, d = 3) => Number(Number(x).toFixed(d));
 
@@ -48,6 +51,76 @@ export function computeFaceMotionEnvelopeFromGray(rawBuf, { side = LIPSYNC_ROI_S
     env.push(diff / frameSize);
   }
   return env;
+}
+
+// Small gray frames for findMouthMotion, sized so that one grid cell is CELL_PX pixels square.
+export function mouthGrid({ width, height, rate = LIPSYNC_ENV_RATE } = {}) {
+  const k = CELLS / Math.min(width, height);
+  if (!(k > 0) || !Number.isFinite(k)) return null;
+  const cols = Math.min(CELLS * 4, Math.round(width * k));
+  const rows = Math.min(CELLS * 4, Math.round(height * k));
+  return { cols, rows, filter: `fps=${rate},scale=${cols * CELL_PX}:${rows * CELL_PX}:flags=area,format=gray` };
+}
+
+function quantile(values, share) {
+  const sorted = Float64Array.from(values).sort();
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) * share)] : 0;
+}
+
+// Find the spot that keeps moving for as long as somebody speaks. A talking mouth moves in nearly every
+// step, while a head turn or a hand moves in bursts, so the lower quartile of the movement during speech
+// tells them apart. The speech is slid along the picture, so an out-of-sync mouth is found as well.
+// Returns null when there is too little speech; level is the movement, rival the most seen elsewhere.
+export function findMouthMotion(rawBuf, { cols, rows }, audioEnv, { rate = LIPSYNC_ENV_RATE } = {}) {
+  const buf = Buffer.isBuffer(rawBuf) ? rawBuf : Buffer.from(rawBuf || []);
+  const stride = cols * CELL_PX;
+  const frameSize = stride * rows * CELL_PX;
+  const n = Math.min(Math.floor(buf.length / frameSize), audioEnv.length);
+  const speech = findActiveSpan(audioEnv.slice(0, n), { minAbs: 0.015, relPeak: 0.16, rate });
+  if (!speech || speech.activeSec < 1) return null;
+
+  const cells = [];
+  for (let t = 1; t < n; t++) {
+    const cell = new Float64Array(cols * rows);
+    for (let p = 0; p < frameSize; p++) {
+      const x = Math.floor((p % stride) / CELL_PX);
+      const y = Math.floor(p / stride / CELL_PX);
+      cell[y * cols + x] += Math.abs(buf[t * frameSize + p] - buf[(t - 1) * frameSize + p]);
+    }
+    cells.push(cell.map(v => v / (CELL_PX * CELL_PX)));
+  }
+
+  // Mouths sit in the upper half of a portrait frame, and lower in a landscape close-up.
+  const portrait = rows > cols;
+  const [x0, x1] = [Math.round(cols * 0.15), Math.round(cols * 0.82)];
+  const [y0, y1] = [Math.round(rows * 0.12), Math.round(rows * (portrait ? 0.5 : 0.75))];
+  const spots = [];
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) spots.push({ x, y, i: y * cols + x });
+  // What most of the area does at once is the camera, the head or the light, not the mouth.
+  const shared = cells.map(cell => quantile(spots.map(s => cell[s.i]), 0.5));
+
+  const maxLag = Math.min(Math.round(LIPSYNC_MAX_LAG_SEC * rate), Math.floor(n / 2));
+  const spoken = [];
+  for (let lag = -maxLag; lag <= maxLag; lag++) {
+    const steps = [];
+    for (let t = 1; t < n; t++) if (audioEnv[t + lag] >= speech.thresh && t + lag < n) steps.push(t);
+    if (steps.length >= speech.activeSec * rate * 0.6) spoken.push({ lag, steps });
+  }
+  for (const s of spots) {
+    s.motion = [0, ...cells.map((c, t) => Math.max(0, (c[s.i] + c[s.i + 1] + c[s.i + cols] + c[s.i + cols + 1]) / 4 - shared[t]))];
+    s.levels = spoken.map(({ steps }) => quantile(steps.map(t => s.motion[t]), 0.25));
+    s.level = Math.max(0, ...s.levels);
+  }
+  const best = spots.reduce((a, b) => (b.level > a.level ? b : a));
+  const rival = Math.max(0, ...spots.filter(s => Math.hypot(s.x - best.x, s.y - best.y) >= 5).map(s => s.level));
+  const near = spots.filter(s => Math.abs(s.x - best.x) <= 1 && Math.abs(s.y - best.y) <= 1);
+  return {
+    level: round(best.level, 2),
+    rival: round(rival, 2),
+    levelAt: Object.fromEntries(spoken.map(({ lag }, i) => [lag, round(best.levels[i], 2)])), // by lag in steps
+    at: [round((best.x + 1) / cols, 2), round((best.y + 1) / rows, 2)],
+    motion: best.motion.map((_, t) => near.reduce((sum, s) => sum + s.motion[t], 0) / near.length)
+  };
 }
 
 export function findActiveSpan(env, { minAbs = 0.015, relPeak = 0.14, rate = LIPSYNC_ENV_RATE } = {}) {
@@ -136,7 +209,9 @@ function confirmLag(lagSec, audioEnv, motionEnv, speechSpan, motionSpan, maxLagS
 
 // Pure deterministic lip-sync evaluator on 10Hz audio & face-motion envelopes.
 // smallFace: wide or multi-person framing, where a talking mouth barely moves the measured region.
-export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = LIPSYNC_ENV_RATE, fixHint = 'ob_fix', smallFace = false } = {}) {
+// mouth: result of findMouthMotion. Without it (undefined) the whole face region is judged; null means
+// it was looked for but there was too little speech to tell, so only a frozen picture is reported.
+export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = LIPSYNC_ENV_RATE, fixHint = 'ob_fix', smallFace = false, mouth } = {}) {
   const speechSpan = findActiveSpan(audioEnv, { minAbs: 0.015, relPeak: 0.16, rate });
   const motionSpan = findActiveSpan(motionEnv, { minAbs: 2.2, relPeak: 0.2, rate });
   const n = Math.min(audioEnv.length, motionEnv.length);
@@ -167,29 +242,46 @@ export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = LIPSYNC_E
   }
   const meanSpeechMotion = speechFrames ? round(speechMotionSum / speechFrames, 2) : 0;
 
-  // 1) LIP_STATIC: active speech but upper-center face region is virtually motionless
-  if (speechSpan.activeSec >= 0.5 && meanSpeechMotion < (smallFace ? 0.5 : 1.8) && speechMotionPeak < (smallFace ? 1 : 4)) {
+  // 1) LIP_STATIC: active speech but nothing keeps moving the way a talking mouth does
+  const faint = smallFace || mouth === null;
+  const still = mouth
+    ? mouth.level < (smallFace ? 0.5 : 3.2)
+    : meanSpeechMotion < (faint ? 0.5 : 1.8) && speechMotionPeak < (faint ? 1 : 4);
+  if (speechSpan.activeSec >= 0.5 && still) {
     issues.push({
       code: 'LIP_STATIC',
-      msg: `检测到明显人声（${speechSpan.activeSec}s）但画面人物面部几乎静止（motion=${meanSpeechMotion}），疑似闭嘴出声，建议重拍或使用对口型工具`
+      msg: `检测到明显人声（${speechSpan.activeSec}s）但画面人物嘴部几乎没动（motion=${mouth ? mouth.level : meanSpeechMotion}），疑似闭嘴出声，建议重拍或使用对口型工具`
     });
   }
 
-  // 2) AV_OFFSET: strong non-zero lag between audio onset/envelope and visual face motion
+  // 2) AV_OFFSET: strong non-zero lag between the voice and the visible movement
   const maxLagSteps = Math.min(Math.round(LIPSYNC_MAX_LAG_SEC * rate), Math.floor(n / 2));
-  const { bestLag, bestCorr, zeroCorr } = correlateLag(audioEnv, motionEnv, maxLagSteps);
+  const { bestLag, bestCorr, zeroCorr } = mouth
+    ? correlateLag(audioEnv.map(Math.sqrt), mouth.motion.map(Math.sqrt), maxLagSteps) // roots tame single loud syllables and jerks
+    : correlateLag(audioEnv, motionEnv, maxLagSteps);
   const avOffsetSec = round(bestLag / rate, 3);
-  let suggestedAudioShift = null;
-  if (Math.abs(avOffsetSec) >= 0.25 && bestCorr >= 0.45 && (bestCorr - zeroCorr) >= 0.12 && meanSpeechMotion >= 1.8) {
-    const { real, exact } = confirmLag(avOffsetSec, audioEnv, motionEnv, speechSpan, motionSpan, maxLagSteps, rate);
-    if (real) {
-      if (exact) suggestedAudioShift = round(-avOffsetSec, 3);
-      const dirText = avOffsetSec > 0 ? `声音滞后画面约 ${avOffsetSec.toFixed(2)}s` : `声音超前画面约 ${Math.abs(avOffsetSec).toFixed(2)}s`;
-      issues.push({
-        code: 'AV_OFFSET',
-        msg: `音画口型疑似错拍（${dirText}，r=${bestCorr}），${exact ? `可用 ${fixHint} audioShift=${suggestedAudioShift} 零重拍拉齐` : `偏移量不确定，请对着口型听过再用 ${fixHint} audioShift 校正`}`
-      });
+  const gain = bestCorr - zeroCorr;
+  let verdict = { real: false, exact: false };
+  if (Math.abs(avOffsetSec) >= 0.25 && !still && mouth !== null) {
+    if (mouth) {
+      // A hand or a turning head can pass for a mouth: only a spot that moves alone gives a safe shift.
+      const agree = mouth.levelAt[bestLag] >= mouth.level * 0.85;
+      const alone = mouth.rival <= mouth.level * 0.5;
+      const exact = agree && alone && bestCorr >= 0.45 && gain >= 0.12;
+      verdict = { exact, real: exact || (agree && bestCorr >= 0.68 && gain >= 0.25) };
+    } else if (bestCorr >= 0.45 && gain >= 0.12 && meanSpeechMotion >= 1.8) {
+      verdict = confirmLag(avOffsetSec, audioEnv, motionEnv, speechSpan, motionSpan, maxLagSteps, rate);
     }
+  }
+  const suggestedAudioShift = verdict.real && verdict.exact ? round(-avOffsetSec, 3) : null;
+  if (verdict.real) {
+    const dirText = avOffsetSec > 0 ? `声音滞后画面约 ${avOffsetSec.toFixed(2)}s` : `声音超前画面约 ${Math.abs(avOffsetSec).toFixed(2)}s`;
+    issues.push({
+      code: 'AV_OFFSET',
+      msg: `音画口型疑似错拍（${dirText}，r=${bestCorr}），${suggestedAudioShift != null
+        ? `可用 ${fixHint} audioShift=${suggestedAudioShift} 零重拍拉齐`
+        : `偏移量不确定，${mouth ? '也可能根本没张嘴，' : ''}请对着口型听过再用 ${fixHint} audioShift 校正`}`
+    });
   }
 
   // 3) GHOST_LIP: speech ended clearly early, audio is quiet, yet face motion keeps flapping in tail
@@ -218,7 +310,8 @@ export function evaluateLipSyncEnvelopes(audioEnv, motionEnv, { rate = LIPSYNC_E
       speechSpan: [speechSpan.start, speechSpan.end],
       motionSpan: motionSpan ? [motionSpan.start, motionSpan.end] : null,
       meanSpeechMotion,
-      avOffsetSec,
+      // A large lag that did not hold up is noise, not a measurement.
+      avOffsetSec: mouth !== undefined && !verdict.real && Math.abs(avOffsetSec) >= 0.25 ? null : avOffsetSec,
       correlation: bestCorr,
       ...(suggestedAudioShift != null ? { suggestedAudioShift } : {})
     },

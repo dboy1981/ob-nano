@@ -3,7 +3,7 @@ title: Video Model Dialect Reference
 category: config
 tags: [models, seedance, kling, veo, vidu, hailuo, prompt]
 summary: Non-sensitive prompt dialect rules compiled automatically by ob_compile across major video models.
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 ## Supported Dialects (`ob_compile`)
@@ -19,6 +19,11 @@ updated: 2026-12-22
 
 ## Motion
 - `visual` describes the first frame and `action` the movement. `MISSING_ACTION` lists silent video shots with characters but no `action`: their whole `visual`, movement included, goes into both prompts.
+
+## First and Last Frame
+- `lastVisual` (optional) describes the last frame as a still picture. The shot then compiles to `firstFramePrompt`, `lastFramePrompt` and a `videoPrompt` that moves from one to the other, in every dialect, and always counts as `i2v` unless `tier` says otherwise.
+- `refs` is empty for these shots and the pictures are listed in `frameRefs`, for drawing the two frames. Seedance and Hailuo H3 do not accept reference pictures or voices together with first and last frames.
+- `LAST_FRAME_MODEL`: the chosen family has versions without last-frame support (Hailuo 2.3), or the model is unknown (`generic`). `LAST_FRAME_VOICE`: a spoken line cannot use its voice sample. `LAST_FRAME_UNUSED`: the shot is made locally.
 
 ## Characters and Outfits
 - `cast.<name>.look` holds what never changes. `cast.<name>.outfits.<outfit>` is `{look, ref, refs}` or a plain description, chosen per shot with `wear: {"<name>": "<outfit>"}`.
