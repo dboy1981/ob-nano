@@ -1,6 +1,7 @@
 // ob_inspect: Zero-LLM-Token batch L1 deterministic video/image QC + 1-image multi-clip contact sheet.
 import path from 'node:path';
 import { cachedJson, fileFingerprint, readTakeQc, saveTakeQc } from './cache.js';
+import { throwIfCancelled } from './cancel.js';
 import { buildContactSheet } from './contact-sheet.js';
 import { mapConcurrent, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
@@ -479,6 +480,7 @@ async function inspectOne(item, input) {
     suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
   }
 
+  throwIfCancelled(); // the checks above skip what they cannot measure
   verdict = withReview(verdict, issues);
   const codes = issues.map(i => i.code);
   const before = item.olderTake ? readTakeQc(item.olderTake)?.codes || [] : [];
