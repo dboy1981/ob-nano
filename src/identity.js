@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { findAppearanceShift, SHIFT_FPS, SHIFT_SIDE } from './appearance-shift.js';
 import { cachedJson, fileFingerprint } from './cache.js';
-import { cancelSignal } from './cancel.js';
+import { killOnCancel } from './cancel.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import {
   PATCH_SIDE,
@@ -74,7 +74,7 @@ export function runFaceBridge(bridge, refPath, probePath, { timeoutMs = 30_000 }
   if (!bridge || !refPath || !probePath) return Promise.resolve(null);
   return new Promise(resolve => {
     const argv = [...bridge.args, '--ref', refPath, '--probe', probePath];
-    execFile(bridge.bin, argv, { timeout: timeoutMs, signal: cancelSignal(), windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+    killOnCancel(execFile(bridge.bin, argv, { timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
       if (err) return resolve(null);
       try {
         const parsed = JSON.parse(String(stdout || '').trim());
@@ -87,7 +87,7 @@ export function runFaceBridge(bridge, refPath, probePath, { timeoutMs = 30_000 }
       } catch {
         resolve(null);
       }
-    });
+    }));
   });
 }
 
