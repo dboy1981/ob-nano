@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findFaceBridgePath, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
+import { probeMedia, runFfmpeg } from '../src/ffmpeg.js';
 import {
   buildCastSheet,
   computeVisualPatch,
@@ -15,6 +15,7 @@ import {
   visualDrift
 } from '../src/identity.js';
 import { inspectBatch } from '../src/inspect.js';
+import { FACE_SAMPLES, compareTakeFaces } from '../src/identity-core.js';
 import { expandShotInputs } from '../src/takes.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -115,9 +116,23 @@ test('identity: 纯像素指纹对比、服装参考图解析与 Windows 可选�
   fs.mkdirSync(path.dirname(winPy), { recursive: true });
   fs.writeFileSync(winPy, '');
   fs.writeFileSync(checkPy, '');
-  assert.equal(findFaceBridgePath({ env: {}, platform: 'win32', homeDir: fakeHome }), winPy);
-  assert.equal(findFaceBridge({ env: {}, platform: 'win32', homeDir: fakeHome })?.kind, 'python');
-  assert.equal(findFaceBridgePath({ env: {}, platform: 'linux', homeDir: fakeHome }), null);
+  const onWindows = { env: {}, platform: 'win32', homeDir: fakeHome };
+  assert.deepEqual([findFaceBridge(onWindows)?.kind, findFaceBridge(onWindows)?.bin], ['python', winPy]);
+  assert.equal(findFaceBridge({ ...onWindows, platform: 'linux' }), null);
+  // Without an own script, both OpenCV models are needed.
+  fs.rmSync(checkPy);
+  assert.equal(findFaceBridge(onWindows), null);
+  const faceRoot = path.dirname(checkPy);
+  const addModel = name => fs.writeFileSync(path.join(faceRoot, name), '');
+  addModel('face_detection_yunet_2023mar.onnx');
+  addModel('face_detection_yunet_2026may.onnx');
+  addModel('face_recognition_sface_2021dec_int8.onnx');
+  assert.equal(findFaceBridge(onWindows), null);
+  addModel('face_recognition_sface_2021dec.onnx');
+  const sface = findFaceBridge(onWindows);
+  assert.equal(sface.kind, 'sface');
+  assert.equal(path.basename(sface.detector), 'face_detection_yunet_2026may.onnx');
+  assert.equal(path.basename(sface.recognizer), 'face_recognition_sface_2021dec.onnx');
 });
 
 test('identity: 检出镜内突变（IDENTITY_DRIFT）、尾帧衔接突变（SEAM_MISMATCH）与可选比脸桥接（FACE_MISMATCH）', async t => {
@@ -332,4 +347,72 @@ test('联系表混合 RGB PNG 定妆照与 YUV420P MP4 抽帧时不因像素格�
   assert.ok(c01[1] > 150 && c01[0] < 90, `cast_sheet row 0 shot should be green, got rgb=${c01}`);
   assert.ok(c10[0] > 160 && c10[1] > 110 && c10[2] < 90, `cast_sheet row 1 ref should be amber, got rgb=${c10}`);
   assert.ok(c11[2] > 160 && c11[0] < 90, `cast_sheet row 1 shot should be blue, got rgb=${c11}`);
+});
+
+test('人脸比对：开头到结尾换了人会报，侧脸、挡脸和两人同框不硬判', () => {
+  // Unit vectors at a chosen similarity to person A.
+  const face = (sim, wobble = 0) => { const v = [sim, Math.sqrt(1 - sim * sim), wobble]; const n = Math.hypot(...v); return v.map(x => x / n); };
+  const take = pick => Array.from({ length: FACE_SAMPLES }, (_, i) => pick(i));
+  const A = face(1);
+
+  const swapped = compareTakeFaces({ ref: A, faces: take(i => (i < 8 ? face(0.97) : face(0.6))), step: 0.25 });
+  assert.equal(swapped.changedAt, 2);
+  assert.ok(swapped.faceKept < 0.75 && swapped.faceSim > 0.9, JSON.stringify(swapped));
+  assert.equal(compareTakeFaces({ faces: take(i => (i < 8 ? A : face(0.6))), step: 0.25 }).changedAt, 2, 'no portrait is needed');
+
+  // One odd frame, a covered middle and a laugh that ends less alike are the same person.
+  assert.equal(compareTakeFaces({ ref: A, faces: take(i => (i === 17 ? face(0.4) : face(0.95))) }).changedAt, undefined);
+  assert.equal(compareTakeFaces({ ref: A, faces: take(i => (i > 5 && i < 14 ? null : face(0.95))) }).changedAt, undefined);
+  assert.equal(compareTakeFaces({ ref: A, faces: take(i => face(i < 6 ? 0.97 : 0.82)) }).changedAt, undefined);
+  // Another person all the way through: no change, but unlike the portrait.
+  const other = compareTakeFaces({ ref: A, faces: take(() => face(0.3)) });
+  assert.equal(other.changedAt, undefined);
+  assert.ok(other.faceSim < 0.55);
+  // Too little to compare.
+  assert.equal(compareTakeFaces({ ref: A, faces: take(() => null) }), null);
+  assert.equal(compareTakeFaces({ ref: A, faces: take(i => (i < 10 ? A : null)) }).faceKept, undefined);
+});
+
+test('标准 MCP stdio：装了人脸模型时 ob_inspect 查出中途换人，没装时照常质检', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-人脸 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clip = path.join(dir, '镜头 1.mp4');
+  const ref = path.join(dir, 'ref.png');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=180x320:r=24:d=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', clip]);
+  await runFfmpeg(['-y', '-v', 'error', '-i', clip, '-frames:v', '1', ref]);
+
+  // Stands in for Python: answers the request file with a new face from the 11th sampled frame on.
+  const fake = path.join(dir, 'fake.cjs');
+  fs.writeFileSync(fake, `const fs = require('node:fs'); const path = require('node:path');
+if (path.basename(process.argv[1] || '') === 'faces.py') {
+  const { images } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  if (!images.every(p => fs.existsSync(p))) process.exit(1);
+  process.stdout.write(JSON.stringify({ faces: images.map((p, i) => (i <= 10 ? [1, 0] : [0.6, 0.8])) }));
+  process.exit(0);
+}`);
+  const home = path.join(dir, 'home');
+  const root = path.join(home, '.ob-nano', 'face');
+  fs.mkdirSync(root, { recursive: true });
+  for (const name of ['face_detection_yunet_2026may.onnx', 'face_recognition_sface_2021dec.onnx']) fs.writeFileSync(path.join(root, name), '');
+
+  const inspect = async env => {
+    const mcp = spawnMcp({ HOME: home, USERPROFILE: home, OB_NANO_FACE_CMD: '', OB_USER_WIKI_DIR: path.join(dir, 'wiki'), ...env });
+    try {
+      await mcp.request('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'face-test', version: '1.0' } });
+      mcp.notify('notifications/initialized', {});
+      const res = await mcp.request('tools/call', { name: 'ob_inspect', arguments: { inputs: [{ path: clip, ref }], transcribe: 'false', detail: 'full' } });
+      assert.ok(!res.result.isError, JSON.stringify(res.result));
+      return res.result.structuredContent.items[0];
+    } finally {
+      mcp.child.kill();
+    }
+  };
+  const plain = await inspect({ OB_NANO_FACE_PYTHON: path.join(dir, 'missing') });
+  assert.equal(plain.identity.faceKept, undefined);
+  assert.ok(!plain.issues.some(i => /换了一个人/.test(i.msg)));
+
+  const checked = await inspect({ OB_NANO_FACE_PYTHON: process.execPath, NODE_OPTIONS: `--require "${fake.replaceAll('\\', '/')}"` });
+  assert.equal(checked.identity.faceKept, 0.6);
+  assert.equal(checked.verdict, 'review');
+  assert.match(checked.issues.find(i => i.code === 'IDENTITY_DRIFT').msg, /约 2\.0s 起脸像是换了一个人/);
 });

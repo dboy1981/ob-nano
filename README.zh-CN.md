@@ -162,6 +162,10 @@ node bin/ob-nano.js host setup claude-code   # 加 --roots "<文件夹>" 可限�
 
 `ob_synth` 的 TTS 会在找到装有 `kokoro` 与 `misaki[zh]` 的 Python 时使用 [Kokoro](https://github.com/hexgrad/kokoro)：默认找 `~/.ob-nano/kokoro` 虚拟环境，也可用 `OB_NANO_KOKORO_PYTHON` 指定任一 Python。OB-Nano 不会自动安装它。Kokoro 依赖 PyTorch（约 1–2 GB）和 Python 3.10–3.12，首次使用会从 Hugging Face 下载模型（可用 `HF_ENDPOINT` 设置镜像）。音色按名称选择（`zf_xiaobei`、`zm_yunxi`、`af_heart` 等）。不装 Kokoro 时 edge-tts 与 macOS `say` 照常可用。具体命令见 `ob-nano-setup` Skill。
 
+### 可选：人脸比对
+
+装上后，`ob_inspect` 能查出发型和衣服都没变、只有脸中途换了人的镜头（`IDENTITY_DRIFT`），以及和定妆照不是同一个人的镜头（`FACE_MISMATCH`）。使用 OpenCV 的 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 与 [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)，放在 `~/.ob-nano/face`，全程在本机运行，不上传画面；下载约 75 MB，OB-Nano 不会自动安装。侧脸、挡脸、脸太小或两人同框时跳过。具体命令见 `ob-nano-setup` Skill。
+
 ### 直接用 CLI 维护本地 Wiki 与拍摄记录
 
 `ob_compile` 与 `ob_render` 会在非临时目录编译/出片/生成交接时，自动将作品路径、集数进度与成片信息增量落档到 `~/.ob-nano/wiki/productions/`（保留手动备注；可用 `OB_AUTO_LOG=0` 关闭，或通过 `OB_PROJECTS_DIR` 扫描存量作品目录）：

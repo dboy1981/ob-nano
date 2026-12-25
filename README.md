@@ -162,6 +162,10 @@ Results are cached in `.ob-cache/` next to the media (render segments next to `t
 
 `ob_synth` TTS uses [Kokoro](https://github.com/hexgrad/kokoro) when it finds a Python with `kokoro` and `misaki[zh]` installed: a venv at `~/.ob-nano/kokoro`, or any Python named by `OB_NANO_KOKORO_PYTHON`. OB-Nano never installs it. Kokoro needs PyTorch (1–2 GB) and Python 3.10–3.12, and downloads its model from Hugging Face on first use (set `HF_ENDPOINT` to use a mirror). Pick a voice by name (`zf_xiaobei`, `zm_yunxi`, `af_heart`…). Without Kokoro, edge-tts and macOS `say` still work. The `ob-nano-setup` skill has the exact commands.
 
+### Optional: face comparison
+
+Once installed, `ob_inspect` also catches a face that turns into someone else while hair and clothes stay the same (`IDENTITY_DRIFT`), and a person who is not the one in the portrait (`FACE_MISMATCH`). It uses OpenCV's [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from `~/.ob-nano/face` and runs entirely on your computer. The download is about 75 MB; OB-Nano never installs it. Side views, covered or tiny faces and two people in frame are skipped. The `ob-nano-setup` skill has the exact commands.
+
 ### Direct CLI Access to Local Wiki Memory
 
 `ob_compile` and `ob_render` automatically log non-temporary project progress, episode paths, outputs, and handoffs to `~/.ob-nano/wiki/productions/` (preserving manual notes; set `OB_AUTO_LOG=0` to disable, or `OB_PROJECTS_DIR` to scan extra folders for unlogged projects):

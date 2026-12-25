@@ -95,6 +95,16 @@ Only if the user wants natural offline narration. OB-Nano never installs Kokoro 
 
 Chinese voices: `zf_xiaobei`, `zf_xiaoni`, `zf_xiaoxiao`, `zf_xiaoyi`, `zm_yunjian`, `zm_yunxi`, `zm_yunxia`, `zm_yunyang`. English: `af_heart`, `af_bella`, `am_michael`, `bf_emma`, `bm_george`.
 
+## 9. Optional: face comparison (catches a face that turns into someone else)
+
+Only if the user makes films with recurring characters. Without it `ob_inspect` cannot see a new face with the same hair and clothes. Everything runs on this computer and no picture is uploaded. Ask first: about 75 MB to download, 150–200 MB on disk.
+
+1. Create the venv: `python3 -m venv ~/.ob-nano/face` then `~/.ob-nano/face/bin/pip install opencv-python-headless` (Windows: `py -3 -m venv %USERPROFILE%\.ob-nano\face` then `%USERPROFILE%\.ob-nano\face\Scripts\pip install opencv-python-headless`). Another Python can be named with `OB_NANO_FACE_PYTHON`.
+2. Download both OpenCV models into that folder and compare the SHA-256:
+   - `https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2026may.onnx` (MIT) `ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0`
+   - `https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx` (Apache 2.0) `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`
+3. Call `ob_env`: `optional.faceCheck` is `true`. To remove it, delete the folder.
+
 ## Update and uninstall
 
 - **Update**: `git -C <OB_DIR> pull --ff-only` (or download again), rerun `host doctor`, restart the client. The MCP config doesn't change.

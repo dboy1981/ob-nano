@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { NanoError, configuredRoots } from './security.js';
+import { findFaceBridge } from './face.js';
 import { findKokoroPython } from './kokoro.js';
 
 export function candidateBinaryDirs({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -117,23 +118,6 @@ export function findWhisperModel({ env = process.env, home = os.homedir() } = {}
 
 let cachedTools = null;
 let cachedEnvKey = '';
-
-export function findFaceBridgePath({ env = process.env, platform = process.platform, homeDir = os.homedir() } = {}) {
-  const rawCmd = String(env.OB_NANO_FACE_CMD || '').trim();
-  if (rawCmd) {
-    try { if (fs.statSync(rawCmd).isFile()) return path.resolve(rawCmd); } catch {}
-  }
-  const faceRoot = path.join(homeDir, '.ob-nano', 'face');
-  const script = path.join(faceRoot, 'check.py');
-  const py = String(env.OB_NANO_FACE_PYTHON || '').trim()
-    || (platform === 'win32'
-      ? path.join(faceRoot, 'Scripts', 'python.exe')
-      : path.join(faceRoot, 'bin', 'python3'));
-  try {
-    if (fs.statSync(script).isFile() && fs.statSync(py).isFile()) return path.resolve(py);
-  } catch {}
-  return null;
-}
 
 export function findLipSyncBridge({ env = process.env, platform = process.platform, homeDir = os.homedir() } = {}) {
   const rawCmd = String(env.OB_NANO_LIPSYNC_CMD || '').trim();
@@ -465,7 +449,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
       whisperModel: findWhisperModel() ? path.basename(findWhisperModel()) : null,
       chrome: Boolean(tools.chrome),
       tts,
-      faceCheck: Boolean(findFaceBridgePath()),
+      faceCheck: Boolean(findFaceBridge()),
       lipSync: Boolean(findLipSyncBridge())
     },
     missingHint: ready ? null : '请安装 FFmpeg 与 ffprobe（macOS: brew install ffmpeg；Linux: apt install ffmpeg；Windows: winget install Gyan.FFmpeg）'

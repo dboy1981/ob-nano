@@ -9,6 +9,9 @@ export const INTRA_DRIFT_WARN = 0.44;
 export const REF_DRIFT_WARN = 0.56;
 export const SEAM_DRIFT_WARN = 0.36;
 export const FACE_SIM_WARN = 0.55;
+// Measured with SFace on look-alikes: the same person from start to end stays above 0.76, a swap below 0.74.
+export const FACE_CHANGE_WARN = 0.75;
+export const FACE_SAMPLES = 20;
 
 const round = (x, d = 3) => Number(Number(x).toFixed(d));
 
@@ -125,6 +128,38 @@ export function visualDrift(a, b) {
   return round(0.42 * hashDist + 0.38 * chromaDist + 0.20 * palDist, 3);
 }
 
+export function faceSimilarity(a, b) {
+  return round(Math.max(0, a.reduce((sum, v, i) => sum + v * b[i], 0)));
+}
+
+function meanFace(list) {
+  const sum = list[0].map((_, i) => list.reduce((acc, v) => acc + v[i], 0));
+  const len = Math.hypot(...sum) || 1;
+  return sum.map(v => v / len);
+}
+
+// Does a take show the reference person, and the same person from start to end?
+// faces: unit vectors at evenly spaced moments, null where no clear frontal face was seen.
+// Single frames vary with expression and light, so averages of several are compared.
+export function compareTakeFaces({ ref = null, faces = [], step = 1 } = {}) {
+  const seen = faces.filter(Boolean);
+  if (!seen.length) return null;
+  const out = {};
+  if (ref) out.faceSim = Math.max(...seen.map(f => faceSimilarity(ref, f)));
+  const head = faces.slice(0, Math.round(faces.length * 0.15)).filter(Boolean);
+  const tail = faces.slice(Math.round(faces.length * 0.75)).filter(Boolean);
+  if (head.length && tail.length >= 2) {
+    const start = meanFace(ref && faceSimilarity(ref, meanFace(head)) >= FACE_SIM_WARN ? [ref, ...head] : head);
+    const end = meanFace(tail);
+    out.faceKept = faceSimilarity(start, end);
+    if (out.faceKept < FACE_CHANGE_WARN) {
+      const i = faces.findIndex(f => f && faceSimilarity(f, end) > faceSimilarity(f, start));
+      out.changedAt = round(Math.max(0, i) * step, 1);
+    }
+  }
+  return out;
+}
+
 // Pure character reference path selector (outfit-specific ref falls back to character default ref).
 export function pickCharacterRefSpec(charInfo, { wear = '' } = {}) {
   if (!charInfo || typeof charInfo !== 'object') return null;
@@ -140,6 +175,7 @@ export function pickCharacterRefSpec(charInfo, { wear = '' } = {}) {
 }
 
 // Pure deterministic evaluator for head/mid/tail/ref/prevTail visual patches + optional face similarity
+// (faceSim against the reference, faceKept from start to end, both from compareTakeFaces)
 // and optional appearanceShift (the result of findAppearanceShift in appearance-shift.js).
 export function evaluateIdentityPatches({
   headPatch = null,
@@ -149,6 +185,8 @@ export function evaluateIdentityPatches({
   prevTailPatch = null,
   refName = null,
   faceSim = null,
+  faceKept = null,
+  faceChangedAt = null,
   appearanceShift = null,
   thresholds = {}
 } = {}) {
@@ -168,10 +206,18 @@ export function evaluateIdentityPatches({
   const seamDrift = prevTailPatch && headPatch ? visualDrift(prevTailPatch, headPatch) : null;
 
   const issues = [];
-  if (appearanceShift?.changed) {
+  const sameFace = faceKept != null && faceChangedAt == null;
+  if (faceChangedAt != null) {
     issues.push({
       code: 'IDENTITY_DRIFT',
-      msg: `约 ${appearanceShift.at.toFixed(1)}s 处人物外观突变（头部 ${appearanceShift.head}，身体 ${appearanceShift.body}），可能中途换了人、发型或服装，请看联系表`
+      msg: `约 ${faceChangedAt.toFixed(1)}s 起脸像是换了一个人（开头与结尾的脸相似度 ${faceKept}），请对比前后画面，确认后重拍或只留前半段`
+    });
+  } else if (appearanceShift?.changed) {
+    issues.push({
+      code: 'IDENTITY_DRIFT',
+      msg: `约 ${appearanceShift.at.toFixed(1)}s 处人物外观突变（头部 ${appearanceShift.head}，身体 ${appearanceShift.body}），${sameFace
+        ? '比对过脸仍是同一人，可能是发型、服装或光线变了'
+        : '可能中途换了人、发型或服装'}，请看联系表`
     });
   } else if (intraDrift != null && intraDrift >= intraWarn) {
     issues.push({
@@ -200,10 +246,12 @@ export function evaluateIdentityPatches({
 
   const identity = {};
   if (intraDrift != null) identity.intraDrift = intraDrift;
-  if (appearanceShift?.changed) identity.shiftAt = appearanceShift.at;
+  if (faceChangedAt != null) identity.shiftAt = faceChangedAt;
+  else if (appearanceShift?.changed) identity.shiftAt = appearanceShift.at;
   if (refDrift != null) identity.refDrift = refDrift;
   if (seamDrift != null) identity.seamDrift = seamDrift;
   if (faceSim != null) identity.faceSim = faceSim;
+  if (faceKept != null) identity.faceKept = faceKept;
   if (refName) identity.ref = refName;
 
   return {

@@ -1,15 +1,14 @@
 // Zero-dependency character consistency & continuity checks (L1 pixel/chroma drift, seam check,
 // cast-ref resolution, per-character cast_sheet, and optional local face-embedding bridge).
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { findAppearanceShift, SHIFT_FPS, SHIFT_SIDE } from './appearance-shift.js';
 import { cachedJson, fileFingerprint } from './cache.js';
-import { killOnCancel } from './cancel.js';
+import { findFaceBridge, readTakeFaces, runFaceBridge } from './face.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import {
   PATCH_SIDE,
+  compareTakeFaces,
   computeVisualPatch,
   evaluateIdentityPatches,
   pickCharacterRefSpec,
@@ -18,6 +17,7 @@ import {
 import { assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { findTakes, loadShots } from './takes.js';
 
+export { findFaceBridge, runFaceBridge } from './face.js';
 export { computeVisualPatch, evaluateIdentityPatches, pickCharacterRefSpec, visualDrift } from './identity-core.js';
 
 const round = (x, d = 3) => Number(Number(x).toFixed(d));
@@ -60,48 +60,6 @@ async function sampleShift(file) {
   } catch {
     return null;
   }
-}
-
-// Optional zero-dependency local face-check bridge (same pattern as Kokoro / Whisper; never auto-installed).
-export function findFaceBridge({ env = process.env, platform = process.platform, homeDir = os.homedir() } = {}) {
-  const rawCmd = String(env.OB_NANO_FACE_CMD || '').trim();
-  if (rawCmd) {
-    const resolved = path.resolve(rawCmd);
-    if (fs.existsSync(resolved)) return { kind: 'cmd', bin: resolved, args: [] };
-  }
-  const faceRoot = path.join(homeDir, '.ob-nano', 'face');
-  const script = path.join(faceRoot, 'check.py');
-  const pyFromEnv = String(env.OB_NANO_FACE_PYTHON || '').trim();
-  const pyCandidate = pyFromEnv
-    ? path.resolve(pyFromEnv)
-    : (platform === 'win32'
-      ? path.join(faceRoot, 'Scripts', 'python.exe')
-      : path.join(faceRoot, 'bin', 'python3'));
-  if (fs.existsSync(script) && fs.existsSync(pyCandidate)) {
-    return { kind: 'python', bin: pyCandidate, args: [script] };
-  }
-  return null;
-}
-
-export function runFaceBridge(bridge, refPath, probePath, { timeoutMs = 30_000 } = {}) {
-  if (!bridge || !refPath || !probePath) return Promise.resolve(null);
-  return new Promise(resolve => {
-    const argv = [...bridge.args, '--ref', refPath, '--probe', probePath];
-    killOnCancel(execFile(bridge.bin, argv, { timeout: timeoutMs, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
-      if (err) return resolve(null);
-      try {
-        const parsed = JSON.parse(String(stdout || '').trim());
-        const sim = Number(parsed?.similarity);
-        if (!Number.isFinite(sim)) return resolve(null);
-        resolve({
-          similarity: round(Math.max(0, Math.min(1, sim)), 3),
-          ...(Number.isFinite(Number(parsed.faces)) ? { faces: Number(parsed.faces) } : {})
-        });
-      } catch {
-        resolve(null);
-      }
-    }));
-  });
 }
 
 // Resolve cast.json automatically from explicit castPath, same dir as shots.json, or parent project dir.
@@ -193,8 +151,11 @@ export async function measureIdentity({
     prevTailPatch = computeVisualPatch(prevTailRgb);
   }
 
-  let faceSim = null;
-  if (bridge && refPath && fs.existsSync(refPath)) {
+  let face = null;
+  if (bridge?.kind === 'sface') {
+    const seen = hasPerson ? await readTakeFaces(bridge, file, { duration: dur, refPath }).catch(() => null) : null;
+    face = seen && compareTakeFaces(seen);
+  } else if (bridge && refPath && fs.existsSync(refPath)) {
     await withTempDir('facecheck', async dir => {
       const probeFrame = path.join(dir, 'mid.jpg');
       await runFfmpeg([
@@ -203,7 +164,7 @@ export async function measureIdentity({
       ], { step: 'face_probe_frame', timeoutMs: 25_000 }).catch(() => {}); // no frame, no comparison
       if (fs.existsSync(probeFrame)) {
         const res = await runFaceBridge(bridge, refPath, probeFrame);
-        if (res) faceSim = res.similarity;
+        if (res) face = { faceSim: res.similarity };
       }
     });
   }
@@ -215,7 +176,9 @@ export async function measureIdentity({
     refPatch: pRef,
     prevTailPatch,
     refName: refPath ? path.basename(refPath) : null,
-    faceSim,
+    faceSim: face?.faceSim,
+    faceKept: face?.faceKept,
+    faceChangedAt: face?.changedAt,
     appearanceShift
   });
 }
