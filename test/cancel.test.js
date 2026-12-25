@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readTakeQc, saveTakeQc } from '../src/cache.js';
-import { endChild, runCancellable } from '../src/cancel.js';
+import { endChild, killOnCancel, runCancellable } from '../src/cancel.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, runBinary, runFfmpeg } from '../src/ffmpeg.js';
 import { renderHtmlMotion } from '../src/html-motion.js';
 import { inspectBatch } from '../src/inspect.js';
@@ -153,8 +153,8 @@ test('Windows：取消和超时会连同启动器带起的程序一起结束', {
 test('结束子进程：Windows 结束整个进程树，失败时退回直接结束；其他系统直接结束', () => {
   const started = [];
   const run = (bin, args) => { const p = new EventEmitter(); started.push({ bin, args, p }); return p; };
-  const child = () => { const signals = []; return { pid: 42, signals, kill: s => signals.push(s) }; };
-  const win = { platform: 'win32', env: { SystemRoot: 'D:\\Win' }, run };
+  const child = () => { const signals = []; return Object.assign(new EventEmitter(), { pid: 42, signals, kill: s => signals.push(s) }); };
+  const win = { platform: 'win32', env: { SystemRoot: 'D:\\Win' }, run, letGoMs: 1 };
 
   const done = child();
   endChild(done, 'SIGKILL', win);
@@ -173,6 +173,33 @@ test('结束子进程：Windows 结束整个进程树，失败时退回直接结
   endChild(posix, 'SIGTERM', { platform: 'linux', run });
   assert.deepEqual(posix.signals, ['SIGTERM']);
   assert.equal(started.length, 3);
+});
+
+test('结束子进程：Windows 上刚启动的先等启动器带起真正的程序，仍有漏网时放开管道，不让调用一直等', async () => {
+  const started = [];
+  const run = () => { const p = new EventEmitter(); started.push(Date.now()); setImmediate(() => p.emit('close', 0)); return p; };
+  const pipe = () => ({ closed: false, destroy() { this.closed = true; } });
+  const child = () => Object.assign(new EventEmitter(), { pid: 42, stdio: [null, pipe(), pipe()], kill() {} });
+  const win = { platform: 'win32', env: {}, run, launchMs: 120, letGoMs: 60 };
+
+  const fresh = killOnCancel(child());
+  const at = Date.now();
+  endChild(fresh, 'SIGKILL', win);
+  assert.equal(started.length, 0);
+  await until(() => started.length, '结束启动器', 5000);
+  assert.ok(started[0] - at >= 100, `只等了 ${started[0] - at} 毫秒`);
+  await until(() => fresh.stdio[1].closed && fresh.stdio[2].closed, '放开管道', 5000);
+
+  // It ended by itself before the wait was over, or closed in time: nothing is left to do.
+  const gone = killOnCancel(child());
+  endChild(gone, 'SIGKILL', win);
+  gone.emit('close', 0);
+  const quick = child();
+  endChild(quick, 'SIGKILL', win);
+  quick.emit('close', null);
+  await sleep(250);
+  assert.equal(started.length, 2);
+  assert.ok(!gone.stdio[1].closed && !quick.stdio[1].closed);
 });
 
 test('取消不会留下错误结论：编码器、滤镜与质检结果都不受影响', async t => {
