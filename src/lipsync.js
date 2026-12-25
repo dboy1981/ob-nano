@@ -10,10 +10,13 @@ import {
   LIPSYNC_AUDIO_SR,
   LIPSYNC_ENV_RATE,
   LIPSYNC_ROI_SIDE,
+  MOUTH_MAX_SEC,
   buildLipSyncMotionFilter,
   computeAudioEnvelopeFromF32,
   computeFaceMotionEnvelopeFromGray,
-  evaluateLipSyncEnvelopes
+  evaluateLipSyncEnvelopes,
+  findMouthMotion,
+  mouthGrid
 } from './lipsync-core.js';
 
 export {
@@ -51,15 +54,28 @@ export async function extractFaceMotionEnvelope(file, { rate = LIPSYNC_ENV_RATE 
   return computeFaceMotionEnvelopeFromGray(stdout, { side: LIPSYNC_ROI_SIDE });
 }
 
-export async function analyzeLipSync(file, { hasAudio = true, smallFace = false } = {}) {
+async function extractMouthMotion(file, size, audioEnv) {
+  const grid = mouthGrid(size);
+  if (!grid) return undefined;
+  const { stdout } = await runFfmpeg([
+    '-nostdin', '-v', 'error', '-threads', '1',
+    '-t', String(MOUTH_MAX_SEC), '-i', file, '-an', '-map', '0:v:0',
+    '-vf', grid.filter, '-f', 'rawvideo', '-'
+  ], { step: 'lipsync_mouth', timeoutMs: 45_000 });
+  return findMouthMotion(stdout, grid, audioEnv);
+}
+
+// size: upright picture { width, height }; without it the mouth is not looked for.
+export async function analyzeLipSync(file, { hasAudio = true, smallFace = false, size = null } = {}) {
   if (!hasAudio) return { lipSync: null, issues: [] };
   try {
-    return await cachedJson(path.dirname(file), 'analysis', { kind: 'lipsync', v: 1, file: fileFingerprint(file), smallFace }, async () => {
+    return await cachedJson(path.dirname(file), 'analysis', { kind: 'lipsync', v: 2, file: fileFingerprint(file), smallFace }, async () => {
       const [audioEnv, motionEnv] = await Promise.all([
         extractAudioEnvelope(file),
         extractFaceMotionEnvelope(file)
       ]);
-      return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace });
+      const mouth = size ? await extractMouthMotion(file, size, audioEnv) : undefined;
+      return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { smallFace, mouth });
     });
   } catch {
     return { lipSync: null, issues: [] };

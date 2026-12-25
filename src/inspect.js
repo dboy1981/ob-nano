@@ -489,7 +489,7 @@ async function inspectOne(item, input) {
   issues.push(...idCheck.issues);
 
   const lsCheck = usable && info.audio && (item.expectedLine || input.lipSync === true)
-    ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace })
+    ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace, size: info.video })
     : { lipSync: null, issues: [] };
   issues.push(...lsCheck.issues);
   if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
