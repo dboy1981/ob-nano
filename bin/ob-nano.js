@@ -16,6 +16,7 @@ import { buildHostConfig, parseRoots, runHostDoctor, setupHostConfig } from '../
 import { NanoError, need, readJsonFile, resolveSafePath, stripBom } from '../src/security.js';
 import { callTool, handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
+import { TOOLS } from '../src/tool-defs.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, runWiki } from '../src/wiki.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -59,6 +60,7 @@ function usage() {
 
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
+  ob-nano help [tool]                            List the tools, or explain one tool and its parameters
   ob-nano call <tool> <args.json|-> [--finish]    Run one tool; - reads the JSON from stdin (finish: foreground render without segment yields)
   ob-nano budget <budget.json>                   Read run counters and host-supplied usage
   ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
@@ -69,6 +71,18 @@ Usage:
   ob-nano host doctor                            Verify runtime, tools, wiki & schema budget
   ob-nano wiki <index|search|read|write|forget|lint|productions> [--category ...] [--slug ...] [--query ...] [--scan <dir>] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
   ob-nano --version                              Print version`);
+}
+
+// What an MCP client learns from tools/list, for agents that only have the command line.
+function describeTool(name) {
+  const tool = TOOLS.find(t => t.name === name);
+  need(tool, `未知工具：${name}（可用：${TOOLS.map(t => t.name).join(', ')}）`);
+  const { properties, required = [] } = tool.inputSchema;
+  const lines = Object.entries(properties).map(([key, p]) => {
+    const type = p.enum ? p.enum.join(' | ') : p.type === 'array' && p.items?.type ? `${p.items.type}[]` : p.type || 'any';
+    return `  ${key}${required.includes(key) ? ' (required)' : ''}: ${type}${p.description ? ` — ${p.description}` : ''}`;
+  });
+  return `${tool.name} — ${tool.title}\n${tool.description}\n\nJSON arguments:\n${lines.join('\n')}`;
 }
 
 async function main() {
@@ -86,7 +100,11 @@ async function main() {
   }
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
-    usage();
+    if (argv[1]) console.log(describeTool(argv[1]));
+    else {
+      usage();
+      console.log(`\nTools:\n${TOOLS.map(t => `  ${t.name.padEnd(11)} ${t.title}`).join('\n')}`);
+    }
     return;
   }
 
@@ -107,6 +125,10 @@ async function main() {
   if (cmd === 'call') {
     const [, tool, file, flag] = argv;
     const finish = flag === '--finish';
+    if (file === '--help' || file === '-h') {
+      console.log(describeTool(tool));
+      return;
+    }
     need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json|-> [--finish]（- 表示从标准输入读取）');
     const args = file === '-' ? await readJsonStdin() : readJsonFile(resolveSafePath(file, { mustExist: true }));
     need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');

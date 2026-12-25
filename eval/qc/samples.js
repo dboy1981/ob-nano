@@ -77,7 +77,7 @@ async function makeBases(dir, footage, names = Object.keys(SYNTHETIC)) {
   return bases;
 }
 
-function damage(kind, from, to) {
+export function damage(kind, from, to) {
   const data = fs.readFileSync(from);
   if (kind === 'truncate') return fs.writeFileSync(to, data.subarray(0, Math.floor(data.length * 0.55)));
   const at = Math.floor(data.length * 0.5);

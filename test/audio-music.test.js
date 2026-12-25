@@ -166,6 +166,7 @@ test('TTS 引擎选择：voice 命名决定引擎，Kokoro 未配置时给出指
   assert.equal(pickTtsEngine({}, all), 'kokoro');
   assert.equal(pickTtsEngine({ voice: 'zh-CN-XiaoxiaoNeural' }, all), 'edge-tts');
   assert.equal(pickTtsEngine({ voice: 'Tingting' }, { say: '/usr/bin/say' }), 'macos-say');
+  assert.equal(pickTtsEngine({ voice: 'Tingting' }, all), 'macos-say');
   assert.equal(pickTtsEngine({}, { edgeTts: '/e' }), 'edge-tts');
   assert.equal(pickTtsEngine({ engine: 'macos-say' }, all), 'macos-say');
   assert.throws(() => pickTtsEngine({ voice: 'zm_yunxi' }, { edgeTts: '/e' }), err => err.code === 'TOOL_MISSING' && /OB_NANO_KOKORO_PYTHON/.test(err.message));

@@ -67,6 +67,12 @@ Use `-` instead of a file to pipe the JSON in. Windows PowerShell 5.1 garbles no
 echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call ob_render -
 ```
 
+See what a tool accepts with `help <tool>`:
+
+```sh
+node bin/ob-nano.js help ob_render
+```
+
 This fixed sequence checks entire sources and trims black or frozen heads and tails, never into speech. After checking a temporary copy, the renderer applies the trim in memory and preserves the originals and timeline. It leaves the decision to you when a clip is locked, retimed, has a transition, overlays, or its own `trim` or `audio`, when the timeline has texts, sound effects or music, or when more than half of the clip would go. It also stops when a dub is longer than its picture and would be cut off. If any clip needs attention, rendering stops with `phase:"review"`: `checks` marks every such clip with `blocked`, and `suggestedOps` holds the edits to pass to `ops` before calling again. Omit `pipeline` to render an already checked timeline directly.
 
 Resume only on `pending:true`, which `ob_inspect` and `ob_render` return after about 80 seconds of work. A host with a fixed call limit can state it in `OB_CALL_LIMIT_SEC`; then `finish:true` returns in time as well (both plugins do this). When the host cancels a call (`notifications/cancelled`) or stops the server, the running FFmpeg stops too. Finished render segments are kept, so calling again continues. Resuming reuses the check results and the rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.

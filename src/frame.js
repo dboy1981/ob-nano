@@ -76,6 +76,11 @@ function parseAspect(value) {
   return w / h;
 }
 
+const outPath = input => {
+  need(input.out, `${input.mode} 模式需要 out：输出文件路径`);
+  return resolveSafePath(input.out);
+};
+
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
   const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats', 'cast_sheet'];
@@ -91,7 +96,7 @@ export async function extractFrame(input = {}) {
 
   if (mode === 'tail') {
     need(info.video, 'tail 模式需要包含视频轨的输入文件');
-    const out = resolveSafePath(input.out);
+    const out = outPath(input);
     assertDistinctOutput(out, [src]);
     const dur = Math.max(0, info.video.duration ?? info.duration ?? 0);
     // Avoid last-millisecond black/empty frame by stepping back slightly when duration permits.
@@ -134,7 +139,7 @@ export async function extractFrame(input = {}) {
       need(input.outPaths.length === times.length, 'outPaths 数量须与 times 一致');
       for (const p of input.outPaths) outPaths.push(resolveSafePath(p));
     } else {
-      const baseOut = resolveSafePath(input.out);
+      const baseOut = outPath(input);
       if (times.length === 1) {
         outPaths.push(baseOut);
       } else {
@@ -167,7 +172,7 @@ export async function extractFrame(input = {}) {
 
   if (mode === 'extract_audio') {
     need(info.audio, '输入文件不包含音轨，无法抽取音色/音频');
-    const out = resolveSafePath(input.out);
+    const out = outPath(input);
     assertDistinctOutput(out, [src]);
     const dur = info.audio.duration ?? info.duration ?? 0;
     let start = 0;
@@ -223,7 +228,7 @@ export async function extractFrame(input = {}) {
       need(rawOutPaths.length <= total, `outPaths 数量（${rawOutPaths.length}）超过宫格总数（${total}）`);
       outPaths = rawOutPaths.map(p => resolveSafePath(p));
     } else {
-      const baseOut = resolveSafePath(input.out);
+      const baseOut = outPath(input);
       const ext = path.extname(baseOut) || '.png';
       const stem = baseOut.slice(0, baseOut.length - ext.length);
       outPaths = Array.from({ length: total }, (_, i) => `${stem}_${String(i + 1).padStart(2, '0')}${ext}`);
@@ -267,7 +272,7 @@ export async function extractFrame(input = {}) {
   if (mode === 'pair') {
     need(input.compareSrc, 'pair 模式必须提供 compareSrc');
     const compareSrc = resolveSafePath(input.compareSrc, { mustExist: true });
-    const out = resolveSafePath(input.out);
+    const out = outPath(input);
     assertDistinctOutput(out, [src, compareSrc]);
     const compInfo = await probeMedia(compareSrc);
     const timeA = input.times?.[0] ?? Math.max(0, (info.duration || 0) * 0.5);
@@ -297,7 +302,7 @@ export async function extractFrame(input = {}) {
   }
 
   // mode === 'seam': cut boundary micro-clip + raw RGB pixel continuity check.
-  const out = resolveSafePath(input.out);
+  const out = outPath(input);
   const compareSrc = input.compareSrc ? resolveSafePath(input.compareSrc, { mustExist: true }) : null;
   assertDistinctOutput(out, [src, compareSrc]);
 

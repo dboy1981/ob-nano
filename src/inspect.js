@@ -114,9 +114,14 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     if (err.details?.exitCode == null) throw err; // not the file's fault: timed out, killed or not started
     decodeError = err.message;
   }
-  if (!decodeError && DAMAGED.test(stderr)) decodeError = '画面数据损坏，播放时会花屏，请重新下载或导出';
 
   const { samples, still } = grid.finish(dur);
+  if (decodeError) {
+    const at = samples.length / fps;
+    const why = at >= 0.5 ? `约 ${at.toFixed(1)} 秒后解不出画面` : '画面解不出来';
+    decodeError = `文件损坏，${why}，请重新下载或导出`;
+  }
+  if (!decodeError && DAMAGED.test(stderr)) decodeError = '画面数据损坏，播放时会花屏，请重新下载或导出';
   const { pauses, gaps } = splitSilences(stderr, dur);
   const blackIntervals = parseIntervals(stderr, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
 
@@ -532,10 +537,11 @@ async function inspectOne(item, input) {
 // deadline: when to stop starting new files. What is done is remembered, so the next call only does the rest.
 export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
   const rawInputs = Array.isArray(input.inputs) ? input.inputs : (input.path ? [{ id: input.id || 'item1', path: input.path, expectedDuration: input.expectedDuration, expectedLine: input.expectedLine }] : []);
-  need(rawInputs.length > 0 && rawInputs.length <= 24, 'inputs 须包含 1–24 个媒体文件路径');
+  need(rawInputs.length > 0 && rawInputs.length <= 24, '请用 path 指定一个文件，或用 inputs 指定 1–24 个，例如 {"inputs":[{"path":"takes/s1.mp4"}]}');
 
-  const resolvedInputs = rawInputs.map((item, idx) => {
-    need(item && typeof item.path === 'string', `inputs[${idx}].path 必填`);
+  const resolvedInputs = rawInputs.map((entry, idx) => {
+    const item = typeof entry === 'string' ? { path: entry } : entry;
+    need(item && typeof item.path === 'string', `inputs[${idx}] 须为文件路径或 {"path":"takes/s1.mp4"}`);
     return {
       id: String(item.id || `item_${idx + 1}`),
       rawPath: item.path,

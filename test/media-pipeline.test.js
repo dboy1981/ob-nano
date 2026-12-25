@@ -140,6 +140,7 @@ test('全媒体流水线端到端闭环（含空格目录路径）：ob_env / ob
 
   // 4) ob_fix: refuses overwriting src; trim + speed + splice with audioMaster
   await assert.rejects(() => fixClip({ src: clipA, out: clipA, trim: [0, 1] }), err => err.code === 'INVALID');
+  await assert.rejects(() => fixClip({ src: clipA, out: tailPng.replace(/png$/, 'mp4'), trim: { start: 0, end: 1 } }), /trim 须为/);
 
   const fixedClip = path.join(dir, 'fixed_a.mp4');
   const fixedRes = await fixClip({ src: clipA, out: fixedClip, trim: [0.2, 1.8], speed: 1.1, colorRef: tailPng });

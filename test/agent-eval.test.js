@@ -1,0 +1,103 @@
+// The agent jobs can be done with OB-Nano alone, are judged correctly, and calls are counted for MCP and CLI alike.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { prepare, score } from '../eval/agent/run.js';
+import { runFfmpeg } from '../src/ffmpeg.js';
+import { callTool } from '../src/mcp-server.js';
+import { TOOLS } from '../src/tool-defs.js';
+
+const RECORD = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'eval', 'agent', 'record.js');
+// Stands in for a voice: 0.12 s of tone per character.
+const speak = async (text, file) => {
+  const seconds = text.length * 0.12;
+  await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-f', 'lavfi', '-i', `sine=f=300:r=48000:d=${seconds}`, file]);
+  return { file, seconds };
+};
+const output = { path: 'final.mp4', aspect: '9:16', resolution: '540p' };
+
+// What a good agent would do.
+const SOLVED = {
+  'talking-head': ({ spans }) => ({ timeline: { output, clips: [0, 1, 3, 4].map(i => ({ src: 'take.mp4', trim: spans[i], dialogue: `第 ${i} 句` })), subtitles: { mode: 'burn_in' } } }),
+  'short-drama': () => ({ timeline: { output, clips: Array.from({ length: 10 }, (_, i) => ({ src: `takes/s${i + 1}.mp4`, trim: [0, 2], dialogue: '' })) } }),
+  'bad-takes': () => ({ timeline: { output, clips: [1, 3, 4, 6, 8].map(i => ({ src: `takes/s${i}.mp4`, dialogue: '' })) }, files: { 'retake.json': ['s2', 's5', 's7'] } }),
+  'one-shot': () => ({ ops: [{ op: 'set', clip: 7, src: 'takes/s7b.mp4' }] }),
+  'changed-by-others': () => ({ ops: [{ op: 'remove', clip: 4 }] }),
+  export: () => ({ timeline: { output: { ...output, exportNle: 'otio' }, audio: { bgm: { src: 'music.m4a' } },
+    clips: ['a', 'b', 'c'].map((n, i) => ({ src: `takes/${n}.mp4`, dialogue: '', ...(i && { transitionIn: { type: 'dissolve', duration: 0.5 } }) })) } }),
+  vertical: () => ({ timeline: { output: { ...output, fit: 'blur' }, clips: [{ src: 'wide.mp4', dialogue: '竖屏视频更适合在手机上观看' }], subtitles: { mode: 'burn_in' } } })
+};
+
+test('Agent 任务集：没做时不合格，用工具做完后合格，原素材被动过会被发现', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 任务 '));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const jobs = await prepare(root, { size: 180, speak });
+  assert.equal(jobs.length, 8);
+  assert.match(jobs.find(j => j.id === 'resume').prompt, /handoff-/);
+  assert.ok((await score(root)).every(r => !r.passed && r.failures.length), '没做的任务不能合格');
+
+  for (const { id, dir } of jobs) {
+    if (!SOLVED[id]) continue; // the title needs Chrome
+    const { facts } = JSON.parse(fs.readFileSync(path.join(root, 'private', `${id}.json`), 'utf8'));
+    const { timeline, files = {}, ops } = SOLVED[id](facts);
+    const timelinePath = path.join(dir, 'timeline.json');
+    if (timeline) fs.writeFileSync(timelinePath, JSON.stringify(timeline));
+    for (const [name, value] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
+    if (ops) await callTool('ob_render', { timelinePath, ops });
+    const film = await callTool('ob_render', { timelinePath, finish: true });
+    assert.equal(film.done, true, id);
+    if (id === 'export') assert.match(film.qcWarnings.join('\n'), /otio 工程只有镜头和剪切点，没有带上转场、配乐/);
+  }
+  const rows = await score(root);
+  assert.deepEqual(rows.filter(r => !r.passed).map(r => r.id), ['resume'], JSON.stringify(rows.flatMap(r => r.failures)));
+
+  fs.appendFileSync(path.join(jobs.find(j => j.id === 'export').dir, 'takes', 'a.mp4'), 'x');
+  assert.deepEqual((await score(root)).find(r => r.id === 'export').failures, ['原素材没被改动']);
+});
+
+test('调用记录：标准 MCP 与命令行记法一致，重复和失败的调用都算进去', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 记录 '));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const [job] = await prepare(root, { only: ['export'], size: 180 });
+  const log = job.command[2];
+  const env = { ...process.env, ...job.env };
+  const good = { mode: 'scenes', src: path.join(job.dir, 'takes', 'a.mp4') };
+  const cli = args => spawnSync(process.execPath, [RECORD, log, 'call', 'ob_frame', '-'], { cwd: job.dir, env, input: JSON.stringify(args), encoding: 'utf8' });
+  assert.equal(cli(good).status, 0);
+  const failed = cli({ mode: 'scenes', src: 'no.mp4' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /NOT_FOUND/);
+  const call = (id, args) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'ob_frame', arguments: args } }) + '\n';
+  const mcp = spawnSync(process.execPath, [RECORD, log, 'mcp'], { cwd: job.dir, env, input: call(1, good) + call(2, { mode: 'scenes', src: 'no.mp4' }), encoding: 'utf8' });
+  assert.equal(mcp.stdout.trim().split('\n').length, 2, mcp.stderr);
+
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(calls.map(c => Boolean(c.error)), [false, true, false, true]);
+  assert.equal(calls[0].args, calls[2].args);
+  const [row] = await score(root);
+  assert.deepEqual([row.calls, row.failedCalls, row.repeated], [4, 2, 2]);
+});
+
+test('只有命令行时也查得到参数；写法不对时说清楚该怎么写', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 帮助 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.resolve(path.dirname(RECORD), '..', '..', 'bin', 'ob-nano.js');
+  const run = (args, input) => spawnSync(process.execPath, ['--no-warnings', bin, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, OB_ROOTS: dir }, input });
+  for (const { name, inputSchema } of TOOLS) {
+    const { stdout, status } = run(['help', name]);
+    assert.equal(status, 0);
+    for (const key of Object.keys(inputSchema.properties)) assert.ok(stdout.includes(`\n  ${key}`), `${name}.${key}`);
+  }
+  assert.equal(run(['call', 'ob_fix', '--help']).stdout, run(['help', 'ob_fix']).stdout);
+  assert.match(run(['help']).stdout, /ob_frame +Extract frames/);
+  assert.match(run(['help', 'nope']).stderr, /未知工具：nope/);
+
+  fs.writeFileSync(path.join(dir, 'a.mp4'), 'x');
+  const fail = (tool, args) => run(['call', tool, '-'], JSON.stringify(args)).stderr;
+  assert.match(fail('ob_inspect', { src: 'a.mp4' }), /"inputs":\[\{"path"/);
+  assert.match(fail('ob_inspect', { inputs: [{ src: 'a.mp4' }] }), /inputs\[0\] 须为文件路径或/);
+});

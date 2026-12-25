@@ -86,7 +86,8 @@ export function pickTtsEngine(input, tools) {
   const wanted = input.engine && input.engine !== 'auto' ? input.engine
     : KOKORO_VOICE.test(input.voice || '') ? 'kokoro'
       : /^[a-z]{2,3}-[A-Z]{2,3}-/.test(input.voice || '') ? 'edge-tts'
-        : null;
+        : input.voice && tools.say ? 'macos-say' // any other name (Tingting) is a system voice
+          : null;
   const have = { kokoro: tools.kokoro, 'edge-tts': tools.edgeTts, 'macos-say': tools.say };
   if (wanted) {
     need(Object.hasOwn(have, wanted), `未知 TTS 引擎：${wanted}（可用：kokoro, edge-tts, macos-say）`);

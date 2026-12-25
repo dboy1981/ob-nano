@@ -184,8 +184,9 @@ export async function fixClip(input = {}) {
     need(dubInfo.audio, 'dub 文件不包含音轨');
   }
 
+  need(input.trim == null || (Array.isArray(input.trim) && input.trim.length === 2), 'trim 须为 [入点秒, 出点秒]，例如 [0.5, 3.2]');
   let trimRange = null;
-  if (Array.isArray(input.trim) && input.trim.length === 2) {
+  if (input.trim) {
     const s = Math.max(0, Number(input.trim[0]) || 0);
     const e = Math.min(dur, Number(input.trim[1]));
     need(Number.isFinite(e) && e > s + 0.05, 'trim 区间无效');

@@ -130,6 +130,7 @@ test('审片（标准 MCP stdio）：一个坏文件不影响其余，原样重�
   assert.deepEqual(first.items.map(i => [i.id, i.verdict]), [['a', 'ok'], ['broken', 'hard_fail']]);
   assert.deepEqual(codes(first.items[1]), ['DECODE_ERROR']);
   assert.ok(fs.existsSync(file('sheet.jpg')), '好素材照样有联络表');
+  assert.equal(inspect(['a.mp4']).items[0].verdict, 'ok', '直接写路径也可以');
 
   const saved = () => fs.readdirSync(file('.ob-cache/analysis')).sort();
   const before = saved();
