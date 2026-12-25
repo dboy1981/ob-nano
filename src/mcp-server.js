@@ -12,7 +12,7 @@ import { inspectBatch } from './inspect.js';
 import { expandShotInputs } from './takes.js';
 import { runRender } from './pipeline.js';
 import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
-import { readReport, reportResult } from './reports.js';
+import { listSections, readReport, reportResult } from './reports.js';
 import { reviewCut } from './cut-review.js';
 import { NanoError, need } from './security.js';
 import { synthesizeLocal } from './synth.js';
@@ -133,6 +133,15 @@ export async function callTool(name, args = {}) {
   return reply;
 }
 
+// Above this size a file-backed reply without detail becomes a summary with a report. 0 turns it off.
+// A long storyboard fills the context with prompts that are needed a few at a time; other tools only do it on request.
+function autoSummaryBytes(name) {
+  const text = String(process.env.OB_AUTO_SUMMARY_BYTES ?? '').trim();
+  const bytes = Number(text);
+  if (text && Number.isSafeInteger(bytes) && bytes >= 0) return bytes;
+  return name === 'ob_compile' ? 16384 : 0;
+}
+
 async function execute(name, args, capture) {
   const fn = HANDLERS[name];
   if (args.handoffPath !== undefined) {
@@ -160,10 +169,16 @@ async function execute(name, args, capture) {
   }
   let reply = reportResult(name, args, result);
   if (args.detail === undefined && !reply.pending) {
-    const cap = Number(process.env.OB_AUTO_SUMMARY_BYTES);
+    const cap = autoSummaryBytes(name);
+    const size = Buffer.byteLength(JSON.stringify(reply));
     const backed = name === 'ob_inspect' || Boolean(args.timelinePath || args.shotsPath);
-    if (backed && Number.isSafeInteger(cap) && cap > 0 && Buffer.byteLength(JSON.stringify(reply)) > cap) {
-      reply = reportResult(name, { ...args, detail: 'summary' }, result);
+    if (backed && cap && size > cap) {
+      const short = reportResult(name, { ...args, detail: 'summary' }, result);
+      // Without a saved report the rows would be lost, so the full reply stays.
+      if (short.reportPath) {
+        reply = { ...short, next: `Only counts: the full reply is ${size} bytes. Read the rows you need with ob_compile({reportPath, section, offset, limit (max 24)}), ` +
+          `errors and warnings first. Sections: ${listSections(result)}. detail:"full" returns everything.` };
+      }
     }
   }
   const finalReply = snapshot ? saveHandoff(snapshot, reply) : reply;

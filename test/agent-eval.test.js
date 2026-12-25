@@ -36,9 +36,27 @@ test('Agent 任务集：没做时不合格，用工具做完后合格，原素�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 任务 '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const jobs = await prepare(root, { size: 180, speak });
-  assert.equal(jobs.length, 8);
+  assert.equal(jobs.length, 9);
   assert.match(jobs.find(j => j.id === 'resume').prompt, /handoff-/);
   assert.ok((await score(root)).every(r => !r.passed && r.failures.length), '没做的任务不能合格');
+
+  // The long storyboard: read the counts, then page the report, as an agent has to.
+  const board = jobs.find(j => j.id === 'long-board').dir;
+  const paths = { shotsPath: path.join(board, 'shots.json'), castPath: path.join(board, 'cast.json') };
+  const { shots } = JSON.parse(fs.readFileSync(paths.shotsPath, 'utf8'));
+  delete shots[43].dependsOn;
+  shots[50].characters = ['林夏'];
+  fs.writeFileSync(paths.shotsPath, JSON.stringify({ shots }));
+  const { reportPath, compiled } = await callTool('ob_compile', paths);
+  assert.equal(compiled, undefined);
+  const prompts = {};
+  for (let offset = 0, more = true; more;) {
+    const page = await callTool('ob_compile', { reportPath, section: 'compiled', offset, limit: 24 });
+    for (const row of page.items) prompts[row.id] = row.videoPrompt;
+    ({ more } = page);
+    offset += page.items.length;
+  }
+  fs.writeFileSync(path.join(board, 'prompts.json'), JSON.stringify(prompts));
 
   for (const { id, dir } of jobs) {
     if (!SOLVED[id]) continue; // the title needs Chrome

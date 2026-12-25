@@ -57,6 +57,10 @@ export function readReport({ reportPath, section, id, offset = 0, limit = 1 }) {
   return { section, total: rows.length, offset, items, more: offset + items.length < rows.length };
 }
 
+// Lists of a result that can be paged, with their lengths: "errors 2, compiled 60".
+export const listSections = data => Object.keys(data).filter(key => SECTIONS.has(key) && Array.isArray(data[key]) && data[key].length)
+  .map(key => `${key} ${data[key].length}`).join(', ');
+
 function summarize(data, tool) {
   if (tool === 'ob_frame') {
     const { mode, ok, sheetPath, out, cutCount, duration, searched } = data;

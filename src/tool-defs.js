@@ -102,16 +102,16 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_compile',
     title: 'Compile storyboard or review cut',
-    description: 'Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no video model and never changes its inputs. Pass one of these:\n' +
+    description: 'Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no model, never changes inputs. Pass one of these:\n' +
       '- shots or shotsPath: checks them and returns prompts, warnings and waves (shots to generate in parallel). Use before generating footage.\n' +
-      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect of the clips with Whisper.\n' +
-      '- reportPath + section: reads rows from a report saved by any tool.\n' +
+      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect with Whisper.\n' +
+      '- reportPath + section: reads rows from a saved report. Long results from files return counts + reportPath.\n' +
       '- handoffPath alone resumes earlier work; budgetPath alone returns usage totals.\n' +
-      'To check raw clips use ob_inspect; to edit or export use ob_render. Reports and caches go to .ob-cache.',
+      'Raw clips: ob_inspect. Edit or export: ob_render. Reports and caches go to .ob-cache.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath, detail, maxBytes, brief,
+        budgetPath, detail: { ...detail, description: detail.description.replace('(default)', '(default to 16 KB)') }, maxBytes, brief,
         reportPath: str('Report to read, from an earlier reply'),
         handoffPath: str('Handoff file to resume; pass no other argument'),
         section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings, scenes, matches...'),
