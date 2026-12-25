@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { discoverBudgetPath, openBudget } from './budget.js';
 import { checkCompact, compactPage, compactResult, DEFAULT_BYTES, fitReply } from './compact.js';
 import { compileStoryboard } from './compile.js';
-import { inspectEnv } from './ffmpeg.js';
+import { callBudgetMs, inspectEnv } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { extractFrame } from './frame.js';
 import { inspectBatch } from './inspect.js';
@@ -31,7 +31,7 @@ const HANDLERS = {
   ob_env: () => inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() }),
   ob_wiki: args => runWiki(args),
   ob_compile: args => (args.timelinePath || args.timeline ? reviewCut(args) : compileStoryboard(args)),
-  ob_inspect: args => inspectBatch(args),
+  ob_inspect: args => inspectBatch(args, { deadline: Date.now() + callBudgetMs({ knob: 'OB_INSPECT_BUDGET_SEC' }) }),
   ob_frame: args => extractFrame(args),
   ob_fix: args => fixClip(args),
   ob_synth: args => synthesizeLocal(args),

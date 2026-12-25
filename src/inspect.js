@@ -518,7 +518,8 @@ async function inspectOne(item, input) {
   };
 }
 
-export async function inspectBatch(input = {}) {
+// deadline: when to stop starting new files. What is done is remembered, so the next call only does the rest.
+export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
   const rawInputs = Array.isArray(input.inputs) ? input.inputs : (input.path ? [{ id: input.id || 'item1', path: input.path, expectedDuration: input.expectedDuration, expectedLine: input.expectedLine }] : []);
   need(rawInputs.length > 0 && rawInputs.length <= 24, 'inputs 须包含 1–24 个媒体文件路径');
 
@@ -545,7 +546,25 @@ export async function inspectBatch(input = {}) {
   const outSheet = input.contactSheetOut ? resolveSafePath(input.contactSheetOut) : null;
   if (outSheet) assertDistinctOutput(outSheet, resolvedInputs.map(i => i.absPath));
 
-  const inspected = await mapConcurrent(resolvedInputs, 4, item => inspectOne(item, input).catch(err => unreadable(item, err)));
+  let fresh = 0;
+  const inspected = await mapConcurrent(resolvedInputs, 4, async item => {
+    // At least one file that was not checked before, so repeated calls always get further.
+    if (fresh && Date.now() > deadline) return null;
+    const known = readTakeQc(item.absPath);
+    const result = await inspectOne(item, input).catch(err => unreadable(item, err));
+    if (!known) fresh++;
+    return result;
+  });
+  const unfinished = resolvedInputs.filter((_, i) => !inspected[i]).map(item => item.id);
+  if (unfinished.length) {
+    // No verdicts yet: part of a batch must not be taken for all of it.
+    return {
+      pending: true,
+      progress: { filesDone: inspected.length - unfinished.length, filesTotal: inspected.length },
+      unfinished,
+      next: 'Call ob_inspect again with the same arguments to continue; finished checks are reused.'
+    };
+  }
 
   const contactSheet = outSheet ? await buildContactSheet(inspected, outSheet, input) : null;
 

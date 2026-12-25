@@ -3,6 +3,9 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+// Cindy drops a call after 120 seconds (timeoutMs in main.js) without telling the server.
+process.env.OB_CALL_LIMIT_SEC ??= '120';
+
 const runtime = path.join(__dirname, 'ob-nano');
 const load = rel => import(pathToFileURL(path.join(runtime, rel)).href);
 

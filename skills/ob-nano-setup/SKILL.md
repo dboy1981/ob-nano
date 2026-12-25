@@ -43,7 +43,7 @@ Do not run `npm install`; there are no runtime dependencies.
 node <OB_DIR>/bin/ob-nano.js host doctor
 ```
 
-It prints JSON and exits non-zero when not ready. `"ok": true` means ready. Otherwise read `media.ffmpeg` / `media.ffprobe` and go back to step 1. A `media.hwEncoder` of `libx264` is a normal software fallback, not an error.
+It prints JSON and exits non-zero when not ready. `connected` lists the clients already set up and the folders each may use. `"ok": true` means ready. Otherwise read `media.ffmpeg` / `media.ffprobe` and go back to step 1. A `media.hwEncoder` of `libx264` is a normal software fallback, not an error.
 
 ## 4. Connect to the agent
 
@@ -62,6 +62,8 @@ Connect the client that is running you unless the user names another one.
 - `host setup` copies an existing config to `<file>.bak-<timestamp>` first, then replaces only the `ob-nano` entry. Tell the user the backup path it reports. If it says the file is not valid JSON, stop and show the error instead of hand-editing.
 - `host config <client>` prints the same snippet without writing anything, for users who want to review first.
 - To keep the memory wiki somewhere other than `~/.ob-nano/wiki`, append `--wiki-dir <path>` to `host config` / `host setup`.
+- By default OB-Nano can read and write files anywhere the user can. To limit it to certain folders, append `--roots "<folder>"` (several folders: separate with `:` on macOS/Linux, `;` on Windows). Offer this when the agent runs unattended or handles footage from others. Include every folder that holds footage, music or output; anything else fails with `FORBIDDEN`. Running `host setup` again keeps this limit and other settings of the entry; to lift it, delete `OB_ROOTS` from the config file. With `claude mcp add`, pass `--env OB_ROOTS=<folders>` instead. `ob_env` shows the active limit as `roots` (`null` = no limit).
+- If the client drops tool calls after a fixed time, set `OB_CALL_LIMIT_SEC` to that many seconds in the entry's `env`: long checks and renders then return `pending: true` in time instead of being lost.
 - The config calls `node` by name. GUI apps (Claude Desktop, Cursor, Antigravity) started from the Dock or Start menu may not see a Node.js installed through nvm or Homebrew. If the server fails to start there, replace `"command": "node"` with the absolute path from `command -v node` (Windows: `(Get-Command node).Source`).
 - Never put API keys or tokens into the MCP config. OB-Nano needs none.
 

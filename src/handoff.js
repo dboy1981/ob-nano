@@ -88,7 +88,7 @@ function outputStamp(entry) {
 function outputStamps(summary) {
   const outputs = [summary.contactSheet];
   if (summary.done) outputs.push(summary.outputPath, summary.srtPath, summary.nlePath);
-  if (summary.pending) {
+  if (summary.pending && summary.outputPath) {
     const out = resolveSafePath(summary.outputPath);
     if (fs.existsSync(out)) outputs.push(out);
   }
@@ -118,7 +118,7 @@ export function saveHandoff(snapshot, summary) {
 
 function nextStep(stage, summary) {
   if (summary.phase === 'review') return 'review_blocked_clip';
-  if (summary.pending) return 'continue_render';
+  if (summary.pending) return stage === 'inspection' ? 'continue_inspection' : 'continue_render';
   if (summary.ok === false) return 'review_errors';
   if (summary.qcWarnings || summary.warnings) return 'review_warnings';
   if (stage === 'inspection') {

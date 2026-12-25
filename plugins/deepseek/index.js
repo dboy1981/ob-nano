@@ -9,7 +9,7 @@ export function apply(ctx) {
     transport: 'stdio',
     command: process.execPath,
     args: ['--no-warnings', fileURLToPath(new URL('../../bin/ob-nano.js', import.meta.url)), 'mcp'],
-    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+    env: { ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}), OB_CALL_LIMIT_SEC: '300' },
     toolCallTimeoutMs: 300_000
   });
 }

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCancellable, stopOnSignals } from '../src/cancel.js';
 import { inspectEnv } from '../src/ffmpeg.js';
-import { buildHostConfig, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
+import { buildHostConfig, parseRoots, runHostDoctor, setupHostConfig } from '../src/host-cli.js';
 import { NanoError, need, readJsonFile, resolveSafePath, stripBom } from '../src/security.js';
 import { callTool, handleRpcMessage } from '../src/mcp-server.js';
 import { attachStdioTransport } from '../src/stdio.js';
@@ -64,7 +64,8 @@ Usage:
   ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
   ob-nano host config <client>                   Print MCP client config
-  ob-nano host setup <client> [--file <path>]    Merge MCP config safely with backup
+  ob-nano host setup <client> [--file <path>] [--roots <dirs>]
+                                                 Merge MCP config safely with backup; --roots limits file access to these folders
   ob-nano host doctor                            Verify runtime, tools, wiki & schema budget
   ob-nano wiki <index|search|read|write|forget|lint|productions> [--category ...] [--slug ...] [--query ...] [--scan <dir>] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
   ob-nano --version                              Print version`);
@@ -133,12 +134,12 @@ async function main() {
     const sub = argv[1];
     const { pos, flags } = parseFlags(argv.slice(2));
     if (sub === 'config') {
-      const cfg = buildHostConfig(pos[0] || 'generic', { wikiDir: flags['wiki-dir'] || null });
+      const cfg = buildHostConfig(pos[0] || 'generic', { wikiDir: flags['wiki-dir'] || null, roots: parseRoots(flags.roots) });
       process.stdout.write(cfg.content);
       return;
     }
     if (sub === 'setup') {
-      const res = setupHostConfig(pos[0], { targetPath: flags.file || null, wikiDir: flags['wiki-dir'] || null });
+      const res = setupHostConfig(pos[0], { targetPath: flags.file || null, wikiDir: flags['wiki-dir'] || null, roots: parseRoots(flags.roots) });
       console.log(JSON.stringify(res, null, 2));
       return;
     }

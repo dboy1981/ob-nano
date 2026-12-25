@@ -37,8 +37,8 @@ export const TOOLS = Object.freeze([
     name: 'ob_env',
     title: 'Check local video tools',
     description: 'Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. ' +
-      'Use it once before the first media job, or after a TOOL_MISSING error. It does not look at media files; use ob_inspect for those. ' +
-      'It installs and changes nothing, except that passing budgetPath logs the call; when FFmpeg is missing it returns an install hint.',
+      'Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. ' +
+      'It installs nothing; missingHint says how to get FFmpeg.',
     inputSchema: { type: 'object', properties: { budgetPath } },
     outputSchema: reply({
       ready: bool('FFmpeg and ffprobe were both found'),
@@ -46,6 +46,7 @@ export const TOOLS = Object.freeze([
       ffprobe: any('ffprobe path, or null'),
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
+      roots: any('Only folders allowed, or null'),
       optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync'),
       missingHint: any('How to install FFmpeg, or null')
     }),
@@ -151,7 +152,7 @@ export const TOOLS = Object.freeze([
     name: 'ob_inspect',
     title: 'Check media quality',
     description: 'Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. ' +
-      'Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
+      'Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). If pending=true, repeat the same call. ' +
       'Never changes sources; caches results in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
@@ -168,6 +169,7 @@ export const TOOLS = Object.freeze([
       }
     },
     outputSchema: reply({
+      pending: bool('No verdicts yet: call again'),
       summary: obj('Number of files per verdict'),
       items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
@@ -338,8 +340,8 @@ export const TOOLS = Object.freeze([
         timelinePath: str('timeline.json; paths inside are relative to it. Only from_shots can create it'),
         timeline: obj('Inline timeline {output:{path}, clips:[{src, trim:[in, out]}], ...}; edits to it are returned, not saved'),
         detail, maxBytes, brief,
-        pipeline: list('Check raw clips and trim faults before rendering; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
-        finish: bool('Render to the end in one long call, never pending'),
+        pipeline: list('Check and trim raw clips first; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
+        finish: bool('Render to the end in one long call'),
         dryRun: bool('Check only; write no video'),
         preview: bool('Render <name>.preview.mp4 at 540p'),
         ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"from_shots",shotsPath,takes,dubs,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
@@ -351,7 +353,7 @@ export const TOOLS = Object.freeze([
       pending: bool('Call again with the same arguments'),
       ok: bool('No failure; with done=true, the video has picture and sound'),
       phase: str('Current step; review means a clip needs a decision'),
-      progress: obj('segmentsDone and segmentsTotal'),
+      progress: obj('Segments or files done, and total'),
       outputPath: str('Video file'),
       srtPath: any('Subtitle file, or null'),
       nlePath: any('Exported editor project, or null'),

@@ -69,7 +69,7 @@ echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call
 
 This fixed sequence checks entire sources and trims black or frozen heads and tails, never into speech. After checking a temporary copy, the renderer applies the trim in memory and preserves the originals and timeline. It leaves the decision to you when a clip is locked, retimed, has a transition, overlays, or its own `trim` or `audio`, when the timeline has texts, sound effects or music, or when more than half of the clip would go. It also stops when a dub is longer than its picture and would be cut off. If any clip needs attention, rendering stops with `phase:"review"`: `checks` marks every such clip with `blocked`, and `suggestedOps` holds the edits to pass to `ops` before calling again. Omit `pipeline` to render an already checked timeline directly.
 
-Resume only on `pending:true`. When the host cancels a call (`notifications/cancelled`) or stops the server, the running FFmpeg stops too. Finished render segments are kept, so calling again continues. Resuming reuses the check results and the rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.
+Resume only on `pending:true`, which `ob_inspect` and `ob_render` return after about 80 seconds of work. A host with a fixed call limit can state it in `OB_CALL_LIMIT_SEC`; then `finish:true` returns in time as well (both plugins do this). When the host cancels a call (`notifications/cancelled`) or stops the server, the running FFmpeg stops too. Finished render segments are kept, so calling again continues. Resuming reuses the check results and the rendered segments. Use `--finish` or MCP `finish:true` on hosts allowing long calls to bypass segment yields. Host and FFmpeg timeouts still apply. Keep local reports private as they may contain speech and paths. Measure actual cost with host usage data.
 
 ### Compact details
 
@@ -141,7 +141,7 @@ node bin/ob-nano.js host doctor
 node bin/ob-nano.js host config claude-code
 
 # Or safely merge into your client config (creates a backup first)
-node bin/ob-nano.js host setup claude-code
+node bin/ob-nano.js host setup claude-code   # add --roots "<folder>" to limit file access to it
 ```
 
 Any other stdio MCP client can run `node --no-warnings /absolute/path/to/ob-nano/bin/ob-nano.js mcp`; `host config generic` prints the matching `mcpServers` entry. Restart your client afterwards so it loads the 8 tools.

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { cancelSignal, killOnCancel, throwIfCancelled } from './cancel.js';
-import { NanoError } from './security.js';
+import { NanoError, configuredRoots } from './security.js';
 import { findKokoroPython } from './kokoro.js';
 
 export function candidateBinaryDirs({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -234,6 +234,19 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
 }
 
 // Results in the order of items, with at most `limit` running at once.
+export function envNumber(name, fallback, min, max) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
+}
+
+// How long one call may work before it hands back what it has. Hosts drop a call after a fixed time and get nothing
+// (OB_CALL_LIMIT_SEC, set by whoever starts the server); a third of that is left for the step already running.
+export function callBudgetMs({ finish = false, knob = 'OB_RENDER_BUDGET_SEC' } = {}) {
+  const limit = envNumber('OB_CALL_LIMIT_SEC', 0, 0, 3600);
+  const own = finish ? Infinity : envNumber(knob, 80, 0, 3600);
+  return Math.min(own, limit ? limit * 2 / 3 : Infinity) * 1000;
+}
+
 export async function mapConcurrent(items, limit, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -441,6 +454,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
     wikiDir: userWikiDir,
     userWikiDir,
     ...(systemWikiDir ? { systemWikiDir } : {}),
+    roots: configuredRoots(),
     optional: {
       whisper: Boolean(tools.whisper),
       whisperModel: findWhisperModel() ? path.basename(findWhisperModel()) : null,

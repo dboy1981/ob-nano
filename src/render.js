@@ -10,7 +10,7 @@ import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { throwIfCancelled } from './cancel.js';
-import { BT709_TAGS, bt709Filter, detectHardwareEncoder, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, envNumber, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { filmFindings, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
@@ -96,11 +96,6 @@ export function loadTimeline(input) {
 const RENDER_CACHE_VERSION = 4;
 const SOUND_CACHE_VERSION = 5;
 const EPS = 1e-6;
-
-function envNumber(name, fallback, min, max) {
-  const n = Number(process.env[name]);
-  return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
-}
 
 // Split the timeline into frame-counted windows. Boundaries prefer clip boundaries, never
 // fall strictly inside a dissolve overlap, and land on the frame grid when inside a clip.
@@ -517,10 +512,9 @@ export function assertAssets(tl, cwd) {
   if (missing.length) resolveSafePath(missing[0], { cwd, mustExist: true });
 }
 
-export async function renderTimeline(input = {}, { finish = false } = {}) {
+export async function renderTimeline(input = {}, { finish = false, startedAt = Date.now() } = {}) {
   // ops: edit timeline.json in place (with undo history) instead of rendering.
   if (input.ops !== undefined) return editTimeline(input);
-  const startedAt = Date.now();
   const tl = loadTimeline(input);
   const dryRun = Boolean(input.dryRun);
   const preview = Boolean(input.preview);
@@ -794,7 +788,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
     sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
   });
 
-  const budgetMs = finish ? Infinity : envNumber('OB_RENDER_BUDGET_SEC', 80, 0, 3600) * 1000;
+  const budgetMs = callBudgetMs({ finish });
   const segFiles = windows.map(w => path.join(renderDir, `v-${segmentKey(w)}.mp4`));
   let rendered = 0;
   let lastSegMs = 0;
@@ -829,7 +823,7 @@ export async function renderTimeline(input = {}, { finish = false } = {}) {
         // Hardware encoder failed: switch the whole render to libx264 so every segment matches.
         encoder = 'libx264';
         saveManifest();
-        return renderTimeline(input, { finish });
+        return renderTimeline(input, { finish, startedAt });
       }
       renameSafe(tmp, segFiles[i]);
     } finally {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectEnv } from './ffmpeg.js';
 import { TOOLS } from './mcp-server.js';
-import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile } from './security.js';
+import { NanoError, atomicWriteFile, configuredRoots, need, readJsonFile, readTextFile, stripBom } from './security.js';
 import { defaultSystemWikiDir, defaultUserWikiDir } from './wiki.js';
 
 const BIN_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/ob-nano.js');
@@ -30,11 +30,27 @@ export function defaultConfigPath(client, { home = os.homedir(), platform = proc
   }
 }
 
-export function buildHostConfig(client, { binPath = BIN_PATH, nodePath = 'node', wikiDir = null } = {}) {
+// The folders in --roots, separated like PATH. A mistyped folder would lock the user out of their own footage.
+export function parseRoots(value) {
+  if (value == null) return null;
+  const roots = typeof value === 'string' ? configuredRoots({ OB_ROOTS: value }) : null;
+  need(roots, `--roots 需要至少一个文件夹，多个用「${path.delimiter}」隔开`);
+  for (const dir of roots) {
+    need(fs.existsSync(dir) && fs.statSync(dir).isDirectory(), `--roots 里的文件夹不存在：${dir}`);
+  }
+  return roots;
+}
+
+export function buildHostConfig(client, { binPath = BIN_PATH, nodePath = 'node', wikiDir = null, roots = null, keepEnv = {} } = {}) {
   const c = String(client || 'generic').toLowerCase();
   need(SUPPORTED_CLIENTS.includes(c), `不支持的客户端：${client}（支持：${SUPPORTED_CLIENTS.join(', ')}）`);
 
-  const envObj = wikiDir ? { OB_WIKI_DIR: wikiDir } : undefined;
+  const vars = {
+    ...keepEnv,
+    ...(wikiDir ? { OB_WIKI_DIR: wikiDir } : {}),
+    ...(roots ? { OB_ROOTS: roots.join(path.delimiter) } : {})
+  };
+  const envObj = Object.keys(vars).length ? vars : undefined;
   const entry = {
     command: nodePath,
     args: ['--no-warnings', binPath, 'mcp'],
@@ -79,11 +95,39 @@ export function mergeTomlMcpSection(existingText, tomlBlock) {
   return (cleaned ? cleaned + '\n\n' : '') + tomlBlock.trim() + '\n';
 }
 
-export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH, nodePath = 'node', wikiDir = null } = {}) {
+// Settings the ob-nano entry of a config file already has, or null when there is no such entry.
+export function readHostEnv(client, text) {
+  if (client === 'codex') {
+    const section = name => new RegExp(`^\\[mcp_servers\\.ob-nano${name}\\][^\\n]*\\n?((?:(?!\\[).*(?:\\n|$))*)`, 'm').exec(text.replaceAll('\r\n', '\n'));
+    if (!section('')) return null;
+    const vars = {};
+    for (const [, key, basic, literal] of (section('\\.env')?.[1] || '').matchAll(/^\s*"?([\w-]+)"?\s*=\s*(?:("(?:[^"\\]|\\.)*")|'([^'\n]*)')/gm)) {
+      try { vars[key] = basic ? JSON.parse(basic) : literal; } catch {}
+    }
+    return vars;
+  }
+  const data = JSON.parse(stripBom(text));
+  const entry = client === 'opencode' ? data?.mcp?.['ob-nano'] : data?.mcpServers?.['ob-nano'];
+  return entry ? { ...(client === 'opencode' ? entry.environment : entry.env) } : null;
+}
+
+export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH, nodePath = 'node', wikiDir = null, roots = null } = {}) {
   const c = String(client || '').toLowerCase();
-  const cfg = buildHostConfig(c, { binPath, nodePath, wikiDir });
+  need(SUPPORTED_CLIENTS.includes(c), `不支持的客户端：${client}（支持：${SUPPORTED_CLIENTS.join(', ')}）`);
   const file = path.resolve(targetPath || defaultConfigPath(c) || '');
   need(file && file !== path.resolve(''), `客户端 ${c} 需要显式提供 --file 目标路径`);
+
+  // Setting up again, e.g. after an update, must not drop the folder limit or other settings of the entry.
+  let keepEnv = {};
+  if (fs.existsSync(file)) {
+    try {
+      keepEnv = readHostEnv(c, readTextFile(file)) || {};
+    } catch (err) {
+      throw new NanoError('INVALID', `现有配置文件不是合法 JSON：${file}（${err.message}）`);
+    }
+  }
+  const cfg = buildHostConfig(c, { binPath, nodePath, wikiDir, roots, keepEnv });
+  const limits = configuredRoots(cfg.entry.env || {});
 
   let backupPath = null;
   if (fs.existsSync(file)) {
@@ -94,17 +138,11 @@ export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH,
   if (cfg.format === 'toml') {
     const existing = fs.existsSync(file) ? readTextFile(file) : '';
     atomicWriteFile(file, mergeTomlMcpSection(existing, cfg.content));
-    return { ok: true, client: c, format: 'toml', path: file, backupPath };
+    return { ok: true, client: c, format: 'toml', path: file, backupPath, roots: limits };
   }
 
   let data = {};
-  if (fs.existsSync(file)) {
-    try {
-      data = readJsonFile(file);
-    } catch (err) {
-      throw new NanoError('INVALID', `现有配置文件不是合法 JSON：${file}（${err.message}）`);
-    }
-  }
+  if (fs.existsSync(file)) data = readJsonFile(file);
   const incoming = JSON.parse(cfg.content);
   if (c === 'opencode') {
     data.mcp = { ...(data.mcp || {}), ...incoming.mcp };
@@ -112,7 +150,23 @@ export function setupHostConfig(client, { targetPath = null, binPath = BIN_PATH,
     data.mcpServers = { ...(data.mcpServers || {}), ...incoming.mcpServers };
   }
   atomicWriteFile(file, JSON.stringify(data, null, 2) + '\n');
-  return { ok: true, client: c, format: 'json', path: file, backupPath };
+  return { ok: true, client: c, format: 'json', path: file, backupPath, roots: limits };
+}
+
+// Clients OB-Nano is connected to, and the folders each one may use (null: every folder).
+export function connectedClients(where = {}) {
+  const found = [];
+  for (const client of SUPPORTED_CLIENTS) {
+    const file = defaultConfigPath(client, where);
+    if (!file || !fs.existsSync(file)) continue;
+    try {
+      const vars = readHostEnv(client, readTextFile(file));
+      if (vars) found.push({ client, path: file, roots: configuredRoots(vars) });
+    } catch {
+      found.push({ client, path: file, error: '配置文件无法解析' });
+    }
+  }
+  return found;
 }
 
 export async function runHostDoctor() {
@@ -147,6 +201,7 @@ export async function runHostDoctor() {
       userExists: fs.existsSync(userWiki),
       isolated: path.resolve(sysWiki) !== path.resolve(userWiki)
     },
+    connected: connectedClients(),
     supportedClients: [...SUPPORTED_CLIENTS, 'cindy', 'deepseek-harness']
   };
 }

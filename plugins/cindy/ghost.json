@@ -22,7 +22,7 @@
   "tools": [
     {
       "name": "ob_env",
-      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. It does not look at media files; use ob_inspect for those. It installs and changes nothing, except that passing budgetPath logs the call; when FFmpeg is missing it returns an install hint.",
+      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. It installs nothing; missingHint says how to get FFmpeg.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -268,7 +268,7 @@
     },
     {
       "name": "ob_inspect",
-      "description": "Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). Never changes sources; caches results in .ob-cache and replaces contactSheetOut.",
+      "description": "Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). If pending=true, repeat the same call. Never changes sources; caches results in .ob-cache and replaces contactSheetOut.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -713,11 +713,11 @@
             "items": {
               "type": "string"
             },
-            "description": "Check raw clips and trim faults before rendering; must be exactly [\"inspect\",\"safe_fix\",\"reinspect\",\"render\",\"verify\"]. Not with ops or dryRun"
+            "description": "Check and trim raw clips first; must be exactly [\"inspect\",\"safe_fix\",\"reinspect\",\"render\",\"verify\"]. Not with ops or dryRun"
           },
           "finish": {
             "type": "boolean",
-            "description": "Render to the end in one long call, never pending"
+            "description": "Render to the end in one long call"
           },
           "dryRun": {
             "type": "boolean",

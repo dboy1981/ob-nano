@@ -69,7 +69,7 @@ function connect(env) {
 test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputSchema', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 定义 '));
   const { child, request } = connect({ OB_USER_WIKI_DIR: path.join(dir, 'wiki'), OB_BUDGET_PATH: undefined,
-    OB_RENDER_BUDGET_SEC: '0', OB_RENDER_SEGMENT_SEC: '0.5' });
+    OB_RENDER_BUDGET_SEC: '0', OB_INSPECT_BUDGET_SEC: '0', OB_RENDER_SEGMENT_SEC: '0.5' });
   t.after(() => {
     child.kill();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -129,6 +129,10 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   for (const detail of ['summary', 'compact', 'handoff']) await call('ob_inspect', { path: clip, transcribe: 'false', detail });
 
   await call('ob_inspect', { path: clip, transcribe: 'false', budgetPath });
+  // No time budget: only the files already started are checked, the rest needs another call.
+  const batch = Array.from({ length: 6 }, (_, i) => ({ path: file(`b${i}.mp4`) }));
+  for (const b of batch) fs.copyFileSync(clip, b.path);
+  assert.equal((await call('ob_inspect', { inputs: batch, transcribe: 'false' })).pending, true);
   // Storyboard-driven check: one shot has two takes, one has none.
   fs.mkdirSync(file('takes'));
   for (const name of ['s1.mp4', 's1_2.mp4']) fs.copyFileSync(clip, path.join(dir, 'takes', name));

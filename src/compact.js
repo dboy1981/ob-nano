@@ -130,7 +130,7 @@ export function compactResult(name, args, data, capture) {
   if (capture) capture(report);
   if (detectSecrets(text)) return fitReply(report(), max);
   let view = clean;
-  if (name === 'ob_inspect') {
+  if (name === 'ob_inspect' && !clean.pending) {
     const flagged = clean.items.flatMap((item, offset) =>
       item.verdict !== 'ok' || item.issues?.length || (item.lineMatch != null && item.lineMatch < 1)
         ? [{ offset, ...item }] : []);

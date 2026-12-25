@@ -1,6 +1,7 @@
 // Fixed foreground sequence. No generated commands, persistent jobs or unattended retries.
 import path from 'node:path';
 import { cachedJson, fileFingerprint, readTakeQc } from './cache.js';
+import { callBudgetMs } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { inspectBatch } from './inspect.js';
 import { assertAssets, loadTimeline, renderTimeline } from './render.js';
@@ -23,7 +24,8 @@ const recheckTrim = (file, trim, traits, cacheBase) =>
 export async function runRender(input) {
   need(input.finish === undefined || typeof input.finish === 'boolean', 'finish 须为布尔值');
   need(!input.finish || (input.ops === undefined && !input.dryRun), 'finish 仅用于实际渲染');
-  const options = { finish: input.finish };
+  const options = { finish: input.finish, startedAt: Date.now() };
+  const deadline = options.startedAt + callBudgetMs({ finish: input.finish, knob: 'OB_INSPECT_BUDGET_SEC' });
   if (input.pipeline === undefined) return renderTimeline(input, options);
   need(JSON.stringify(input.pipeline) === JSON.stringify(STAGES), 'pipeline 须依次包含 ' + STAGES.join(', '));
   need(input.ops === undefined && !input.dryRun, 'pipeline 不能与 ops 或 dryRun 同用');
@@ -38,7 +40,18 @@ export async function runRender(input) {
   const results = new Map();
   for (let start = 0; start < unique.length; start += 24) {
     const batch = unique.slice(start, start + 24);
-    const { items } = await inspectBatch({ inputs: batch.map(file => ({ path: file, silent: isSilent(file) })), transcribe: 'false' });
+    const { items, pending, progress } = await inspectBatch(
+      { inputs: batch.map(file => ({ path: file, silent: isSilent(file) })), transcribe: 'false' }, { deadline });
+    if (pending) {
+      return {
+        done: false,
+        pending,
+        ok: true,
+        phase: 'inspect',
+        progress: { filesDone: start + progress.filesDone, filesTotal: unique.length },
+        next: 'Call ob_render again with the same arguments to continue; finished checks are reused.'
+      };
+    }
     batch.forEach((file, i) => results.set(file, items[i]));
   }
 
