@@ -37,7 +37,7 @@ const DARK = 'eq=brightness=-0.45';
 const BRIGHT = 'eq=brightness=0.35';
 const freeze = (a, d) => `trim=0:${a},tpad=stop_mode=clone:stop_duration=${d}`;
 
-test('亮度变化：一次硬切、一次渐变、一次闪光不算频闪，来回三次才算', () => {
+test('亮度变化：一次硬切、一次渐变、一次闪光不算频闪，双闪电和快切只提醒，连续三次闪光才算', () => {
   const at = (n, y) => Array.from({ length: n }, (_, i) => ({ t: i / 24, y: y(i) }));
   assert.equal(lumaChanges(at(72, i => (i < 36 ? 30 : 200))).strobe, null);
   assert.deepEqual(lumaChanges(at(72, i => (i < 36 ? 30 : 200))).jumps, [1.5]);
@@ -48,6 +48,14 @@ test('亮度变化：一次硬切、一次渐变、一次闪光不算频闪，�
   assert.ok(lumaChanges(at(72, i => (i % 2 ? 200 : 30))).strobe, '逐帧闪烁');
   assert.ok(lumaChanges(at(72, i => (Math.floor(i / 6) % 2 ? 200 : 30))).strobe);
   assert.equal(lumaChanges([]).strobe, null);
+  // Double lightning and fast cuts are worth a look, not a retake.
+  const flash = (...starts) => i => (starts.some(f => i >= f && i < f + 3) ? 230 : 60);
+  for (const [name, y] of Object.entries({ lightning: flash(48, 57), cuts: i => (Math.floor(i / 12) % 2 ? 200 : 60) })) {
+    const r = lumaChanges(at(120, y));
+    assert.equal(r.strobe, null, name);
+    assert.ok(r.flicker, name);
+  }
+  assert.equal(lumaChanges(at(72, i => (i === 30 ? 220 : 60))).flicker, null, '一次闪光');
 });
 
 test('断声与普通停顿：新旧 FFmpeg 的日志写法都能分开，与先后顺序无关', () => {
@@ -113,7 +121,7 @@ test('标准 MCP：正常明暗硬切不再判重拍；中间黑场、定格、�
   ]);
   const names = ['cut', 'black', 'freeze', 'gap', 'loud', 'good'];
   const { items } = rpc('ob_inspect', { inputs: names.map(id => ({ id, path: `${id}.mp4` })), transcribe: 'false' });
-  const got = Object.fromEntries(items.map(i => [i.id, [i.verdict, i.issues.map(x => x.code).filter(c => c !== 'IDENTITY_DRIFT')]])); // black frames also look like another person
+  const got = Object.fromEntries(items.map(i => [i.id, [i.verdict, i.issues.map(x => x.code)]]));
   assert.deepEqual(got, {
     cut: ['ok', ['LUMA_JUMP']], black: ['review', ['BLACK_GAP']], freeze: ['ok', ['FREEZE_MID']],
     gap: ['ok', ['SOUND_GAP']], loud: ['review', ['LOUD_AUDIO']], good: ['ok', []]

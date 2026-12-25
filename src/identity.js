@@ -22,6 +22,19 @@ export { computeVisualPatch, evaluateIdentityPatches, pickCharacterRefSpec, visu
 
 const round = (x, d = 3) => Number(Number(x).toFixed(d));
 
+function brightness(rgb) {
+  let sum = 0;
+  for (let o = 0; o < rgb.length; o += 3) sum += 0.299 * rgb[o] + 0.587 * rgb[o + 1] + 0.114 * rgb[o + 2];
+  return sum / (rgb.length / 3);
+}
+
+// Black frames and the dark part of a fade show nobody, so they cannot show somebody else.
+function litFrames(frames) {
+  const light = frames.map(f => (f ? brightness(f) : 0));
+  const least = Math.max(14, Math.max(...light) * 0.45);
+  return frames.map((f, i) => (light[i] > least ? f : null));
+}
+
 async function sampleRgbFrame(file, seconds = 0, side = PATCH_SIDE) {
   const args = ['-nostdin', '-v', 'error', '-threads', '1'];
   if (seconds > 0) args.push('-ss', seconds.toFixed(3));
@@ -38,7 +51,7 @@ async function sampleRgbFrame(file, seconds = 0, side = PATCH_SIDE) {
 // Whole take (first 30 s) as small frames in one decode.
 async function sampleShift(file) {
   try {
-    return await cachedJson(path.dirname(file), 'analysis', { kind: 'shift', v: 1, file: fileFingerprint(file) }, async () => {
+    return await cachedJson(path.dirname(file), 'analysis', { kind: 'shift', v: 2, file: fileFingerprint(file) }, async () => {
       const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-threads', '1', '-t', '30', '-i', file, '-an', '-map', '0:v:0',
         '-vf', `fps=${SHIFT_FPS},scale=${SHIFT_SIDE}:${SHIFT_SIDE}:flags=area,format=rgb24`, '-f', 'rawvideo', '-'], { step: 'identity_shift', timeoutMs: 45_000 });
       const size = SHIFT_SIDE * SHIFT_SIDE * 3;
@@ -156,7 +169,7 @@ export async function measureIdentity({
   const tMid = dur * 0.5;
   const tTail = Math.max(t0, dur - 0.12);
 
-  const [rgb0, rgbMid, rgbTail, rgbRef, appearanceShift] = await Promise.all([
+  const [head, mid, tail, rgbRef, appearanceShift] = await Promise.all([
     sampleRgbFrame(file, t0),
     dur > 0.4 ? sampleRgbFrame(file, tMid) : Promise.resolve(null),
     dur > 0.8 ? sampleRgbFrame(file, tTail) : Promise.resolve(null),
@@ -164,6 +177,7 @@ export async function measureIdentity({
     hasPerson ? sampleShift(file) : Promise.resolve(null)
   ]);
 
+  const [rgb0, rgbMid, rgbTail] = litFrames([head, mid, tail]);
   const p0 = computeVisualPatch(rgb0);
   const pMid = computeVisualPatch(rgbMid);
   const pTail = computeVisualPatch(rgbTail);

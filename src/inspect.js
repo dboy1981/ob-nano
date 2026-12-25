@@ -58,9 +58,11 @@ const SOUND_GAP_SEC = 1.5;
 export const TOO_LOUD_LUFS = -6; // even loud pop masters stay below this
 
 const LUMA_STEP = 38;        // average brightness change (0-255) that reads as a flash or a cut
-const STROBE_WINDOW = 1.25;  // three such changes back and forth within this many seconds is strobing
+const FLICKER_WINDOW = 1.25;
+const FLICKER_SWINGS = 3;    // up, down and up again: lightning, a camera flash or fast cuts do that too
+const STROBE_SWINGS = 6;     // three flashes in a row: no story asks for that, and it is unpleasant to watch
 
-// One cut or fade changes the brightness once. Strobing goes up, down and up again.
+// One cut or fade changes the brightness once.
 export function lumaChanges(samples) {
   const swings = [];
   const jumps = [];
@@ -78,8 +80,11 @@ export function lumaChanges(samples) {
     if (dir >= 0 && y <= hi - LUMA_STEP) { swings.push(t); dir = -1; lo = y; }
     else if (dir <= 0 && y >= lo + LUMA_STEP) { swings.push(t); dir = 1; hi = y; }
   }
-  const at = swings.findIndex((t, i) => i + 2 < swings.length && swings[i + 2] - t <= STROBE_WINDOW);
-  return { maxJump: Math.round(maxJump * 10) / 10, jumps, strobe: at < 0 ? null : [swings[at], swings[at + 2]] };
+  const burst = count => {
+    const at = swings.findIndex((t, i) => i + count <= swings.length && swings[i + count - 1] - t <= FLICKER_WINDOW + 1e-6);
+    return at < 0 ? null : [swings[at], swings[at + count - 1]];
+  };
+  return { maxJump: Math.round(maxJump * 10) / 10, jumps, flicker: burst(FLICKER_SWINGS), strobe: burst(STROBE_SWINGS) };
 }
 
 // Everything in one strict decode. film: true checks a finished render at reduced size; a take is decoded
@@ -133,12 +138,13 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     lufs,
     maxLumaJump: luma.maxJump,
     lumaJumps: luma.jumps,
+    flicker: luma.flicker,
     strobe: luma.strobe
   };
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 2, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 3, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
@@ -263,7 +269,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
-  'FROZEN_TAKE', 'DEAD_EDGE', 'CHECK_INCOMPLETE']);
+  'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
 // faults of a sound that is dubbed or muted do not matter.
 const SETTLED_BY = { dub: /^(LINE_|LOUD_AUDIO|AV_OFFSET|GHOST_LIP)/, mute: /^(LINE_|LOUD_AUDIO|AV_OFFSET)/ };
@@ -451,6 +457,7 @@ async function inspectOne(item, input) {
     if (mid.black.length) issues.push({ code: 'BLACK_GAP', range: mid.black[0], msg: `中间有黑场：${spans(mid.black)}` });
     if (mid.freeze.length) issues.push({ code: 'FREEZE_MID', range: mid.freeze[0], msg: `中间画面定格：${spans(mid.freeze)}，若不是有意停留请剪掉` });
     if (mid.sound.length) issues.push({ code: 'SOUND_GAP', range: mid.sound[0], msg: `中间完全没有声音：${spans(mid.sound)}` });
+    if (signals.flicker) issues.push({ code: 'FLICKER', range: signals.flicker, msg: `${spanText(signals.flicker)}明暗来回变化，若不是闪电、闪光灯或快切，请重拍` });
     // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
     jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
     if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });

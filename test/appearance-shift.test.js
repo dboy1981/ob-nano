@@ -44,13 +44,19 @@ test('外观突变：换人、半秒内渐变换人要检出并给出时间；�
     turn: i => person(A, { turn: Math.max(0, Math.min(12, i - 14)) }),
     zoom: i => person(A, { zoom: 1 + i / 100 }),
     dim: i => person(A, { light: 1 - i / 100 }),
-    lights: i => person(A, { light: i < 20 ? 0.6 : 1 })
+    lights: i => person(A, { light: i < 20 ? 0.6 : 1 }),
+    black: i => person(A, { light: i >= 14 && i < 24 ? 0 : 1 }),
+    fade: i => person(A, { light: Math.min(1, i / 10, (39 - i) / 10) }),
+    flash: i => person(A, { light: i >= 18 && i < 21 ? 6 : 1 })
   };
   for (const [name, frame] of Object.entries(same)) {
     const r = findAppearanceShift(clip(frame));
     assert.equal(r.changed, false, `${name} ${JSON.stringify(r)}`);
   }
   assert.equal(findAppearanceShift(clip(() => person(A)).slice(0, 5)), null, 'too short to tell');
+  const behindBlack = findAppearanceShift(clip(i => (i >= 16 && i < 24 ? person(A, { light: 0 }) : person(i < 20 ? A : B))));
+  assert.equal(behindBlack.changed, true, '黑场前后换了人');
+  assert.ok(Math.abs(behindBlack.at - 2.5) <= 0.6, `at ${behindBlack.at}`);
 });
 
 test('标准 MCP CLI：ob_inspect 检出镜内换人（背景不变），无人物的镜头不做此检查', async t => {

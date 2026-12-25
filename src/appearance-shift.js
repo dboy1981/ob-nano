@@ -19,6 +19,12 @@ const BINS = LUMA * CHROMA * CHROMA;
 const X = [0.18, 0.82];
 const AREAS = { head: [0.05, 0.5], body: [0.5, 0.97] };
 
+// Black, a flash and the dark part of a fade show nobody. Compared with the rest of the clip:
+const TOO_DARK = 0.45;
+const TOO_BRIGHT = 2.2;
+const NEAR_BLACK = 14;
+const NEAR_WHITE = 245;
+
 const luma = (rgb, o) => 0.299 * rgb[o] + 0.587 * rgb[o + 1] + 0.114 * rgb[o + 2];
 
 // The two histogram bins a value in 0..1 falls between, and its share of the upper one.
@@ -62,10 +68,18 @@ function areaColours(rgb, side) {
 // frames: consecutive side x side RGB24 buffers. Returns how much head and body changed (0..1) at the
 // moment of the largest lasting change, or null when the clip is too short to tell.
 export function findAppearanceShift(frames, { fps = SHIFT_FPS, side = SHIFT_SIDE } = {}) {
-  const n = frames.length;
+  const light = frames.map(f => {
+    let sum = 0;
+    for (let o = 0; o < side * side * 3; o += 3) sum += luma(f, o);
+    return sum / (side * side);
+  });
+  const usual = [...light].sort((a, b) => a - b)[Math.floor(light.length / 2)];
+  const seen = frames.map((_, i) => i).filter(i =>
+    light[i] > Math.max(NEAR_BLACK, usual * TOO_DARK) && light[i] < Math.min(NEAR_WHITE, usual * TOO_BRIGHT));
+  const n = seen.length;
   if (n < 2 * WINDOW) return null;
   const gap = Math.min(GAP, n - 2 * WINDOW);
-  const colours = frames.map(f => areaColours(f, side));
+  const colours = seen.map(i => areaColours(frames[i], side));
   // Running totals per area, so the mean of any span is one subtraction.
   const sums = [0, 1].map(area => {
     const out = [new Float64Array(BINS)];
@@ -93,7 +107,7 @@ export function findAppearanceShift(frames, { fps = SHIFT_FPS, side = SHIFT_SIDE
     const changed = (body >= BODY_CHANGED && head >= HEAD_TOUCHED) ||
       (Math.min(head, body) >= BOTH_CHANGED && sudden(k) >= BOTH_SUDDEN);
     if (!best || (changed && !best.changed) || (changed === best.changed && head + body > best.head + best.body)) {
-      best = { changed, head, body, at: (k + gap / 2) / fps };
+      best = { changed, head, body, at: (seen[k] + seen[k + gap]) / 2 / fps };
     }
   }
   const r = (v, d) => Number(v.toFixed(d));
