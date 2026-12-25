@@ -99,6 +99,34 @@ test('从分镜到成片（标准 MCP stdio）：中文编号的配音互不覆�
   assert.deepEqual([film.done, film.repaired, film.warnings], [true, 0, undefined]);
 });
 
+test('首尾帧（标准 MCP stdio 与 CLI）：编译、报告分页、按尾帧核对成片都可用', async t => {
+  const { dir, file, write, rpc } = project(t);
+  await clip(file('takes/s1.mp4'));
+  write('cast.json', { 林晚: { look: '白衬衫长发', ref: 'lin.png' } });
+  write('shots.json', { targetModel: 'seedance', shots: [
+    { id: 's1', duration: 5, characters: ['林晚'], visual: '林晚站在门外', action: '林晚推门走进房间', lastVisual: '林晚站在窗边' },
+    { id: 's2', duration: 4, characters: ['林晚'], visual: '林晚看向窗外', action: '林晚回头' }
+  ] });
+  const args = { shotsPath: file('shots.json'), castPath: file('cast.json') };
+  const full = rpc('ob_compile', args);
+  assert.match(full.compiled[0].lastFramePrompt, /林晚站在窗边/);
+  assert.deepEqual([full.compiled[0].refs, full.compiled[0].frameRefs], [[], ['lin.png']]);
+  assert.deepEqual([full.compiled[1].refs, full.compiled[1].frameRefs], [['lin.png'], undefined]);
+  assert.match(full.warnings.find(w => w.code === 'MISSING_FILE').msg, /lin\.png/);
+
+  const cli = JSON.parse(execFileSync(process.execPath, ['--no-warnings', BIN, 'call', 'ob_compile', '-'], {
+    cwd: dir, env: { ...process.env, OB_ROOTS: dir }, input: JSON.stringify(args), encoding: 'utf8', timeout: 120_000 }));
+  assert.deepEqual(cli.compiled, full.compiled);
+
+  const { reportPath } = rpc('ob_compile', { ...args, detail: 'summary' });
+  assert.deepEqual(rpc('ob_compile', { reportPath, section: 'compiled', id: 's1' }).items, [full.compiled[0]]);
+
+  // The planned last frame is a picture; the take is compared near its end.
+  rpc('ob_frame', { mode: 'tail', src: file('takes/s1.mp4'), out: file('s1_last.png') });
+  const pair = rpc('ob_frame', { mode: 'pair', src: file('s1_last.png'), compareSrc: file('takes/s1.mp4'), times: [0, 1.9], out: file('qc/s1.jpg') });
+  assert.ok(fs.existsSync(pair.out));
+});
+
 test('渲染前体检（标准 MCP stdio）：黑边、坏头尾、缺配音一次说清，套用建议后不再提醒', async t => {
   const { file, write, read, rpc } = project(t);
   await Promise.all([

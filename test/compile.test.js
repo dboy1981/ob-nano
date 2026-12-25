@@ -120,6 +120,47 @@ test('ob_compile: 说话人缺失、不在镜头内与旁白的处理', () => {
   assert.deepEqual(compileDuo('kling', { line: '' }).codes, []);
 });
 
+const ENDING = '林晚特写，手里只剩半张合同';
+test('ob_compile: lastVisual 生成尾帧提示词，参考图只用来画首尾帧，不写时结果不变', () => {
+  for (const model of ['seedance', 'kling', 'veo', 'vidu', 'hailuo', 'generic']) {
+    const plain = compileDuo(model, { speaker: '顾沉' }).shot;
+    assert.ok(!('lastFramePrompt' in plain) && !('frameRefs' in plain), model);
+
+    const { shot, codes } = compileDuo(model, { speaker: '顾沉', visual: '合同在桌子中间', lastVisual: ENDING });
+    assert.match(shot.firstFramePrompt, /中景.*合同在桌子中间/);
+    assert.ok(!shot.firstFramePrompt.includes(ENDING), model);
+    assert.ok(shot.lastFramePrompt.includes(ENDING) && !shot.lastFramePrompt.includes('合同在桌子中间'), model);
+    assert.ok(!shot.lastFramePrompt.includes('中景'), '尾帧写明的景别优先');
+    assert.ok(shot.videoPrompt.includes(ENDING) && shot.videoPrompt.includes('两人对峙'), shot.videoPrompt);
+    // Two frames and reference pictures or voices exclude each other, so words say who is who.
+    assert.deepEqual(shot.refs, []);
+    assert.deepEqual(shot.frameRefs, ['lin.png', 'lin-side.png', 'gu.png', 'office.png']);
+    assert.ok(!shot.videoPrompt.includes('@图') && !('voiceRef' in shot), model);
+    assert.match(shot.videoPrompt, /顾沉（黑西装短发）/, model);
+    assert.deepEqual(codes, [...(['hailuo', 'generic'].includes(model) ? ['LAST_FRAME_MODEL'] : []), 'LAST_FRAME_VOICE']);
+  }
+  const same = compileDuo('kling', { line: '', lastVisual: '两人背对背站着' });
+  assert.match(same.shot.lastFramePrompt, /中景/);
+  assert.deepEqual(same.codes, []);
+  assert.deepEqual(compileDuo('seedance', { speaker: '顾沉', lastVisual: '  ' }), compileDuo('seedance', { speaker: '顾沉' }));
+});
+
+test('ob_compile: 空镜写了 lastVisual 就用视频模型；片名卡和指定本地合成的镜头会提醒用不到尾帧', () => {
+  const res = compileStoryboard({
+    targetModel: 'kling',
+    shots: [
+      { id: 'a', framing: '空镜', visual: '白天的大楼外景', lastVisual: '同一栋大楼的夜景' },
+      { id: 'b', type: 'title', html: '<h1>EP01</h1>', lastVisual: '黑屏' },
+      { id: 'c', tier: 'static_25d', visual: '桌上的照片', lastVisual: '照片烧掉一半' }
+    ]
+  });
+  assert.deepEqual(res.compiled.map(c => c.tier), ['i2v', 'html_motion', 'static_25d']);
+  assert.deepEqual(res.compiled.map(c => 'lastFramePrompt' in c), [true, false, false]);
+  const unused = res.warnings.filter(w => w.code === 'LAST_FRAME_UNUSED');
+  assert.equal(unused.length, 1);
+  assert.match(unused[0].msg, /b、c/);
+});
+
 const WARDROBE = {
   '林晚': {
     look: '黑长直发',

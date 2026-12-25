@@ -7,6 +7,8 @@ import { NanoError } from './security.js';
 
 const context = new AsyncLocalStorage();
 const STOP_WITHIN_MS = 3000;
+const LAUNCH_MS = 1000;
+const LET_GO_MS = 2000;
 
 export const runCancellable = (signal, fn) => context.run(signal, fn);
 export const cancelSignal = () => context.getStore();
@@ -16,19 +18,33 @@ export function throwIfCancelled() {
   if (cancelSignal()?.aborted) throw new NanoError('CANCELLED', '调用已取消');
 }
 
+// When a child was first seen here, to tell whether its launcher may still be starting the real program.
+const seenAt = new WeakMap();
+
 // Ends a child and, on Windows, everything it started: Chocolatey, Scoop and Python venvs put a small launcher on PATH,
-// and ending only that leaves the real program running with our pipes open.
-export function endChild(child, signal = 'SIGKILL', { platform = process.platform, env = process.env, run = spawn } = {}) {
+// and ending only that leaves the real program running with our pipes open. A launcher that is ended before it has
+// started the program would do the same, so a new child gets a moment first. Should taskkill hang or a program slip
+// through anyway, the child is ended directly and our ends of its pipes are closed, so that the call never waits for it.
+export function endChild(child, signal = 'SIGKILL', { platform = process.platform, env = process.env, run = spawn, launchMs = LAUNCH_MS, letGoMs = LET_GO_MS } = {}) {
   const direct = () => { try { child.kill(signal); } catch {} };
   if (platform !== 'win32' || child.pid == null) return direct();
   const taskkill = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
-  const killer = run(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  killer.once('error', direct);
-  killer.once('close', code => { if (code !== 0) direct(); });
+  const endTree = () => {
+    const killer = run(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    killer.once('error', direct);
+    killer.once('close', code => { if (code !== 0) direct(); });
+    const letGo = setTimeout(() => { direct(); for (const pipe of child.stdio ?? []) pipe?.destroy(); }, letGoMs);
+    child.once('close', () => clearTimeout(letGo));
+  };
+  const wait = (seenAt.get(child) ?? 0) + launchMs - Date.now();
+  if (wait <= 0) return endTree();
+  const later = setTimeout(endTree, wait);
+  child.once('close', () => clearTimeout(later));
 }
 
 // Ends the child when the call is cancelled. SIGKILL, because a busy ffmpeg ignores SIGTERM.
 export function killOnCancel(child) {
+  seenAt.set(child, Date.now());
   const signal = cancelSignal();
   if (!signal) return child;
   const kill = () => endChild(child);

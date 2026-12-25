@@ -3,7 +3,7 @@
 > Auto-maintained local knowledge index (5 pages). Plain Markdown; editable & forgettable.
 
 ## config
-- [config/model-dialects](config/model-dialects.md) — Video Model Dialect Reference [models, seedance, kling, veo, vidu, hailuo, prompt] — Non-sensitive prompt dialect rules compiled automatically by ob_compile across major video models. (2026-12-22)
+- [config/model-dialects](config/model-dialects.md) — Video Model Dialect Reference [models, seedance, kling, veo, vidu, hailuo, prompt] — Non-sensitive prompt dialect rules compiled automatically by ob_compile across major video models. (2026-12-25)
 - [config/render-presets](config/render-presets.md) — Render & Audio Delivery Presets [render, audio, subtitles, nle, loudness] — Standard declarative timeline.json defaults for aspect ratio, film look, -16 LUFS audio, VAD subtitles, and NLE export. (2026-12-22)
 
 ## skills
