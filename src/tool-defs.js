@@ -102,9 +102,9 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_compile',
     title: 'Compile storyboard or review cut',
-    description: 'Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. It calls no video model and never changes the storyboard or timeline. Pass one of these:\n' +
-      '- shots or shotsPath: checks the shots and returns prompts, warnings and waves (shots that can be generated in parallel). Use before generating footage.\n' +
-      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. For the speech checks, first run ob_inspect on the clips with Whisper set up.\n' +
+    description: 'Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no video model and never changes its inputs. Pass one of these:\n' +
+      '- shots or shotsPath: checks them and returns prompts, warnings and waves (shots to generate in parallel). Use before generating footage.\n' +
+      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect of the clips with Whisper.\n' +
       '- reportPath + section: reads rows from a report saved by any tool.\n' +
       '- handoffPath alone resumes earlier work; budgetPath alone returns usage totals.\n' +
       'To check raw clips use ob_inspect; to edit or export use ob_render. Reports and caches go to .ob-cache.',
@@ -118,13 +118,13 @@ export const TOOLS = Object.freeze([
         id: str('Only report rows with this id'),
         offset: int('First report row, from 0'),
         limit: int('Report rows, 1-24 (default 1)'),
-        shots: list('Up to 200 shots: {id, duration (s), visual or action, characters:[name], line, speaker, scene, camera, framing, wear:{name:outfit}, dependsOn}', 'object'),
-        shotsPath: str('JSON file with the shots array, or {shots:[...]}'),
+        shots: list('Up to 200 shots: {id, duration (s), visual or action, lastVisual (end frame), characters:[name], line, speaker, scene, camera, framing, wear:{name:outfit}, dependsOn}', 'object'),
+        shotsPath: str('JSON file: shots array or {shots:[...]}'),
         timelinePath: str('timeline.json to review'),
         timeline: obj('Inline timeline to review'),
         cast: obj('Characters by name: {look, ref (image), voice, outfits}'),
         castPath: str('JSON file with cast'),
-        scenes: obj('Scenes by name, each with an optional ref image'),
+        scenes: obj('Scenes by name: {desc, ref (image)}'),
         scenesPath: str('JSON file with scenes'),
         targetModel: oneOf(['seedance', 'kling', 'veo', 'hailuo', 'vidu', 'generic'], 'Prompt dialect (default generic)'),
         aspect: oneOf(['9:16', '16:9', '21:9', '1:1', '4:5', '3:4'], 'Frame shape (default 9:16)'),
@@ -133,8 +133,8 @@ export const TOOLS = Object.freeze([
     },
     outputSchema: reply({
       ok: bool('Storyboard has no errors'),
-      compiled: any('Per shot: id, tier (i2v, static_25d or html_motion), firstFramePrompt, videoPrompt, refs, dependsOn'),
-      waves: any('Shot ids grouped by generation round'),
+      compiled: any('Per shot: id, tier (i2v, static_25d or html_motion), firstFramePrompt, lastFramePrompt, videoPrompt, refs, frameRefs (to draw frames only), dependsOn'),
+      waves: any('Shot ids per generation round'),
       errors: any('Problems to fix: id, code, msg; a count in summary'),
       warnings: any('Risks: id, code, msg; a count in summary'),
       score: num('Review: 0-100, higher is cleaner'),

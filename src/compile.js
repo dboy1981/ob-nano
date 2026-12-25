@@ -53,9 +53,13 @@ export function estimateSpeechSeconds(line) {
 
 export const shotIdOf = (raw, idx) => String(raw?.id || `s${String(idx + 1).padStart(2, '0')}`).trim();
 
+// What the last frame shows. A shot that has it is made from two pictures: first and last frame.
+const lastVisualOf = shot => String(shot.lastVisual || '').trim();
+
 export function classifyTier(shot) {
   if (shot.tier && ['i2v', 'static_25d', 'html_motion'].includes(shot.tier)) return shot.tier;
   if (shot.type === 'title' || shot.type === 'card' || shot.html) return 'html_motion';
+  if (lastVisualOf(shot)) return 'i2v';   // only a video model can move from one picture to another
   const hasLine = Boolean(String(shot.line || '').trim());
   const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
   const text = `${shot.framing || ''} ${shot.visual || ''} ${shot.action || ''}`;
@@ -146,7 +150,7 @@ function describeRefs(refs, refOwners) {
   return [...byOwner].map(([owner, tags]) => `${tags.join('、')} 是${owner}`).join('，');
 }
 
-function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style }) {
+function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual }) {
   const charLooks = castEntries.map(([name, info]) => `${name}（${info.look || name}）`).join('；');
   const sceneDesc = sceneEntry?.desc ? `场景：${sceneEntry.desc}` : (shot.scene ? `场景：${shot.scene}` : '');
   const framing = shot.framing || '';
@@ -165,30 +169,34 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
     return `${say(who)}${quoted}${silent ? `，${silent}不说话` : ''}`;
   };
 
-  const firstFrameParts = [
-    style,
-    framing,
-    sceneDesc,
-    charLooks,
-    visual,
-    `画幅 ${aspect}，电影级构图与光影，禁止字幕水印文字`
-  ].filter(Boolean);
-  const firstFramePrompt = firstFrameParts.join('。');
+  const framePrompt = (size, ...content) =>
+    [style, size, sceneDesc, charLooks, ...content, `画幅 ${aspect}，电影级构图与光影，禁止字幕水印文字`].filter(Boolean).join('。');
+  const firstFramePrompt = framePrompt(framing, visual);
+  // A camera move may end on another shot size; the one named in lastVisual wins.
+  const lastFraming = Object.keys(FRAMING_EN).some(size => lastVisual.includes(size)) ? '' : framing;
+  const prompts = videoPrompt => ({
+    firstFramePrompt,
+    ...(lastVisual ? { lastFramePrompt: framePrompt(lastFraming, lastVisual, '与首帧是同一个镜头，没有写明变化的人物、服装、场景和光线都与首帧一致') } : {}),
+    videoPrompt
+  });
+  const ending = lastVisual ? `从首帧连贯过渡到尾帧，结尾画面：${lastVisual}` : '';
 
   if (targetModel === 'seedance') {
     // Looks come from the pictures here, so a chosen outfit is spelled out in case they show other clothes.
     const clothes = castEntries.filter(([, info]) => info.clothes).map(([name, info]) => `${name}穿${info.clothes}`).join('；');
     const parts = [
       refs.length ? `参考图：${describeRefs(refs, refOwners)}` : '',
-      clothes ? `服装：${clothes}` : '',
+      // No reference pictures with two frames, so words must say who is who.
+      lastVisual ? (charLooks ? `人物：${charLooks}` : '') : (clothes ? `服装：${clothes}` : ''),
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
+      ending,
       dialogue(`{${line}}`, name => `${name || '角色'}口型自然清晰说出：`),
       sound ? `环境与音效：${sound}` : '',
       style ? `整体质感：${style}` : '',
       '动作连贯物理自然，无静止拖尾，无文字水印'
     ].filter(Boolean);
-    return { firstFramePrompt, videoPrompt: parts.join('。') };
+    return prompts(parts.join('。'));
   }
 
   if (targetModel === 'veo') {
@@ -205,24 +213,26 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
       style ? `Style: ${style}.` : '',
       charLooks ? `Characters: ${charLooks}.` : '',
       action || visual,
+      lastVisual ? `Move continuously from the first frame to the last frame, ending on: ${lastVisual}.` : '',
       veoDialogue,
       sound ? `Audio / SFX: ${sound}.` : '',
       `Aspect ratio ${aspect}, clean frame with no text or watermark.`
     ].filter(Boolean);
-    return { firstFramePrompt, videoPrompt: parts.join(' ') };
+    return prompts(parts.join(' '));
   }
 
   if (targetModel === 'kling') {
     const parts = [
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
+      ending,
       charLooks ? `人物一致性：${charLooks}` : '',
       dialogue(`“${line}”`, name => `${name || '人物'}清晰说出台词：`),
       sound ? `音效：${sound}` : '',
       style,
-      '运动流畅自然，保持首帧光线与人物服装一致，无文字水印'
+      lastVisual ? '运动流畅自然，无文字水印' : '运动流畅自然，保持首帧光线与人物服装一致，无文字水印'
     ].filter(Boolean);
-    return { firstFramePrompt, videoPrompt: parts.join('。') };
+    return prompts(parts.join('。'));
   }
 
   // vidu / hailuo / generic
@@ -230,16 +240,18 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
     [framing, camera].filter(Boolean).join('，'),
     sceneDesc,
     action || visual,
+    ending,
     charLooks ? `人物：${charLooks}` : '',
     dialogue(`“${line}”`, name => (name ? `${name}说：` : '对白：')),
     sound ? `声效：${sound}` : '',
     style
   ].filter(Boolean);
-  return { firstFramePrompt, videoPrompt: parts.join('。') };
+  return prompts(parts.join('。'));
 }
 
 const MISSING_FILES_SHOWN = 8;
-const MISSING_ACTION_SHOWN = 8;
+const SHOTS_SHOWN = 8;
+const listShots = ids => `${ids.slice(0, SHOTS_SHOWN).join('、')}${ids.length > SHOTS_SHOWN ? ' 等' : ''}`;
 
 // Pictures and voices named in cast.json / scenes.json that are not on disk. Paths are relative to that
 // file; the working directory also counts. Links and platform asset ids (no extension) are not files.
@@ -323,8 +335,12 @@ export function compileStoryboard(input = {}) {
   };
 
   const usage = new Map();
+  const lastFrame = { used: [], unused: [], voiced: [] };
   const compiled = normalized.map(shot => {
     const tier = classifyTier(shot);
+    const lastVisual = tier === 'i2v' ? lastVisualOf(shot) : '';
+    if (lastVisual) lastFrame.used.push(shot.id);
+    else if (lastVisualOf(shot)) lastFrame.unused.push(shot.id);
     const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
     const wear = shot.wear && typeof shot.wear === 'object' && !Array.isArray(shot.wear) ? shot.wear : {};
     const castEntries = [];
@@ -375,8 +391,13 @@ export function compileStoryboard(input = {}) {
     const uniqueRefs = [...refOwners.keys()];
     const deps = depsMap.get(shot.id) || [];
 
-    const { firstFramePrompt, videoPrompt } = compileDialect({
-      shot, castEntries, sceneEntry, refs: uniqueRefs, refOwners, speaker, targetModel, aspect, style
+    // Seedance and Hailuo H3 refuse reference pictures and voices next to two frames, and no other family is
+    // known to need them there. The pictures then serve to draw the frames.
+    const refs = lastVisual ? [] : uniqueRefs;
+    if (lastVisual && voiceRef) lastFrame.voiced.push(shot.id);
+
+    const prompts = compileDialect({
+      shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual
     });
 
     return {
@@ -385,10 +406,10 @@ export function compileStoryboard(input = {}) {
       tier,
       firstFrameSource: shot.firstFrameSource || (deps.length ? 'previous_tail' : 'independent'),
       dependsOn: deps.length ? (deps.length === 1 ? deps[0] : deps) : null,
-      firstFramePrompt,
-      videoPrompt,
-      refs: uniqueRefs,
-      ...(voiceRef ? { voiceRef } : {})
+      ...prompts,
+      refs,
+      ...(lastVisual && uniqueRefs.length ? { frameRefs: uniqueRefs } : {}),
+      ...(voiceRef && !lastVisual ? { voiceRef } : {})
     };
   });
 
@@ -408,7 +429,31 @@ export function compileStoryboard(input = {}) {
     warnings.push({
       id: still[0],
       code: 'MISSING_ACTION',
-      msg: `${still.length} 个人物镜头没写 action：${still.slice(0, MISSING_ACTION_SHOWN).join('、')}${still.length > MISSING_ACTION_SHOWN ? ' 等' : ''}。visual 只写首帧静态画面，动作过程（发力、触地、缓冲）请写进 action`
+      msg: `${still.length} 个人物镜头没写 action：${listShots(still)}。visual 只写首帧静态画面，动作过程（发力、触地、缓冲）请写进 action`
+    });
+  }
+
+  if (lastFrame.used.length && ['hailuo', 'generic'].includes(targetModel)) {
+    warnings.push({
+      id: lastFrame.used[0],
+      code: 'LAST_FRAME_MODEL',
+      msg: `${listShots(lastFrame.used)} 要用首尾帧生成，${targetModel === 'hailuo'
+        ? '海螺 2.3 只收首帧，请选 H3 或 Hailuo 02'
+        : '不是每个视频模型都支持，出片前请先确认所用型号'}`
+    });
+  }
+  if (lastFrame.voiced.length) {
+    warnings.push({
+      id: lastFrame.voiced[0],
+      code: 'LAST_FRAME_VOICE',
+      msg: `${listShots(lastFrame.voiced)} 有台词又用首尾帧，生成时一般不能再附音色样本，声音可能和其他镜头不同；请后期配音，或去掉 lastVisual`
+    });
+  }
+  if (lastFrame.unused.length) {
+    warnings.push({
+      id: lastFrame.unused[0],
+      code: 'LAST_FRAME_UNUSED',
+      msg: `${listShots(lastFrame.unused)} 写了 lastVisual，但按 tier 在本地合成，不会用到尾帧；要用视频模型生成请把 tier 改为 i2v`
     });
   }
 
