@@ -2,7 +2,7 @@
 // render leaves no wrong conclusion behind.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { readTakeQc, saveTakeQc } from '../src/cache.js';
-import { runCancellable } from '../src/cancel.js';
+import { endChild, runCancellable } from '../src/cancel.js';
 import { detectHardwareEncoder, hasFfmpegFilter, locateTools, runBinary, runFfmpeg } from '../src/ffmpeg.js';
 import { renderHtmlMotion } from '../src/html-motion.js';
 import { inspectBatch } from '../src/inspect.js';
@@ -127,6 +127,52 @@ test('runBinary：取消会结束子进程；已取消时不再启动新的', as
   fs.rmSync(pidFile);
   await assert.rejects(runCancellable(controller.signal, () => runBinary(process.execPath, ['-e', script])), { code: 'CANCELLED' });
   assert.ok(!fs.existsSync(pidFile));
+});
+
+// Chocolatey and Scoop put a launcher on PATH that starts the real ffmpeg.
+test('Windows：取消和超时会连同启动器带起的程序一起结束', { skip: process.platform !== 'win32' }, async t => {
+  const pidFile = path.join(tempDir(t), 'pid');
+  const real = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+  const launcher = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(real)}], { stdio: 'inherit' }); setInterval(() => {}, 1000)`;
+  const started = () => until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8'), '真正的程序启动').then(Number);
+
+  const controller = new AbortController();
+  const cancelled = runCancellable(controller.signal, () => runBinary(process.execPath, ['-e', launcher]));
+  const first = await started();
+  controller.abort();
+  await assert.rejects(cancelled, { code: 'CANCELLED' });
+  await until(() => !alive(first), '取消后退出', 3000);
+
+  fs.rmSync(pidFile);
+  const late = assert.rejects(runBinary(process.execPath, ['-e', launcher], { timeoutMs: 4000 }), /未完成，已终止/);
+  const second = await started();
+  await late;
+  await until(() => !alive(second), '超时后退出', 3000);
+});
+
+test('结束子进程：Windows 结束整个进程树，失败时退回直接结束；其他系统直接结束', () => {
+  const started = [];
+  const run = (bin, args) => { const p = new EventEmitter(); started.push({ bin, args, p }); return p; };
+  const child = () => { const signals = []; return { pid: 42, signals, kill: s => signals.push(s) }; };
+  const win = { platform: 'win32', env: { SystemRoot: 'D:\\Win' }, run };
+
+  const done = child();
+  endChild(done, 'SIGKILL', win);
+  assert.equal(started[0].bin, 'D:\\Win\\System32\\taskkill.exe');
+  assert.deepEqual(started[0].args, ['/PID', '42', '/T', '/F']);
+  started[0].p.emit('close', 0);
+  assert.deepEqual(done.signals, []);
+
+  for (const [event, value] of [['error', new Error('ENOENT')], ['close', 128]]) {
+    const left = child();
+    endChild(left, 'SIGKILL', win);
+    started.at(-1).p.emit(event, value);
+    assert.deepEqual(left.signals, ['SIGKILL'], event);
+  }
+  const posix = child();
+  endChild(posix, 'SIGTERM', { platform: 'linux', run });
+  assert.deepEqual(posix.signals, ['SIGTERM']);
+  assert.equal(started.length, 3);
 });
 
 test('取消不会留下错误结论：编码器、滤镜与质检结果都不受影响', async t => {

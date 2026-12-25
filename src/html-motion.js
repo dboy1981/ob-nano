@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { cancelSignal, killOnCancel, throwIfCancelled } from './cancel.js';
+import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
 
@@ -529,11 +529,12 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
     } finally {
       if (cdp) cdp.close();
       if (chromeChild.exitCode == null && chromeChild.signalCode == null) {
-        try { chromeChild.kill(); } catch {}
+        endChild(chromeChild, 'SIGTERM');
       }
       let timer;
       await Promise.race([chromeGone, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]);
       clearTimeout(timer);
+      chromeChild.stderr.destroy(); // a helper that is still there must not keep this process alive
     }
   });
 }
@@ -636,7 +637,7 @@ export async function renderHtmlMotion({
     } finally {
       if (ff.exitCode == null) {
         try { ff.stdin?.destroy(); } catch {}
-        try { ff.kill(); } catch {}
+        endChild(ff, 'SIGTERM');
       }
     }
   });

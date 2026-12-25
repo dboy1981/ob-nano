@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cancelSignal, killOnCancel, throwIfCancelled } from './cancel.js';
+import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { NanoError, configuredRoots } from './security.js';
 import { findKokoroPython } from './kokoro.js';
 
@@ -194,11 +194,14 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     const child = spawn(bin, args, {
       cwd,
       ...(env ? { env } : {}),
-      stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      timeout: timeoutMs,
-      killSignal: 'SIGKILL' // a stuck ffmpeg ignores SIGTERM
+      stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe']
     });
     killOnCancel(child);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      endChild(child);
+    }, timeoutMs);
     const out = [];
     const err = [];
     let errBytes = 0;
@@ -213,13 +216,15 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       child.stdin.end(input);
     }
     child.on('error', error => {
+      clearTimeout(timer);
       reject(new NanoError('TOOL_FAILED', `${step} 启动失败：${error.message}`, { step }));
     });
     child.on('close', code => {
+      clearTimeout(timer);
       const stderr = Buffer.concat(err).toString('utf8');
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
       if (signal?.aborted) return reject(new NanoError('CANCELLED', '调用已取消', { step }));
-      if (child.killed) {
+      if (timedOut) {
         return reject(new NanoError('TOOL_FAILED', `${step} 超过 ${Math.round(timeoutMs / 1000)} 秒未完成，已终止`, { step, timeoutMs }));
       }
       const tail = stderr.trim().split(/\r?\n/).slice(-4).join(' ').slice(0, 600);
