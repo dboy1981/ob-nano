@@ -177,9 +177,9 @@ test('结束子进程：Windows 结束整个进程树，失败时退回直接结
 
 test('结束子进程：Windows 上刚启动的先等启动器带起真正的程序，仍有漏网时放开管道，不让调用一直等', async () => {
   const started = [];
-  const run = () => { const p = new EventEmitter(); started.push(Date.now()); setImmediate(() => p.emit('close', 0)); return p; };
+  const run = () => { started.push(Date.now()); return new EventEmitter(); }; // a taskkill that never returns
   const pipe = () => ({ closed: false, destroy() { this.closed = true; } });
-  const child = () => Object.assign(new EventEmitter(), { pid: 42, stdio: [null, pipe(), pipe()], kill() {} });
+  const child = () => Object.assign(new EventEmitter(), { pid: 42, stdio: [null, pipe(), pipe()], killed: 0, kill() { this.killed++; } });
   const win = { platform: 'win32', env: {}, run, launchMs: 120, letGoMs: 60 };
 
   const fresh = killOnCancel(child());
@@ -189,6 +189,7 @@ test('结束子进程：Windows 上刚启动的先等启动器带起真正的程
   await until(() => started.length, '结束启动器', 5000);
   assert.ok(started[0] - at >= 100, `只等了 ${started[0] - at} 毫秒`);
   await until(() => fresh.stdio[1].closed && fresh.stdio[2].closed, '放开管道', 5000);
+  assert.equal(fresh.killed, 1);
 
   // It ended by itself before the wait was over, or closed in time: nothing is left to do.
   const gone = killOnCancel(child());

@@ -23,8 +23,8 @@ const seenAt = new WeakMap();
 
 // Ends a child and, on Windows, everything it started: Chocolatey, Scoop and Python venvs put a small launcher on PATH,
 // and ending only that leaves the real program running with our pipes open. A launcher that is ended before it has
-// started the program would do the same, so a new child gets a moment first. Should a program slip through anyway,
-// our ends of its pipes are closed, so that the call does not wait for it.
+// started the program would do the same, so a new child gets a moment first. Should taskkill hang or a program slip
+// through anyway, the child is ended directly and our ends of its pipes are closed, so that the call never waits for it.
 export function endChild(child, signal = 'SIGKILL', { platform = process.platform, env = process.env, run = spawn, launchMs = LAUNCH_MS, letGoMs = LET_GO_MS } = {}) {
   const direct = () => { try { child.kill(signal); } catch {} };
   if (platform !== 'win32' || child.pid == null) return direct();
@@ -33,7 +33,7 @@ export function endChild(child, signal = 'SIGKILL', { platform = process.platfor
     const killer = run(taskkill, ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     killer.once('error', direct);
     killer.once('close', code => { if (code !== 0) direct(); });
-    const letGo = setTimeout(() => { for (const pipe of child.stdio ?? []) pipe?.destroy(); }, letGoMs);
+    const letGo = setTimeout(() => { direct(); for (const pipe of child.stdio ?? []) pipe?.destroy(); }, letGoMs);
     child.once('close', () => clearTimeout(letGo));
   };
   const wait = (seenAt.get(child) ?? 0) + launchMs - Date.now();
