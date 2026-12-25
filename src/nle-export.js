@@ -16,10 +16,13 @@ function xmlEscape(s) {
     .replace(/"/g, '&quot;');
 }
 
-function toRational(sec, fps = 24) {
-  const frames = Math.max(1, Math.round(sec * fps));
-  return `${frames}/${fps}s`;
-}
+const toFrame = (sec, fps) => Math.max(0, Math.round(sec * fps));
+// Positions may be 0; lengths are at least one frame.
+const position = (sec, fps) => `${toFrame(sec, fps)}/${fps}s`;
+const length = (sec, fps) => `${Math.max(1, toFrame(sec, fps))}/${fps}s`;
+// Measured between rounded cut points, so that neighbouring clips neither overlap nor leave a gap.
+const clipLength = (c, fps) =>
+  `${Math.max(1, toFrame(c.timelineStart + c.clipDuration, fps) - toFrame(c.timelineStart, fps))}/${fps}s`;
 
 function sameRealFile(a, b, platform = process.platform) {
   try {
@@ -72,10 +75,10 @@ export function exportNle({
   if (fmt === 'fcpxml') {
     const outPath = path.join(dir, `${stem}.fcpxml`);
     const resources = clips.map((c, idx) =>
-      `    <asset id="r${idx + 2}" name="${xmlEscape(c.id)}" src="${xmlEscape(pathToFileURL(c.absSrc).href)}" hasVideo="1" hasAudio="${c.hasAudio ? 1 : 0}" duration="${toRational(c.sourceDuration, fps)}"/>`
+      `    <asset id="r${idx + 2}" name="${xmlEscape(c.id)}" src="${xmlEscape(pathToFileURL(c.absSrc).href)}" hasVideo="1" hasAudio="${c.hasAudio ? 1 : 0}" duration="${length(c.sourceDuration, fps)}"/>`
     ).join('\n');
     const spine = clips.map((c, idx) =>
-      `          <asset-clip ref="r${idx + 2}" offset="${toRational(c.timelineStart, fps)}" name="${xmlEscape(c.id)}" start="${toRational(c.trimStart, fps)}" duration="${toRational(c.clipDuration, fps)}"/>`
+      `          <asset-clip ref="r${idx + 2}" offset="${position(c.timelineStart, fps)}" name="${xmlEscape(c.id)}" start="${position(c.trimStart, fps)}" duration="${clipLength(c, fps)}"/>`
     ).join('\n');
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
@@ -87,7 +90,7 @@ ${resources}
   <library>
     <event name="${xmlEscape(stem)}">
       <project name="${xmlEscape(stem)}">
-        <sequence format="r1" duration="${toRational(totalDuration, fps)}">
+        <sequence format="r1" duration="${length(totalDuration, fps)}">
           <spine>
 ${spine}
           </spine>
