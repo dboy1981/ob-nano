@@ -158,25 +158,26 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref, still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines, lip-sync', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref, hasPerson (if no ref), still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
-        contactSheetOut: str('JPEG with frames (+ ref portraits) of all but hard_fail clips'),
-        framesPerClip: int('Frames per clip on the sheet, 1-8 (default 4)'),
+        contactSheetOut: str('JPEG of all but hard_fail clips'),
+        framesPerClip: int('Frames per clip, 1-8 (default 4)'),
         tileWidth: int('Tile width in pixels (default 320)'),
         lipSync: bool('Check lip-sync even without expectedLine'),
-        transcribe: oneOf(['auto', 'true', 'false'], 'auto (default) runs Whisper if set up; true flags if missing; false skips')
+        transcribe: oneOf(['auto', 'true', 'false'], 'auto (default): Whisper if set up; true flags if missing')
       }
     },
     outputSchema: reply({
       pending: bool('No verdicts yet: call again'),
       summary: obj('Number of files per verdict'),
       items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
-      lineCheck: obj('Script lines checked, flagged and unchecked (not transcribed)'),
+      lineCheck: obj('Script lines checked, flagged, unchecked (no transcript)'),
+      faceCheck: obj('Faces compared, and why not'),
       missing: list('Shot ids without a file', 'string'),
       picked: list('Shots with several takes, and the one used', 'string'),
       flagged: list('summary: positions in items that need attention, from 0', 'integer'),
-      contactSheet: any('Contact sheet path, or null'),
+      contactSheet: any('Path or null'),
       ...saved
     }),
     annotations: hints(true, true)

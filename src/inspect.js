@@ -355,6 +355,27 @@ function unreadable(item, err) {
   return { id: item.id, kind: 'unknown', absPath: item.absPath, verdict, line: item.expectedLine ? 'unchecked' : undefined, issues: [issue] };
 }
 
+const FACE_GAPS = {
+  not_installed: '没有安装人脸比对，脸中途换了人查不出；安装方法见 ob-nano-setup',
+  no_person: '不知道画面里有没有人物；有的话请在 inputs 里给 ref（定妆照），没有定妆照就加 hasPerson:true',
+  needs_ref: '当前的人脸比对程序需要 ref（定妆照）',
+  short: '不到 1 秒，太短',
+  unclear: '开头或结尾没有足够清楚的单人正脸（侧脸、挡脸、脸太小或多人同框），请看联系表',
+  ref_only: '只和定妆照比了；开头或结尾没有足够清楚的单人正脸，中途换人请看联系表',
+  ref_unclear: '定妆照里没有认出清楚的单人正脸，只比了开头和结尾',
+  failed: '人脸比对没有运行成功，可以重试；仍不行请按 ob-nano-setup 检查安装'
+};
+
+// How many takes had their faces compared, and why the others did not, so a skipped check is not mistaken for a pass.
+function faceReport(inspected) {
+  const known = inspected.filter(x => x.face && (x.face.checked || x.face.gap));
+  if (!known.length) return null;
+  const gaps = Object.entries(FACE_GAPS)
+    .map(([gap, why]) => ({ ids: known.filter(x => x.face.gap === gap).map(x => x.id), why }))
+    .filter(g => g.ids.length);
+  return { checked: known.filter(x => x.face.checked).length, ...(gaps.length && { gaps }) };
+}
+
 const FROZEN_SHARE = 0.8;
 const spans = list => list.slice(0, 5).map(spanText).join('、');
 
@@ -528,6 +549,8 @@ async function inspectOne(item, input) {
     ...asrFields(asr),
     ...(lineMatch != null ? { lineMatch } : {}),
     line,
+    // A storyboard already says which shots have people: the others need no remark.
+    face: item.fromShots && !item.hasPerson ? undefined : idCheck.faceCheck,
     look: idCheck.identity?.shiftAt ?? jumps[0],
     issues,
     ...(suggestedFix ? { suggestedFix } : {})
@@ -553,6 +576,7 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
       still: item.still === true,
       silent: item.silent === true,
       hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine),
+      fromShots: item.fromShots === true,
       full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
       prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null,
@@ -591,12 +615,14 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
   // Say how many scripted lines were really compared, so a missing whisper setup is not mistaken for a pass.
   const lines = { checked: 0, flagged: 0, unchecked: 0 };
   for (const x of inspected) if (x.line) lines[x.line]++;
+  const faceCheck = faceReport(inspected);
 
   return {
     contactSheet,
     summary,
     ...(inspected.some(x => x.line) ? { lineCheck: lines } : {}),
+    ...(faceCheck && { faceCheck }),
     ...(input.shotTakes || {}),
-    items: inspected.map(({ absPath: _omit, refPath: _ref, line: _line, look: _look, ...rest }) => rest)
+    items: inspected.map(({ absPath: _omit, refPath: _ref, line: _line, face: _face, look: _look, ...rest }) => rest)
   };
 }

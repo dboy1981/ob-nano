@@ -299,7 +299,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Files: [{path, id, expectedDuration, expectedLine, ref, still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines, lip-sync"
+            "description": "Files: [{path, id, expectedDuration, expectedLine, ref, hasPerson (if no ref), still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines"
           },
           "path": {
             "type": "string",
@@ -311,11 +311,11 @@
           },
           "contactSheetOut": {
             "type": "string",
-            "description": "JPEG with frames (+ ref portraits) of all but hard_fail clips"
+            "description": "JPEG of all but hard_fail clips"
           },
           "framesPerClip": {
             "type": "integer",
-            "description": "Frames per clip on the sheet, 1-8 (default 4)"
+            "description": "Frames per clip, 1-8 (default 4)"
           },
           "tileWidth": {
             "type": "integer",
@@ -331,7 +331,7 @@
               "true",
               "false"
             ],
-            "description": "auto (default) runs Whisper if set up; true flags if missing; false skips"
+            "description": "auto (default): Whisper if set up; true flags if missing"
           }
         }
       }

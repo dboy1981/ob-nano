@@ -82,9 +82,9 @@ function summarize(data, tool) {
     return { mode, score, duration, clipCount, counts, suggestedOps: suggestedOps.length, transcriptsMissing: transcriptsMissing?.length || 0 };
   }
   if (data.items) {
-    const { contactSheet, summary, items, lineCheck, missing, picked } = data;
+    const { contactSheet, summary, items, lineCheck, faceCheck, missing, picked } = data;
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
-    return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
+    return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(faceCheck && { faceCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
   }
   const { clips, timeline, checks, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
   const blockedClips = (checks || []).filter(check => check.blocked).map(check => check.clip);

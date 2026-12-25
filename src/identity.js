@@ -113,6 +113,17 @@ export function resolveShotPrimaryRef(shot, { castDict = {}, castDir = null } = 
   return { character: ordered[0] || null, refPath: null };
 }
 
+// What the face comparison could not do for one take, or null when it did everything.
+function faceGap({ bridge, hasPerson, refPath, duration, seen, face }) {
+  if (!bridge) return hasPerson ? 'not_installed' : null;
+  if (!hasPerson) return 'no_person';
+  if (bridge.kind !== 'sface') return !refPath ? 'needs_ref' : face ? null : 'unclear';
+  if (duration < 1) return 'short';
+  if (!seen) return 'failed';
+  if (face?.faceKept == null) return face?.faceSim == null ? 'unclear' : 'ref_only';
+  return refPath && face.faceSim == null ? 'ref_unclear' : null;
+}
+
 export async function measureIdentity({
   file,
   duration = 0,
@@ -152,8 +163,9 @@ export async function measureIdentity({
   }
 
   let face = null;
+  let seen = null;
   if (bridge?.kind === 'sface') {
-    const seen = hasPerson ? await readTakeFaces(bridge, file, { duration: dur, refPath }).catch(() => null) : null;
+    seen = hasPerson ? await readTakeFaces(bridge, file, { duration: dur, refPath }).catch(() => null) : null;
     face = seen && compareTakeFaces(seen);
   } else if (bridge && refPath && fs.existsSync(refPath)) {
     await withTempDir('facecheck', async dir => {
@@ -169,7 +181,7 @@ export async function measureIdentity({
     });
   }
 
-  return evaluateIdentityPatches({
+  const result = evaluateIdentityPatches({
     headPatch: p0,
     midPatch: pMid,
     tailPatch: pTail,
@@ -181,6 +193,13 @@ export async function measureIdentity({
     faceChangedAt: face?.changedAt,
     appearanceShift
   });
+  return {
+    ...result,
+    faceCheck: {
+      checked: face?.faceSim != null || face?.faceKept != null,
+      gap: faceGap({ bridge, hasPerson, refPath, duration: dur, seen, face })
+    }
+  };
 }
 
 // ob_frame mode="cast_sheet": per-character horizontal comparison grid [ref | shot1 | shot2 ...] across an episode.

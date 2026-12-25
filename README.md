@@ -164,7 +164,7 @@ Results are cached in `.ob-cache/` next to the media (render segments next to `t
 
 ### Optional: face comparison
 
-Once installed, `ob_inspect` also catches a face that turns into someone else while hair and clothes stay the same (`IDENTITY_DRIFT`), and a person who is not the one in the portrait (`FACE_MISMATCH`). It uses OpenCV's [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from `~/.ob-nano/face` and runs entirely on your computer. The download is about 75 MB; OB-Nano never installs it. Side views, covered or tiny faces and two people in frame are skipped. The `ob-nano-setup` skill has the exact commands.
+Once installed, `ob_inspect` also catches a face that turns into someone else while hair and clothes stay the same (`IDENTITY_DRIFT`), and a person who is not the one in the portrait (`FACE_MISMATCH`). It uses OpenCV's [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) from `~/.ob-nano/face` and runs entirely on your computer. The download is about 75 MB; OB-Nano never installs it. Side views, covered or tiny faces and two people in frame are skipped. With a storyboard, shots that list characters are compared automatically; for a single file pass `ref` (a portrait, more accurate) or, without one, `hasPerson:true`. `faceCheck` in the reply says how many takes were compared and why the others were not. The `ob-nano-setup` skill has the exact commands.
 
 ### Direct CLI Access to Local Wiki Memory
 

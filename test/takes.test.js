@@ -25,7 +25,8 @@ function project(t) {
     fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
     return file;
   };
-  const env = { ...process.env, OB_ROOTS: dir };
+  // The same replies whether or not this computer has the optional face comparison.
+  const env = { ...process.env, OB_ROOTS: dir, OB_NANO_FACE_CMD: '', OB_NANO_FACE_PYTHON: path.join(dir, 'none') };
   // One fresh standard MCP server per call.
   const rpc = (name, args, failed = false) => {
     const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n';

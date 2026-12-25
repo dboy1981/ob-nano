@@ -373,7 +373,7 @@ test('人脸比对：开头到结尾换了人会报，侧脸、挡脸和两人�
   assert.equal(compareTakeFaces({ ref: A, faces: take(i => (i < 10 ? A : null)) }).faceKept, undefined);
 });
 
-test('标准 MCP stdio：装了人脸模型时 ob_inspect 查出中途换人，没装时照常质检', async t => {
+test('标准 MCP stdio：装了人脸模型时 ob_inspect 查出中途换人；没比对时说明原因', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-人脸 '));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const clip = path.join(dir, '镜头 1.mp4');
@@ -387,7 +387,9 @@ test('标准 MCP stdio：装了人脸模型时 ob_inspect 查出中途换人，�
 if (path.basename(process.argv[1] || '') === 'faces.py') {
   const { images } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
   if (!images.every(p => fs.existsSync(p))) process.exit(1);
-  process.stdout.write(JSON.stringify({ faces: images.map((p, i) => (i <= 10 ? [1, 0] : [0.6, 0.8])) }));
+  const mode = process.env.FAKE_FACES;
+  if (mode === 'crash') process.exit(1);
+  process.stdout.write(JSON.stringify({ faces: images.map((p, i) => (mode === 'none' || (mode === 'start' && i > 10) ? null : i <= 10 ? [1, 0] : [0.6, 0.8])) }));
   process.exit(0);
 }`);
   const home = path.join(dir, 'home');
@@ -395,24 +397,61 @@ if (path.basename(process.argv[1] || '') === 'faces.py') {
   fs.mkdirSync(root, { recursive: true });
   for (const name of ['face_detection_yunet_2026may.onnx', 'face_recognition_sface_2021dec.onnx']) fs.writeFileSync(path.join(root, name), '');
 
-  const inspect = async env => {
+  const inspect = async (env, inputs = [{ path: clip, ref }], detail = 'full') => {
     const mcp = spawnMcp({ HOME: home, USERPROFILE: home, OB_NANO_FACE_CMD: '', OB_USER_WIKI_DIR: path.join(dir, 'wiki'), ...env });
     try {
       await mcp.request('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'face-test', version: '1.0' } });
       mcp.notify('notifications/initialized', {});
-      const res = await mcp.request('tools/call', { name: 'ob_inspect', arguments: { inputs: [{ path: clip, ref }], transcribe: 'false', detail: 'full' } });
+      const res = await mcp.request('tools/call', { name: 'ob_inspect', arguments: { inputs, transcribe: 'false', detail } });
       assert.ok(!res.result.isError, JSON.stringify(res.result));
-      return res.result.structuredContent.items[0];
+      return res.result.structuredContent;
     } finally {
       mcp.child.kill();
     }
   };
-  const plain = await inspect({ OB_NANO_FACE_PYTHON: path.join(dir, 'missing') });
+  const missing = { OB_NANO_FACE_PYTHON: path.join(dir, 'missing') };
+  const { items: [plain], faceCheck: notInstalled } = await inspect(missing);
   assert.equal(plain.identity.faceKept, undefined);
   assert.ok(!plain.issues.some(i => /换了一个人/.test(i.msg)));
 
-  const checked = await inspect({ OB_NANO_FACE_PYTHON: process.execPath, NODE_OPTIONS: `--require "${fake.replaceAll('\\', '/')}"` });
+  assert.equal(notInstalled.checked, 0);
+  assert.deepEqual(notInstalled.gaps.map(g => g.ids), [['item_1']]);
+  assert.match(notInstalled.gaps[0].why, /没有安装/);
+  assert.equal((await inspect(missing, [{ path: clip }])).faceCheck, undefined, 'nothing to say about a file without people');
+
+  const installed = { OB_NANO_FACE_PYTHON: process.execPath, NODE_OPTIONS: `--require "${fake.replaceAll('\\', '/')}"` };
+  const { items: [checked], faceCheck } = await inspect(installed);
+  assert.deepEqual(faceCheck, { checked: 1 });
   assert.equal(checked.identity.faceKept, 0.6);
   assert.equal(checked.verdict, 'review');
   assert.match(checked.issues.find(i => i.code === 'IDENTITY_DRIFT').msg, /约 2\.0s 起脸像是换了一个人/);
+
+  // Each file that was not compared is named with the reason, at every level of detail.
+  const files = [{ id: '风景', path: clip }, { id: '人物', path: clip, hasPerson: true }];
+  for (const detail of ['full', 'compact', 'summary']) {
+    const mixed = (await inspect(installed, files, detail)).faceCheck;
+    assert.equal(mixed.checked, 1, detail);
+    assert.deepEqual(mixed.gaps.map(g => g.ids), [['风景']], detail);
+    assert.match(mixed.gaps[0].why, /hasPerson:true/);
+  }
+  // A storyboard says who is in a shot, so a shot without characters needs no remark.
+  const shotsPath = path.join(dir, 'shots.json');
+  fs.mkdirSync(path.join(dir, 'takes'));
+  for (const id of ['s01', 's02']) fs.copyFileSync(clip, path.join(dir, 'takes', `${id}.mp4`));
+  fs.writeFileSync(shotsPath, JSON.stringify([{ id: 's01', duration: 4, visual: '空镜' }, { id: 's02', duration: 4, characters: ['甲'], visual: '甲走来' }]));
+  assert.deepEqual((await inspect(installed, [{ shotsPath }])).faceCheck, { checked: 1 });
+
+  // Results are cached per file and portrait: a copy with other bytes is needed for each answer.
+  const answer = async (mode, withRef) => {
+    const copy = path.join(dir, `${mode}.mp4`);
+    await runFfmpeg(['-y', '-v', 'error', '-i', clip, '-c', 'copy', '-metadata', `title=${mode}`, copy]);
+    return (await inspect({ ...installed, FAKE_FACES: mode }, [{ path: copy, ...(withRef ? { ref } : { hasPerson: true }) }])).faceCheck;
+  };
+  const none = await answer('none');
+  assert.equal(none.checked, 0);
+  assert.match(none.gaps[0].why, /没有足够清楚的单人正脸/);
+  const start = await answer('start', true);
+  assert.equal(start.checked, 1);
+  assert.match(start.gaps[0].why, /只和定妆照比了/);
+  assert.match((await answer('crash')).gaps[0].why, /没有运行成功/);
 });

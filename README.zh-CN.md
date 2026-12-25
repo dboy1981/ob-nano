@@ -164,7 +164,7 @@ node bin/ob-nano.js host setup claude-code   # 加 --roots "<文件夹>" 可限�
 
 ### 可选：人脸比对
 
-装上后，`ob_inspect` 能查出发型和衣服都没变、只有脸中途换了人的镜头（`IDENTITY_DRIFT`），以及和定妆照不是同一个人的镜头（`FACE_MISMATCH`）。使用 OpenCV 的 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 与 [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)，放在 `~/.ob-nano/face`，全程在本机运行，不上传画面；下载约 75 MB，OB-Nano 不会自动安装。侧脸、挡脸、脸太小或两人同框时跳过。具体命令见 `ob-nano-setup` Skill。
+装上后，`ob_inspect` 能查出发型和衣服都没变、只有脸中途换了人的镜头（`IDENTITY_DRIFT`），以及和定妆照不是同一个人的镜头（`FACE_MISMATCH`）。使用 OpenCV 的 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 与 [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)，放在 `~/.ob-nano/face`，全程在本机运行，不上传画面；下载约 75 MB，OB-Nano 不会自动安装。侧脸、挡脸、脸太小或两人同框时跳过。按分镜检查时，写了人物的镜头会自动比对；单独检查一个文件时，请给 `ref`（定妆照，查得更准），没有定妆照就加 `hasPerson:true`。回执里的 `faceCheck` 会写明比对了几条，以及其余的为什么没比。具体命令见 `ob-nano-setup` Skill。
 
 ### 直接用 CLI 维护本地 Wiki 与拍摄记录
 
