@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { saveTakeQc } from '../src/cache.js';
 import { probeMedia, runFfmpeg } from '../src/ffmpeg.js';
+import { resolveShotPrimaryRef } from '../src/identity.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ob-nano.js');
 const pipeline = ['inspect', 'safe_fix', 'reinspect', 'render', 'verify'];
@@ -125,6 +126,37 @@ test('首尾帧（标准 MCP stdio 与 CLI）：编译、报告分页、按尾�
   rpc('ob_frame', { mode: 'tail', src: file('takes/s1.mp4'), out: file('s1_last.png') });
   const pair = rpc('ob_frame', { mode: 'pair', src: file('s1_last.png'), compareSrc: file('takes/s1.mp4'), times: [0, 1.9], out: file('qc/s1.jpg') });
   assert.ok(fs.existsSync(pair.out));
+});
+
+test('角色多视图（标准 MCP stdio）：Skill 里的切图和 cast 示例照抄可用，正面图排第一并用于质检', async t => {
+  const { dir, file, write, rpc } = project(t);
+  const skill = fs.readFileSync(path.resolve(path.dirname(BIN), '..', 'skills', 'ob-nano-prompt-craft', 'SKILL.md'), 'utf8');
+  const [slice, cast] = [...skill.matchAll(/```json\r?\n([\s\S]*?)```/g)].map(m => JSON.parse(m[1]));
+
+  // One colour per panel: front red, full green, side blue, back white.
+  fs.mkdirSync(file('assets'));
+  await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=360x640',
+    '-vf', 'format=rgb24,drawbox=180:0:180:320:lime:fill,drawbox=0:320:180:320:blue:fill,drawbox=180:320:180:320:white:fill',
+    '-frames:v', '1', file(slice.src)]);
+  const cut = rpc('ob_frame', slice);
+  assert.equal(cut.warnings, undefined);
+  const colour = async name => {
+    const raw = file(`${path.basename(name)}.rgb`);
+    await runFfmpeg(['-nostdin', '-y', '-v', 'error', '-i', file(name), '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+    return [...fs.readFileSync(raw)].map(v => (v > 127 ? 1 : 0)).join('');
+  };
+  const { ref, refs } = cast.林晚;
+  assert.deepEqual([ref, ...refs], slice.outPaths);
+  assert.deepEqual(await Promise.all([ref, ...refs].map(colour)), ['100', '010', '001', '111']);
+
+  write('cast.json', cast);
+  const shot = { id: 's1', duration: 4, characters: ['林晚'], visual: '林晚背对镜头', action: '林晚转身' };
+  write('shots.json', { shots: [shot] });
+  const { compiled, warnings } = rpc('ob_compile', { shotsPath: file('shots.json'), castPath: file('cast.json'), targetModel: 'seedance' });
+  assert.deepEqual(compiled[0].refs, slice.outPaths);
+  assert.match(compiled[0].videoPrompt, /@图1、@图2、@图3、@图4 是林晚/);
+  assert.ok(!warnings.some(w => w.code === 'MISSING_FILE'));
+  assert.equal(path.basename(resolveShotPrimaryRef(shot, { castDict: cast, castDir: dir }).refPath), 'lin-front.png');
 });
 
 test('渲染前体检（标准 MCP stdio）：黑边、坏头尾、缺配音一次说清，套用建议后不再提醒', async t => {
