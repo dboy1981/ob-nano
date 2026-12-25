@@ -9,6 +9,7 @@ const MAX_SCHEMA_BYTES = 16384;
 const MAX_LOCALE_BYTES = 64 * 1024;
 const MAX_ICON_BYTES = 184320;
 const MAX_WHEN_TO_USE_CHARS = 300;
+const MAX_TOOL_DESCRIPTION_CHARS = 1024;
 export const NODE_REQUEST_TIMEOUT_MS = Object.freeze({ min: 1000, max: 120000 });
 // Everything here is loaded into the agent's context. The budget leaves room to document every
 // parameter while staying below the 20KB of legacy OpenBacklot.
@@ -76,6 +77,11 @@ export function validateCindyPlugin(pluginDir) {
     if (!t?.name || RESERVED_KEYS.has(t.name)) { errors.push(`非法工具名：${t?.name}`); continue; }
     if (toolMap.has(t.name)) errors.push(`工具名重复：${t.name}`);
     toolMap.set(t.name, t);
+    // Cindy refuses to install the whole plugin when one description is empty or too long.
+    const description = typeof t.description === 'string' ? t.description : '';
+    if (!description.trim() || description.length > MAX_TOOL_DESCRIPTION_CHARS) {
+      errors.push(`工具 ${t.name} 的 description 必须是 1–${MAX_TOOL_DESCRIPTION_CHARS} 字符的非空字符串（当前 ${description.length}）`);
+    }
     const bytes = Buffer.byteLength(JSON.stringify(t.parameters ?? {}), 'utf8');
     if (bytes > MAX_SCHEMA_BYTES) errors.push(`工具 ${t.name} 参数体积超限`);
   }

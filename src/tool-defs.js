@@ -327,7 +327,7 @@ export const TOOLS = Object.freeze([
     title: 'Edit and render timeline',
     description: 'Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n' +
       '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
-      '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\n' +
+      '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\n' +
       'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means the pipeline stopped: checks marks every blocked clip. ' +
       'To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. ' +
       'Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.',

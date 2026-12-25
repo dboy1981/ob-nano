@@ -30,6 +30,13 @@ test('Cindy 入口 timeoutMs 必须落在宿主允许范围内，否则静态校
   const ghost = JSON.parse(fs.readFileSync(path.join(bad, 'ghost.json'), 'utf8'));
   fs.writeFileSync(path.join(bad, 'ghost.json'), JSON.stringify({ ...ghost, whenToUse: 'x'.repeat(301) }));
   assert.ok(validateCindyPlugin(bad).errors.some(e => e.includes('whenToUse')));
+
+  // One empty or over-long tool description makes the whole plugin impossible to install.
+  for (const description of ['', 'x'.repeat(1025)]) {
+    const tools = ghost.tools.map((tool, i) => (i ? tool : { ...tool, description }));
+    fs.writeFileSync(path.join(bad, 'ghost.json'), JSON.stringify({ ...ghost, tools }));
+    assert.ok(validateCindyPlugin(bad).errors.some(e => e.includes(`工具 ${ghost.tools[0].name} 的 description`)));
+  }
 });
 
 test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转发验证（含 system-wiki 隔离）', async t => {
