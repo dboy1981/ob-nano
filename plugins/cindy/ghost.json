@@ -608,7 +608,7 @@
           },
           "animate": {
             "type": "boolean",
-            "description": "html: frame-by-frame motion (auto on with __obSeek)"
+            "description": "html: frame-by-frame motion (auto on with __obSeek or __timelines)"
           },
           "slides": {
             "type": "array",

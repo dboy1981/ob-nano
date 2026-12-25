@@ -295,7 +295,7 @@ export const TOOLS = Object.freeze([
         html: str('html: page source'),
         htmlPath: str('html: page file; may use sibling files'),
         transparent: bool('html: alpha (.mov ProRes 4444 or .webm VP9)'),
-        animate: bool('html: frame-by-frame motion (auto on with __obSeek)'),
+        animate: bool('html: frame-by-frame motion (auto on with __obSeek or __timelines)'),
         slides: list('animatic: [{image, audio, duration (0.5-20 s)}]', 'object'),
         deckPath: str('ppt: deck.json, shots.json, or .pptx'),
         deck: obj('ppt: inline {title, theme, aspect, slides:[...]}'),

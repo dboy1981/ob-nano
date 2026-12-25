@@ -15,11 +15,16 @@ export function hasHtmlSeekHook(htmlContent) {
   return /\b(?:window\.)?__(?:obSeek|seek)\b/.test(htmlContent);
 }
 
+// Detect paused GSAP timelines registered on window.__timelines, the HyperFrames page convention.
+export function hasHtmlTimelines(htmlContent) {
+  return typeof htmlContent === 'string' && /\b__timelines\b/.test(htmlContent);
+}
+
 // Resolve whether html mode should capture frame-by-frame motion instead of a static card.
 export function shouldAnimateHtml(htmlContent, explicitAnimate) {
   if (explicitAnimate === true) return true;
   if (explicitAnimate === false) return false;
-  return hasHtmlSeekHook(htmlContent);
+  return hasHtmlSeekHook(htmlContent) || hasHtmlTimelines(htmlContent);
 }
 
 // Pages that run scripts need the CDP page even for a single still: WebGL and ES modules only work
@@ -123,6 +128,39 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
   ];
 }
 
+// Runs inside the page when it has no seek hook: drive every timeline on window.__timelines and show
+// each .clip only during [data-start, data-start + data-duration). Starts count from the enclosing composition.
+const SEEK_TIMELINES = `(t => {
+  const timelines = Object.entries(window.__timelines || {});
+  if (!timelines.length) return;
+  const startOf = el => {
+    if (!el) return 0;
+    const parent = el.parentElement;
+    return (Number(el.dataset.start) || 0) + startOf(parent && parent.closest('[data-composition-id]'));
+  };
+  for (const [id, tl] of timelines) {
+    // A timeline nested in another one is moved by its parent.
+    if (!tl || (tl.parent && tl.parent.parent)) continue;
+    const local = Math.max(0, t - startOf(document.querySelector('[data-composition-id="' + CSS.escape(id) + '"]')));
+    if (typeof tl.pause === 'function') tl.pause();
+    if (typeof tl.totalTime === 'function') {
+      // GSAP skips a seek to the current time, which would leave out set() calls at 0.
+      tl.totalTime(local + 0.001, true);
+      tl.totalTime(local);
+    } else if (typeof tl.seek === 'function') {
+      tl.seek(local);
+    }
+  }
+  for (const el of document.querySelectorAll('.clip[data-start]')) {
+    if (!Number.isFinite(Number(el.dataset.start))) continue;
+    const start = startOf(el);
+    const length = parseFloat(el.dataset.duration);
+    const shown = t >= start - 1e-6 && !(t >= start + length - 1e-6);
+    if (shown) el.style.removeProperty('visibility');
+    else el.style.setProperty('visibility', 'hidden', 'important');
+  }
+})`;
+
 // Build the JS expression evaluated inside the page for frame f at time t (seconds).
 export function buildSeekExpression(timeSec, frame, totalFrames, fps) {
   const t = Number(timeSec.toFixed(6));
@@ -132,6 +170,8 @@ export function buildSeekExpression(timeSec, frame, totalFrames, fps) {
       : (typeof window.__seek === 'function' ? window.__seek : null);
     if (fn) {
       await fn(t, f, total, fps);
+    } else {
+      ${SEEK_TIMELINES}(t);
     }
     if (typeof document !== 'undefined' && typeof document.getAnimations === 'function') {
       for (const anim of document.getAnimations()) {
@@ -429,12 +469,14 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
         returnByValue: true
       }, opts);
 
-      // A module may define the seek hook a moment after load. If it never does, its script failed.
+      // A module may define the seek hook or timelines a moment after load. If it never does, its script failed.
       const warnings = [];
-      if (hasHtmlSeekHook(source)) {
+      const wantsHook = hasHtmlSeekHook(source);
+      if (wantsHook || hasHtmlTimelines(source)) {
         const hook = await cdp.send('Runtime.evaluate', {
           expression: `(async () => {
-            const ready = () => typeof window.__obSeek === 'function' || typeof window.__seek === 'function';
+            const ready = () => typeof window.__obSeek === 'function' || typeof window.__seek === 'function'
+              || (${!wantsHook} && Object.keys(window.__timelines || {}).length > 0);
             for (let i = 0; i < 30 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
             return ready();
           })()`,
@@ -444,11 +486,11 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
         if (hook?.result?.value !== true) {
           const [pageError] = pageErrors;
           pageErrors.delete(pageError);
-          warnings.push(`页面没有成功定义 window.__obSeek，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
+          warnings.push(`页面没有成功${wantsHook ? '定义 window.__obSeek' : '在 window.__timelines 注册动画时间线'}，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
         }
       }
 
-      const result = await run({ cdp, opts });
+      const { frozen, ...result } = await run({ cdp, opts });
       if (pageErrors.size) warnings.push(`页面脚本报错，画面可能不完整：${[...pageErrors].join('；')}`);
       const gl = await cdp.send('Runtime.evaluate', {
         expression: 'Boolean(window.__obWebgl && window.__obWebgl.failed && !window.__obWebgl.ok)',
@@ -456,6 +498,19 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       }, opts);
       if (gl?.result?.value === true) {
         warnings.push('页面需要 WebGL，但本机 Chrome 无法提供，3D 画面没有渲染；请更新 Chrome 后重试');
+      }
+      if (!wantsHook && hasHtmlTimelines(source)) {
+        const media = await cdp.send('Runtime.evaluate', {
+          expression: "Boolean(document.querySelector('video, audio, [data-composition-src]'))",
+          returnByValue: true
+        }, opts);
+        if (media?.result?.value === true) {
+          warnings.push('页面里的 <video>、<audio> 和 data-composition-src 子页面不会随时间线播放；请把视频和声音放进 timeline.json，子页面分别渲染');
+        }
+      }
+      // Any warning above already explains a still picture.
+      if (frozen && !warnings.length) {
+        warnings.push('整段画面没有变化，动画可能没有生效；请用 window.__obSeek(t)、CSS @keyframes 或注册到 window.__timelines 的 GSAP 时间线驱动画面');
       }
       try { await cdp.send('Browser.close', {}, { timeoutMs: 2_000 }); } catch {}
       return { ...result, warnings };
@@ -551,10 +606,14 @@ export async function renderHtmlMotion({
         if (err.code !== 'EPIPE') ffFailed = err;
       });
 
+      let first = null;
+      let frozen = totalFrames > 1;
       for (let f = 0; f < totalFrames; f++) {
         if (ffFailed) throw ffFailed;
         if (Date.now() > deadline) throw new NanoError('EXEC_ERROR', `HTML 动效逐帧渲染超时（已完成 ${f}/${totalFrames} 帧）`);
         const pngBuf = await capturePagePng(page, { frame: f, totalFrames, fps, transparent });
+        first ??= pngBuf;
+        if (frozen && f > 0) frozen = pngBuf.equals(first);
         if (!ff.stdin.write(pngBuf)) {
           await once(ff.stdin, 'drain');
         }
@@ -562,7 +621,7 @@ export async function renderHtmlMotion({
 
       ff.stdin.end();
       await ffExit;
-      return {};
+      return { frozen };
     } finally {
       if (ff.exitCode == null) {
         try { ff.stdin?.destroy(); } catch {}
