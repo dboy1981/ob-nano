@@ -150,20 +150,20 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black frames, flicker, frozen parts, bad audio, length, identity/seam drift, lines and lip-sync. ' +
-      'Returns ok, review (look or listen), auto_trim (fix with ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
-      'Never changes sources; caches transcripts in .ob-cache and replaces contactSheetOut.',
+    description: 'Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. ' +
+      'Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). ' +
+      'Never changes sources; caches results in .ob-cache and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines & lip-sync', 'object'),
+        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref, still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines, lip-sync', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
-        contactSheetOut: str('JPEG with sample frames (+ ref portraits) of non-hard_fail clips'),
+        contactSheetOut: str('JPEG with frames (+ ref portraits) of all but hard_fail clips'),
         framesPerClip: int('Frames per clip on the sheet, 1-8 (default 4)'),
         tileWidth: int('Tile width in pixels (default 320)'),
-        lipSync: bool('Force L1 lip-sync / AV-offset check even without expectedLine'),
+        lipSync: bool('Check lip-sync even without expectedLine'),
         transcribe: oneOf(['auto', 'true', 'false'], 'auto (default) runs Whisper if set up; true flags if missing; false skips')
       }
     },
@@ -239,7 +239,7 @@ export const TOOLS = Object.freeze([
     name: 'ob_fix',
     title: 'Repair one clip',
     description: 'Repair one clip into a new MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. ' +
-      'For multi-clip edits use ob_render; to synth clips/TTS use ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.',
+      'For multi-clip edits use ob_render; for new clips or TTS ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -252,11 +252,11 @@ export const TOOLS = Object.freeze([
         splice: list('Parts to join: [{src, start, end, audioMaster}]', 'object'),
         speed: num('0.25-4, keeps voice pitch'),
         zoomEnd: num('Final zoom of a slow push-in, 1-1.6'),
-        colorRef: str('Image or video whose brightness to match'),
-        audioShift: num('Shift audio by -5..5 s (+ delays audio, - advances audio)'),
+        colorRef: str('Image or video to match in brightness'),
+        audioShift: num('Shift audio by -5..5 s (+ delays it)'),
         dub: str('Local audio file to replace clip sound'),
-        dubFit: bool('Auto-align dub to speech/motion window with safe 0.88-1.15x tempo fit (default true when dub is set)'),
-        lipSync: bool('Invoke optional external OB_NANO_LIPSYNC_CMD bridge on src + dub'),
+        dubFit: bool('Align dub to speech/motion, tempo 0.88-1.15x (default true)'),
+        lipSync: bool('Run the external OB_NANO_LIPSYNC_CMD bridge on src + dub'),
         hwAccel: oneOf(['auto', 'none', 'cpu'], 'auto (default) falls back to CPU; none and cpu force it')
       },
       required: ['out']
@@ -317,7 +317,7 @@ export const TOOLS = Object.freeze([
       duration: num('Length in seconds'),
       res: str('Canvas size, e.g. 1920x1080'),
       engine: str('tts/ppt: TTS engine used'),
-      warnings: list('html/ppt: non-fatal warnings', 'string'),
+      warnings: list('Non-fatal warnings', 'string'),
       segments: list('tts: [start, end] seconds per line')
     }),
     annotations: hints(true, true, true)
@@ -327,10 +327,10 @@ export const TOOLS = Object.freeze([
     title: 'Edit and render timeline',
     description: 'Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n' +
       '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
-      '- dryRun=true: check the timeline and its length. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\n' +
-      'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means a pipeline check stopped on blockedClip. ' +
-      'To find what to edit, review the cut with ob_compile; to repair a single clip use ob_fix. Source clips are never changed. ' +
-      'Timeline fields and ops are documented in the resource ob-nano://skills/ob-nano-timeline.',
+      '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither flag: final render to output.path, replacing an existing file.\n' +
+      'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means the pipeline stopped: checks marks every blocked clip. ' +
+      'To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. ' +
+      'Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -339,10 +339,10 @@ export const TOOLS = Object.freeze([
         timeline: obj('Inline timeline {output:{path}, clips:[{src, trim:[in, out]}], ...}; edits to it are returned, not saved'),
         detail, maxBytes, brief,
         pipeline: list('Check raw clips and trim faults before rendering; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
-        finish: bool('Render to the end in one long call instead of returning pending'),
-        dryRun: bool('Validate only; write no video'),
+        finish: bool('Render to the end in one long call, never pending'),
+        dryRun: bool('Check only; write no video'),
         preview: bool('Render <name>.preview.mp4 at 540p'),
-        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"from_shots",shotsPath,takes,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
+        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"from_shots",shotsPath,takes,dubs,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
         expect: str('rev from the last read; the edit fails if the file has changed since')
       }
     },
@@ -357,11 +357,12 @@ export const TOOLS = Object.freeze([
       nlePath: any('Exported editor project, or null'),
       duration: num('Length in seconds'),
       qcWarnings: any('Problems in the finished video, and takes used with open QC findings; a count in summary'),
-      blockedClip: int('Pipeline: clip that stopped the render, from 1'),
-      checks: any('Pipeline: result per clip'),
+      blockedClip: int('Pipeline: first blocked clip, from 1'),
+      checks: any('Pipeline: result per clip; blocked says why'),
+      suggestedOps: any('Dry run/pipeline: edits to pass to ops; a count in summary'),
       rev: str('Edit: new timeline version, for expect'),
       changed: bool('Edit: the timeline was changed'),
-      fromShots: obj('from_shots: clips built, missing shots and takes picked'),
+      fromShots: obj('from_shots: clips built; missing, picked, trimmed, dubbed shots'),
       clips: any('Edit: clip numbers with output times'),
       delta: any('Edit with compact: changed fields only'),
       ...saved

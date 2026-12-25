@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findAppearanceShift, SHIFT_FPS, SHIFT_SIDE } from './appearance-shift.js';
+import { cachedJson, fileFingerprint } from './cache.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import {
   PATCH_SIDE,
@@ -36,10 +37,12 @@ async function sampleRgbFrame(file, seconds = 0, side = PATCH_SIDE) {
 // Whole take (first 30 s) as small frames in one decode.
 async function sampleShift(file) {
   try {
-    const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-threads', '1', '-t', '30', '-i', file, '-an', '-map', '0:v:0',
-      '-vf', `fps=${SHIFT_FPS},scale=${SHIFT_SIDE}:${SHIFT_SIDE}:flags=area,format=rgb24`, '-f', 'rawvideo', '-'], { step: 'identity_shift', timeoutMs: 45_000 });
-    const size = SHIFT_SIDE * SHIFT_SIDE * 3;
-    return findAppearanceShift(Array.from({ length: Math.floor(stdout.length / size) }, (_, i) => stdout.subarray(i * size, (i + 1) * size)));
+    return await cachedJson(path.dirname(file), 'analysis', { kind: 'shift', v: 1, file: fileFingerprint(file) }, async () => {
+      const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-threads', '1', '-t', '30', '-i', file, '-an', '-map', '0:v:0',
+        '-vf', `fps=${SHIFT_FPS},scale=${SHIFT_SIDE}:${SHIFT_SIDE}:flags=area,format=rgb24`, '-f', 'rawvideo', '-'], { step: 'identity_shift', timeoutMs: 45_000 });
+      const size = SHIFT_SIDE * SHIFT_SIDE * 3;
+      return findAppearanceShift(Array.from({ length: Math.floor(stdout.length / size) }, (_, i) => stdout.subarray(i * size, (i + 1) * size)));
+    }, { keep: Boolean });
   } catch {
     return null;
   }
@@ -182,7 +185,7 @@ export async function measureIdentity({
       await runFfmpeg([
         '-nostdin', '-v', 'error', '-y', '-ss', tMid.toFixed(3), '-i', file,
         '-frames:v', '1', '-q:v', '3', probeFrame
-      ], { step: 'face_probe_frame', timeoutMs: 25_000 });
+      ], { step: 'face_probe_frame', timeoutMs: 25_000 }).catch(() => {}); // no frame, no comparison
       if (fs.existsSync(probeFrame)) {
         const res = await runFaceBridge(bridge, refPath, probeFrame);
         if (res) faceSim = res.similarity;

@@ -1,12 +1,13 @@
 // ob_inspect: Zero-LLM-Token batch L1 deterministic video/image QC + 1-image multi-clip contact sheet.
-import fs from 'node:fs';
 import path from 'node:path';
-import { saveTakeQc } from './cache.js';
-import { probeMedia, runFfmpeg } from './ffmpeg.js';
+import { cachedJson, fileFingerprint, readTakeQc, saveTakeQc } from './cache.js';
+import { buildContactSheet } from './contact-sheet.js';
+import { mapConcurrent, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
 import { analyzeLipSync } from './lipsync.js';
-import { transcribeMedia } from './transcribe.js';
-import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { createStillReader, STILL_FILTER } from './stillness.js';
+import { readCachedTranscript, transcribeMedia } from './transcribe.js';
+import { assertDistinctOutput, need, resolveSafePath } from './security.js';
 
 function parseIntervals(stderr, startRe, endRe, totalDur) {
   const out = [];
@@ -80,53 +81,34 @@ export function lumaChanges(samples) {
   return { maxJump: Math.round(maxJump * 10) / 10, jumps, strobe: at < 0 ? null : [swings[at], swings[at + 2]] };
 }
 
-// film: true checks a finished render: decoding and all detectors in a single pass at reduced size.
+// Everything in one strict decode. film: true checks a finished render at reduced size; a take is decoded
+// by a single thread, because parallel decoding can miss a damaged frame.
 export async function measureVideoSignals(file, info, { film = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
-  // 1) Strict decode check (-xerror)
-  let decodeOk = true;
-  let decodeError = null;
-  if (!film) {
-    try {
-      await runFfmpeg([
-        '-nostdin', '-v', 'error', '-xerror', '-threads', '1',
-        '-i', file, '-map', '0:v:0', '-map', '0:a?', '-f', 'null', '-'
-      ], { step: 'xerror_decode', timeoutMs });
-    } catch (err) {
-      decodeOk = false;
-      decodeError = err.message;
-    }
-  }
-
-  // 2) Black + freeze + brightness per frame + audio silence + ebur128 loudness in one pass
-  const small = 'scale=480:-2:flags=fast_bilinear';
+  const fps = Math.min(60, info.video?.fps || 30);
+  const grid = createStillReader({ fps });
   const vf = [
-    ...(film ? [small] : []),
-    'blackdetect=d=0.1:pix_th=0.10', 'freezedetect=n=-50dB:d=0.35',
-    ...(film ? [] : ['scale=240:-2']),
-    'format=yuv420p', 'signalstats', 'metadata=mode=print:key=lavfi.signalstats.YAVG:file=-'
+    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : []),
+    'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
   ].join(',');
+  const args = ['-nostdin', '-hide_banner', '-xerror', ...(film ? [] : ['-threads', '1']), '-i', file,
+    '-map', '0:V:0', '-vf', vf, '-f', 'rawvideo', '-'];
   // Quiet pauses, then sound that is really gone; splitSilences tells them apart.
-  const af = info.audio ? `silencedetect=n=-40dB:d=0.30,silencedetect=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet` : null;
-  const args = ['-nostdin', '-hide_banner', ...(film ? ['-xerror'] : []), '-i', file, '-vf', vf];
-  if (af) args.push('-af', af);
-  else args.push('-an');
-  args.push('-f', 'null', '-');
-  let stdout = '';
+  if (info.audio) {
+    args.push('-map', '0:a:0', '-af', `silencedetect=n=-40dB:d=0.30,silencedetect=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet`, '-f', 'null', '-');
+  }
+  let decodeError = null;
   let stderr = '';
   try {
-    const scan = await runFfmpeg(args, { step: 'l1_scan', timeoutMs });
-    stdout = scan.stdout.toString('utf8');
-    stderr = scan.stderr;
+    ({ stderr } = await runFfmpeg(args, { step: 'l1_scan', timeoutMs, onStdout: grid.push }));
   } catch (err) {
-    if (!film || err.details?.exitCode == null) throw err;
-    decodeOk = false;
+    if (err.details?.exitCode == null) throw err; // not the file's fault: timed out, killed or not started
     decodeError = err.message;
   }
 
+  const { samples, still } = grid.finish(dur);
   const { pauses, gaps } = splitSilences(stderr, dur);
   const blackIntervals = parseIntervals(stderr, /black_start:([\d.]+)/, /black_end:([\d.]+)\s+black_duration:([\d.]+)/, dur);
-  const freezeIntervals = parseIntervals(stderr, /freeze_start:\s*([\d.]+)/, /freeze_end:\s*([\d.]+)/, dur);
 
   let lufs = null;
   const lufsMatches = [...stderr.matchAll(/I:\s*(-?[\d.]+)\s*LUFS/g)];
@@ -135,23 +117,16 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     if (Number.isFinite(val)) lufs = Math.round(val * 10) / 10;
   }
 
-  const samples = [];
-  let t = 0;
-  for (const line of stdout.split(/\r?\n/)) {
-    const at = /pts_time:\s*(-?[\d.]+)/.exec(line);
-    if (at) t = Number(at[1]);
-    const y = /lavfi\.signalstats\.YAVG=([-\d.]+)/.exec(line);
-    if (y) samples.push({ t, y: Number(y[1]) });
-  }
   const luma = lumaChanges(samples);
 
   return {
-    decodeOk,
+    decodeOk: !decodeError,
     decodeError,
     duration: Number(dur.toFixed(3)),
+    soundEnd: info.audio ? Math.min(dur, info.audio.duration) : 0,
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
-    freezeIntervals,
+    freezeIntervals: still,
     silenceIntervals: pauses,
     soundGaps: gaps,
     lufs,
@@ -160,6 +135,10 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     strobe: luma.strobe
   };
 }
+
+// Decoding is most of the work of a check, so the signals of a take are kept beside it.
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 1, file: fileFingerprint(file) },
+  () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
 const overlaps = ([a, b], [c, d]) => a < d && c < b;
@@ -179,59 +158,70 @@ export function midFaults(signals) {
 
 export const spanText = ([a, b]) => `${a.toFixed(1)}–${b.toFixed(1)} 秒`;
 
-export function computeSafeAutoTrim(signals, { minKeepSec = 0.7, breathHead = 0.15, breathTail = 0.22 } = {}) {
+// Black or frozen heads and tails that stay in: there is sound over them, or too little would be left.
+function deadEdges(signals, [from, to]) {
+  const atEdge = (list, min) => list.map(([a, b]) => [Math.max(a, from), Math.min(b, to)])
+    .filter(([a, b]) => b - a >= min && (a <= from + EDGE_SEC || b >= to - EDGE_SEC));
+  const black = atEdge(signals.blackIntervals, BLACK_GAP_SEC);
+  return { black, freeze: atEdge(signals.freezeIntervals, FREEZE_GAP_SEC).filter(r => !black.some(b => overlaps(b, r))) };
+}
+
+// Share of the take in which nothing moves for a second or more. Black is reported on its own.
+function frozenShare(signals) {
+  const holds = signals.freezeIntervals.filter(r => r[1] - r[0] >= FREEZE_GAP_SEC && !signals.blackIntervals.some(b => overlaps(b, r)));
+  return signals.duration > 0 ? sumIntervals(holds) / signals.duration : 0;
+}
+
+// speech: where someone speaks, in seconds. [] = nobody does; left out = unknown, so any sound may be speech.
+export function computeSafeAutoTrim(signals, { speech, minKeepSec = 0.7, breathHead = 0.15, breathTail = 0.22 } = {}) {
   const dur = signals.duration || 0;
   if (dur <= minKeepSec + 0.15) return null;
+  // Walk inwards from both ends over dead stretches that follow one another. A trace of the held picture stays.
+  const dead = [
+    ...signals.blackIntervals.map(range => ({ range, what: '黑场', margin: 0 })),
+    ...signals.freezeIntervals.filter(([a, b]) => b - a >= 0.75).map(range => ({ range, what: '定格', margin: 0.15 }))
+  ].sort((x, y) => x.range[0] - y.range[0]);
   let start = 0;
   let end = dur;
-  const reasons = [];
-
-  for (const [bs, be] of signals.blackIntervals || []) {
-    if (bs <= 0.12 && be > start && be < dur - minKeepSec) {
-      start = Math.max(start, be);
-      reasons.push(`片头黑帧 0–${be.toFixed(2)}s`);
-    }
-    if (be >= dur - 0.12 && bs < end && bs > start + minKeepSec) {
-      end = Math.min(end, bs);
-      reasons.push(`片尾黑帧 ${bs.toFixed(2)}–${dur.toFixed(2)}s`);
-    }
+  const head = [];
+  const tail = [];
+  let edge = 0;
+  for (const { range, what, margin } of dead) {
+    const [a, b] = range;
+    if (a > edge + 0.15 || b <= edge || b - margin > dur - minKeepSec) continue;
+    edge = b;
+    start = b - margin;
+    head.push(`片头${what} ${spanText(range)}`);
+  }
+  edge = dur;
+  for (const { range, what, margin } of dead.reverse()) {
+    const [a, b] = range;
+    if (b < edge - 0.15 || a >= edge || a + margin < start + minKeepSec) continue;
+    edge = a;
+    end = a + margin;
+    tail.push(`片尾${what} ${spanText(range)}`);
   }
 
-  for (const [fs0, fe0] of signals.freezeIntervals || []) {
-    const flen = fe0 - fs0;
-    if (flen < 0.75) continue;
-    if (fs0 <= start + 0.15 && fe0 - 0.15 > start + 0.2 && fe0 - 0.15 < end - minKeepSec) {
-      start = Math.max(start, fe0 - 0.15);
-      reasons.push(`片头定格 ${flen.toFixed(2)}s`);
-    }
-    if (fe0 >= end - 0.15 && fs0 + 0.15 < end - 0.2 && fs0 + 0.15 > start + minKeepSec) {
-      end = Math.min(end, fs0 + 0.15);
-      reasons.push(`尾段定格 ${flen.toFixed(2)}s`);
-    }
-  }
-
-  // Protect non-silent audio intervals so we never cut speech.
-  const silences = signals.silenceIntervals || [];
-  if (silences.length > 0 && dur > 0) {
-    const speechRanges = [];
+  // Never cut speech.
+  let voiced = speech;
+  if (!voiced) {
+    voiced = [];
     let cursor = 0;
-    for (const [ss, se] of silences) {
-      if (ss > cursor + 0.08) speechRanges.push([cursor, ss]);
+    for (const [ss, se] of signals.silenceIntervals || []) {
+      if (ss > cursor + 0.08) voiced.push([cursor, ss]);
       cursor = Math.max(cursor, se);
     }
-    if (cursor < dur - 0.08) speechRanges.push([cursor, dur]);
-    if (speechRanges.length) {
-      const floor = Math.max(0, speechRanges[0][0] - breathHead);
-      const ceil = Math.min(dur, speechRanges.at(-1)[1] + breathTail);
-      if (start > floor) start = floor;
-      if (end < ceil) end = ceil;
-    }
+    if (cursor < signals.soundEnd - 0.08) voiced.push([cursor, signals.soundEnd]);
+  }
+  if (voiced.length) {
+    start = Math.min(start, Math.max(0, voiced[0][0] - breathHead));
+    end = Math.max(end, Math.min(dur, voiced.at(-1)[1] + breathTail));
   }
 
-  start = Number(start.toFixed(3));
-  end = Number(end.toFixed(3));
-  if (end - start < minKeepSec || (start <= 0.1 && dur - end <= 0.1)) return null;
-  return { keep: [start, end], reasons };
+  start = start > 0.1 ? Number(start.toFixed(3)) : 0;
+  end = dur - end > 0.1 ? Number(end.toFixed(3)) : dur;
+  if (end - start < minKeepSec || (!start && end === dur)) return null;
+  return { keep: [start, end], reasons: [...(start ? head : []), ...(end < dur ? tail : [])] };
 }
 
 // CJK is compared by character, other scripts by word (shared letters say nothing about an English line).
@@ -271,8 +261,15 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
-  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO']);
-const withReview = (verdict, issues) => (verdict === 'ok' && issues.some(i => REVIEW_CODES.has(i.code)) ? 'review' : verdict);
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
+  'FROZEN_TAKE', 'DEAD_EDGE', 'CHECK_INCOMPLETE']);
+// Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
+// faults of a sound that is dubbed or muted do not matter.
+const SETTLED_BY = { dub: /^(LINE_|LOUD_AUDIO|AV_OFFSET|GHOST_LIP)/, mute: /^(LINE_|LOUD_AUDIO|AV_OFFSET)/ };
+export const openCodes = (qc, mode) => (qc?.verdict === 'hard_fail' ? qc.codes
+  : (qc?.codes || []).filter(c => REVIEW_CODES.has(c) && !SETTLED_BY[mode]?.test(c)));
+// A safe trim does not answer an open question: the fix stays in suggestedFix, the verdict asks for a look.
+const withReview = (verdict, issues) => (verdict !== 'hard_fail' && issues.some(i => REVIEW_CODES.has(i.code)) ? 'review' : verdict);
 
 const INLINE_SEGMENTS = 40;
 const ASR_UNAVAILABLE = Object.freeze({ code: 'ASR_UNAVAILABLE', msg: '未转写：需要 whisper-cli，并把 ggml 模型放进 ~/.ob-nano/models/（或设置 OB_NANO_WHISPER_MODEL）' });
@@ -289,110 +286,234 @@ function asrFields(asr) {
   };
 }
 
+// A failed transcription leaves the line unchecked; it says nothing about the take.
 async function tryTranscribe(file, mode, duration) {
-  if (mode === false || mode === 'false') return null;
-  return transcribeMedia(file, { duration });
-}
-
-async function buildBatchContactSheet(entries, outPath, { framesPerClip = 4, tileWidth = 320 } = {}) {
-  const eligible = entries.filter(e => e.verdict !== 'hard_fail' && e.kind !== 'audio');
-  if (!eligible.length) return null;
-  const tmpOut = tempOutputSibling(outPath, '.jpg');
-  const includeRef = eligible.some(e => e.kind === 'video' && e.refPath && fs.existsSync(e.refPath));
-  const count = Math.max(1, Math.min(8, Number(framesPerClip) || 4));
-
+  if (mode === false || mode === 'false') return { asr: null, notes: [] };
   try {
-    await withTempDir('sheet', async dir => {
-      const tilePaths = [];
-      let idx = 0;
-      for (const entry of eligible) {
-        if (entry.kind === 'image') {
-          const tile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
-          await runFfmpeg([
-            '-nostdin', '-v', 'error', '-y', '-i', entry.absPath,
-            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
-            '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', tile
-          ], { step: 'sheet_img', timeoutMs: 30_000 });
-          tilePaths.push(tile);
-          continue;
-        }
-        if (includeRef) {
-          const refTile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
-          if (entry.refPath && fs.existsSync(entry.refPath)) {
-            await runFfmpeg([
-              '-nostdin', '-v', 'error', '-y', '-i', entry.refPath,
-              '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
-              '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', refTile
-            ], { step: 'sheet_ref', timeoutMs: 30_000 });
-          } else {
-            const blankW = Math.max(2, Math.floor(tileWidth / 2) * 2);
-            const blankH = Math.max(2, Math.floor((tileWidth * 9 / 16) / 2) * 2);
-            await runFfmpeg([
-              '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x18181b:s=${blankW}x${blankH}`,
-              '-vf', 'setsar=1,format=yuvj420p', '-pix_fmt', 'yuvj420p',
-              '-frames:v', '1', '-q:v', '4', refTile
-            ], { step: 'sheet_ref_blank', timeoutMs: 20_000 });
-          }
-          if (fs.existsSync(refTile)) tilePaths.push(refTile);
-        }
-        const dur = Math.max(0.2, entry.duration || 1);
-        for (let k = 0; k < count; k++) {
-          const ts = count === 1 ? dur * 0.5 : (dur * (k + 0.5)) / count;
-          const tile = path.join(dir, `t_${String(idx++).padStart(4, '0')}.jpg`);
-          await runFfmpeg([
-            '-nostdin', '-v', 'error', '-y', '-ss', ts.toFixed(3), '-i', entry.absPath,
-            '-vf', `scale=${tileWidth}:-2:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuvj420p`,
-            '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', tile
-          ], { step: 'sheet_frame', timeoutMs: 30_000 });
-          if (fs.existsSync(tile)) tilePaths.push(tile);
-        }
-      }
-
-      if (!tilePaths.length) return;
-      const baseCols = eligible.every(e => e.kind === 'image') ? 4 : (includeRef ? count + 1 : count);
-      const cols = Math.min(tilePaths.length, Math.max(1, Math.min(includeRef ? 9 : 6, baseCols)));
-      const rows = Math.ceil(tilePaths.length / cols);
-
-      // Uniform pad to even tw x th, SAR 1:1, yuvj420p so tile never reinits on mixed PNG/MP4 inputs.
-      const refSampleIdx = includeRef && tilePaths.length > 1 ? 1 : 0;
-      const firstInfo = await probeMedia(tilePaths[refSampleIdx]);
-      const tw = Math.max(2, Math.floor((firstInfo.video?.width || tileWidth) / 2) * 2);
-      const th = Math.max(2, Math.floor((firstInfo.video?.height || Math.round(tileWidth * 9 / 16)) / 2) * 2);
-      const pattern = path.join(dir, 'norm_%04d.jpg');
-      for (let i = 0; i < tilePaths.length; i++) {
-        const norm = path.join(dir, `norm_${String(i + 1).padStart(4, '0')}.jpg`);
-        await runFfmpeg([
-          '-nostdin', '-v', 'error', '-y', '-i', tilePaths[i],
-          '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuvj420p`,
-          '-pix_fmt', 'yuvj420p', '-frames:v', '1', '-q:v', '4', norm
-        ], { step: 'sheet_norm', timeoutMs: 20_000 });
-      }
-      await runFfmpeg([
-        '-nostdin', '-v', 'error', '-y', '-framerate', '1', '-i', pattern,
-        '-vf', `tile=${cols}x${rows}:padding=6:margin=6:color=0x18181b`,
-        '-frames:v', '1', '-q:v', '4', tmpOut
-      ], { step: 'sheet_tile', timeoutMs: 45_000 });
-    });
-    if (!fs.existsSync(tmpOut)) return null;
-    commitTempOutput(tmpOut, outPath);
-    return outPath;
+    const asr = await transcribeMedia(file, { duration });
+    return { asr, notes: !asr && (mode === true || mode === 'true') ? [ASR_UNAVAILABLE] : [] };
   } catch (err) {
-    try { fs.rmSync(tmpOut, { force: true }); } catch {}
-    throw err;
+    return { asr: null, notes: [{ code: 'ASR_FAILED', msg: `转写失败，台词没有核对：${err.message}` }] };
   }
 }
 
-async function mapConcurrent(items, limit, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
-    }
+// What the script or ob_synth's tag in the file says about a take. Stills and title cards hold on purpose and
+// a title card may be black. A call without the script goes by the last one that had it.
+export function takeTraits(item, info) {
+  const known = item.full ? null : readTakeQc(item.absPath);
+  const titleCard = Boolean(item.titleCard || info.synth === 'html' || known?.titleCard);
+  return {
+    titleCard,
+    still: Boolean(titleCard || item.still || info.synth || known?.still),
+    silent: Boolean(item.full ? !item.expectedLine : item.silent || known?.silent)
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
+}
+
+const meantToHold = (signals, { still, titleCard }) =>
+  ({ ...signals, ...(still && { freezeIntervals: [] }), ...(titleCard && { blackIntervals: [] }) });
+
+// Transcript times are less exact than silence, so they get a wider margin.
+const SPEECH_MARGIN = 0.2;
+function speechRanges(transcript, { silent }) {
+  if (silent) return [];
+  const spoken = (transcript?.segments || []).map(s => [Math.max(0, s.start - SPEECH_MARGIN), s.end + SPEECH_MARGIN]);
+  return spoken.length ? spoken : undefined;
+}
+
+// The safe range ob_inspect would suggest, for ob_fix autoTrim.
+export async function findSafeTrim(file, info) {
+  const traits = takeTraits({ absPath: file }, info);
+  return computeSafeAutoTrim(meantToHold(await scanTake(file, info), traits), { speech: speechRanges(readCachedTranscript(file), traits) });
+}
+
+// One broken file must not hide the results of the others. A tool that is missing or cannot start fails the call.
+function unreadable(item, err) {
+  const { exitCode, timeoutMs } = err?.details || {};
+  if (exitCode === undefined && timeoutMs === undefined) throw err;
+  const broken = exitCode != null;
+  const issue = broken
+    ? { code: 'DECODE_ERROR', msg: `文件打不开，请重新下载或导出：${err.message}` }
+    : { code: 'CHECK_INCOMPLETE', msg: `没有检查完，不能当作通过，请再查一次：${err.message}` };
+  const verdict = broken ? 'hard_fail' : 'review';
+  if (broken) saveTakeQc(item.absPath, { verdict, codes: [issue.code] }, { full: item.full });
+  return { id: item.id, kind: 'unknown', absPath: item.absPath, verdict, line: item.expectedLine ? 'unchecked' : undefined, issues: [issue] };
+}
+
+const FROZEN_SHARE = 0.8;
+const spans = list => list.slice(0, 5).map(spanText).join('、');
+
+async function inspectOne(item, input) {
+  const info = await probeMedia(item.absPath);
+  if (info.kind === 'image') {
+    const tiny = !info.video || info.video.width < 64 || info.video.height < 64;
+    // A wrong face or costume in a keyframe is cheaper to redo than the video made from it.
+    const { identity, issues } = !tiny && item.refPath
+      ? await measureIdentity({ file: item.absPath, refPath: item.refPath, hasPerson: false })
+      : { identity: null, issues: tiny ? [{ code: 'LOW_RES', msg: '图片分辨率过小或无法解码' }] : [] };
+    return {
+      id: item.id,
+      kind: 'image',
+      absPath: item.absPath,
+      refPath: item.refPath,
+      verdict: tiny ? 'hard_fail' : withReview('ok', issues),
+      res: info.video ? `${info.video.width}x${info.video.height}` : null,
+      sizeBytes: info.sizeBytes,
+      ...(identity ? { identity } : {}),
+      issues
+    };
+  }
+
+  if (info.kind === 'audio') {
+    // Voice-over / narration recordings: no picture QC, but still transcribe.
+    const { asr, notes } = await tryTranscribe(item.absPath, input.transcribe ?? 'auto', info.duration);
+    const { line, lineMatch, issue } = checkLine(item, { asr, hasAudio: true });
+    const issues = [...(issue ? [issue] : []), ...notes];
+    return {
+      id: item.id,
+      kind: 'audio',
+      absPath: item.absPath,
+      verdict: withReview('ok', issues),
+      duration: Number(Number(info.duration).toFixed(3)),
+      hasAudio: true,
+      ...asrFields(asr),
+      ...(lineMatch != null ? { lineMatch } : {}),
+      line,
+      issues
+    };
+  }
+
+  const traits = takeTraits(item, info);
+  const signals = await scanTake(item.absPath, info);
+  const issues = [];
+  let verdict = 'ok';
+  let suggestedFix = null;
+  let live = null;
+  let jumps = [];
+
+  if (!signals.decodeOk || !info.video) {
+    verdict = 'hard_fail';
+    issues.push({ code: 'DECODE_ERROR', msg: signals.decodeError || '视频解码失败或缺少视频轨' });
+  } else {
+    // White text on black is a normal title or end card.
+    if (signals.blackShare >= 0.5 && !traits.titleCard) {
+      verdict = 'hard_fail';
+      issues.push({ code: 'BLACK_FRAME', msg: `黑场占比 ${Math.round(signals.blackShare * 100)}%，直接重拍勿送审` });
+    }
+    if (signals.strobe) {
+      verdict = 'hard_fail';
+      issues.push({ code: 'FLICKER_STROBE', range: signals.strobe, msg: `${spanText(signals.strobe)}明暗反复闪烁，直接重拍勿送审` });
+    }
+  }
+  // A broken take is retaken anyway; its line stays unchecked.
+  const usable = verdict !== 'hard_fail';
+  const { asr, notes } = usable && info.audio
+    ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration)
+    : { asr: null, notes: [] };
+
+  if (usable) {
+    const seen = meantToHold(signals, traits);
+    const frozen = frozenShare(seen);
+    if (frozen >= FROZEN_SHARE) {
+      issues.push({ code: 'FROZEN_TAKE', msg: `画面几乎一直没动（定格占 ${Math.round(frozen * 100)}%），很可能没有生成动作：${item.expectedLine
+        ? '有台词，请重拍' : '可在时间线给这段加 motion 推镜当静图用，或重拍'}` });
+      seen.freezeIntervals = [];
+    }
+    const trim = computeSafeAutoTrim(seen, { speech: speechRanges(asr ?? readCachedTranscript(item.absPath), traits) });
+    const keep = trim?.keep ?? [0, signals.duration];
+    if (trim) {
+      verdict = 'auto_trim';
+      suggestedFix = { op: 'auto_trim', keep };
+      issues.push({ code: 'TAIL_OR_HEAD_DEAD', range: keep, msg: trim.reasons.join('；') });
+    }
+    const dead = deadEdges(seen, keep);
+    const edges = [...dead.black, ...dead.freeze];
+    if (edges.length) {
+      const what = [['黑场', dead.black], ['定格', dead.freeze]].filter(([, list]) => list.length).map(([name, list]) => `${name} ${spans(list)}`);
+      issues.push({ code: 'DEAD_EDGE', range: edges[0], msg: `片头或片尾有${what.join('、')}，上面有声音或剪后太短，没有自动剪，请看一下` });
+      live = [Math.max(0, ...edges.filter(r => r[0] <= keep[0] + EDGE_SEC).map(r => r[1])),
+        Math.min(signals.duration, ...edges.filter(r => r[0] > keep[0] + EDGE_SEC).map(r => r[0]))];
+    }
+    const kept = Number((keep[1] - keep[0]).toFixed(1));
+    const expected = item.expectedDuration;
+    if (expected && Math.abs(kept - expected) > Math.max(1.2, expected * 0.45)) {
+      issues.push({ code: 'DURATION_DRIFT', msg: trim
+        ? `剪掉坏段后只有 ${kept} 秒，原定 ${expected} 秒，偏差较大`
+        : `实际时长 ${signals.duration}s 与预期 ${expected}s 偏差较大` });
+    }
+    if (!traits.still && signals.lufs != null && signals.lufs < -42) {
+      issues.push({ code: 'LOW_AUDIO', msg: `音频响度极低（${signals.lufs} LUFS），接近静音` });
+    }
+    if (signals.lufs != null && signals.lufs > TOO_LOUD_LUFS) {
+      issues.push({ code: 'LOUD_AUDIO', msg: `音量过大（${signals.lufs} LUFS），很可能爆音，请听一下` });
+    }
+    const mid = midFaults(seen);
+    if (mid.black.length) issues.push({ code: 'BLACK_GAP', range: mid.black[0], msg: `中间有黑场：${spans(mid.black)}` });
+    if (mid.freeze.length) issues.push({ code: 'FREEZE_MID', range: mid.freeze[0], msg: `中间画面定格：${spans(mid.freeze)}，若不是有意停留请剪掉` });
+    if (mid.sound.length) issues.push({ code: 'SOUND_GAP', range: mid.sound[0], msg: `中间完全没有声音：${spans(mid.sound)}` });
+    // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
+    jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
+    if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
+  }
+
+  const { line, lineMatch, issue } = usable
+    ? checkLine(item, { asr, hasAudio: Boolean(info.audio), lufs: signals.lufs })
+    : { line: item.expectedLine ? 'unchecked' : undefined };
+  issues.push(...(issue ? [issue] : []), ...notes);
+
+  const idCheck = usable
+    ? await measureIdentity({
+        file: item.absPath,
+        duration: signals.duration,
+        refPath: item.refPath,
+        prevTakePath: item.prevTakePath,
+        hasPerson: item.hasPerson
+      })
+    : { identity: null, issues: [] };
+  issues.push(...idCheck.issues);
+
+  const lsCheck = usable && info.audio && (item.expectedLine || input.lipSync === true)
+    ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace })
+    : { lipSync: null, issues: [] };
+  issues.push(...lsCheck.issues);
+  if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
+    suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
+  }
+
+  verdict = withReview(verdict, issues);
+  const codes = issues.map(i => i.code);
+  const before = item.olderTake ? readTakeQc(item.olderTake)?.codes || [] : [];
+  const again = codes.filter(c => (!usable || REVIEW_CODES.has(c)) && before.includes(c));
+  if (again.length) {
+    issues.push({ code: 'SAME_AGAIN', msg: `上一版也是 ${again.join('、')}：照原样重拍解决不了，请改提示词、换首帧或换做法` });
+  }
+  saveTakeQc(item.absPath, {
+    verdict,
+    codes,
+    ...(suggestedFix?.keep && { keep: suggestedFix.keep }),
+    ...(live && { live }),
+    ...Object.fromEntries(Object.entries(traits).filter(([, yes]) => yes))
+  }, { full: item.full });
+  return {
+    id: item.id,
+    kind: info.kind,
+    absPath: item.absPath,
+    refPath: item.refPath,
+    verdict,
+    duration: signals.duration,
+    res: info.video ? `${info.video.width}x${info.video.height}` : null,
+    fps: info.video?.fps ?? null,
+    hasAudio: Boolean(info.audio),
+    lufs: signals.lufs,
+    maxLumaJump: signals.maxLumaJump,
+    ...(idCheck.identity ? { identity: idCheck.identity } : {}),
+    ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
+    ...asrFields(asr),
+    ...(lineMatch != null ? { lineMatch } : {}),
+    line,
+    look: idCheck.identity?.shiftAt ?? jumps[0],
+    issues,
+    ...(suggestedFix ? { suggestedFix } : {})
+  };
 }
 
 export async function inspectBatch(input = {}) {
@@ -409,159 +530,22 @@ export async function inspectBatch(input = {}) {
       expectedLine: item.expectedLine ? String(item.expectedLine) : null,
       smallFace: item.smallFace === true,
       titleCard: item.titleCard === true,
+      still: item.still === true,
+      silent: item.silent === true,
       hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine),
       full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
-      prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null
+      prevTakePath: item.prevTake ? resolveSafePath(item.prevTake, { mustExist: false }) : null,
+      olderTake: item.olderTake ? resolveSafePath(item.olderTake, { mustExist: false }) : null
     };
   });
 
   const outSheet = input.contactSheetOut ? resolveSafePath(input.contactSheetOut) : null;
   if (outSheet) assertDistinctOutput(outSheet, resolvedInputs.map(i => i.absPath));
 
-  const inspected = await mapConcurrent(resolvedInputs, 4, async item => {
-    const info = await probeMedia(item.absPath);
-    if (info.kind === 'image') {
-      const issues = [];
-      if (!info.video || info.video.width < 64 || info.video.height < 64) {
-        issues.push({ code: 'LOW_RES', msg: '图片分辨率过小或无法解码' });
-      }
-      return {
-        id: item.id,
-        kind: 'image',
-        absPath: item.absPath,
-        verdict: issues.length ? 'hard_fail' : 'ok',
-        res: info.video ? `${info.video.width}x${info.video.height}` : null,
-        sizeBytes: info.sizeBytes,
-        issues
-      };
-    }
+  const inspected = await mapConcurrent(resolvedInputs, 4, item => inspectOne(item, input).catch(err => unreadable(item, err)));
 
-    if (info.kind === 'audio') {
-      // Voice-over / narration recordings: no picture QC, but still transcribe.
-      const asr = await tryTranscribe(item.absPath, input.transcribe ?? 'auto', info.duration);
-      const { line, lineMatch, issue } = checkLine(item, { asr, hasAudio: true });
-      const issues = issue ? [issue] : [];
-      if (!asr && (input.transcribe === true || input.transcribe === 'true')) issues.push(ASR_UNAVAILABLE);
-      return {
-        id: item.id,
-        kind: 'audio',
-        absPath: item.absPath,
-        verdict: withReview('ok', issues),
-        duration: Number(Number(info.duration).toFixed(3)),
-        hasAudio: true,
-        ...asrFields(asr),
-        ...(lineMatch != null ? { lineMatch } : {}),
-        line,
-        issues
-      };
-    }
-
-    const signals = await measureVideoSignals(item.absPath, info);
-    const issues = [];
-    let verdict = 'ok';
-    let suggestedFix = null;
-
-    if (!signals.decodeOk || !info.video) {
-      verdict = 'hard_fail';
-      issues.push({ code: 'DECODE_ERROR', msg: signals.decodeError || '视频解码失败或缺少视频轨' });
-    } else {
-      // White text on black is a normal title or end card.
-      if (signals.blackShare >= 0.5 && !item.titleCard) {
-        verdict = 'hard_fail';
-        issues.push({ code: 'BLACK_FRAME', msg: `黑场占比 ${Math.round(signals.blackShare * 100)}%，直接重拍勿送审` });
-      }
-      if (signals.strobe) {
-        verdict = 'hard_fail';
-        issues.push({ code: 'FLICKER_STROBE', range: signals.strobe, msg: `${spanText(signals.strobe)}明暗反复闪烁，直接重拍勿送审` });
-      }
-    }
-
-    if (verdict !== 'hard_fail') {
-      const autoTrim = computeSafeAutoTrim(signals);
-      if (autoTrim) {
-        verdict = 'auto_trim';
-        suggestedFix = { op: 'auto_trim', keep: autoTrim.keep };
-        issues.push({ code: 'TAIL_OR_HEAD_DEAD', range: autoTrim.keep, msg: autoTrim.reasons.join('；') });
-      }
-      if (item.expectedDuration && Math.abs(signals.duration - item.expectedDuration) > Math.max(1.2, item.expectedDuration * 0.45)) {
-        issues.push({ code: 'DURATION_DRIFT', msg: `实际时长 ${signals.duration}s 与预期 ${item.expectedDuration}s 偏差较大` });
-      }
-      if (signals.lufs != null && signals.lufs < -42) {
-        issues.push({ code: 'LOW_AUDIO', msg: `音频响度极低（${signals.lufs} LUFS），接近静音` });
-      }
-      if (signals.lufs != null && signals.lufs > TOO_LOUD_LUFS) {
-        issues.push({ code: 'LOUD_AUDIO', msg: `音量过大（${signals.lufs} LUFS），很可能爆音，请听一下` });
-      }
-      const mid = midFaults(signals);
-      const spans = list => list.slice(0, 5).map(spanText).join('、');
-      if (mid.black.length && !item.titleCard) issues.push({ code: 'BLACK_GAP', range: mid.black[0], msg: `中间有黑场：${spans(mid.black)}` });
-      if (mid.freeze.length) issues.push({ code: 'FREEZE_MID', range: mid.freeze[0], msg: `中间画面定格：${spans(mid.freeze)}，若不是有意停留请剪掉` });
-      if (mid.sound.length) issues.push({ code: 'SOUND_GAP', range: mid.sound[0], msg: `中间完全没有声音：${spans(mid.sound)}` });
-      // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
-      const jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
-      if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
-    }
-
-    const asr = verdict !== 'hard_fail' && info.audio ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration) : null;
-    // A broken take is retaken anyway; its line stays unchecked.
-    const { line, lineMatch, issue } = verdict === 'hard_fail' ? { line: item.expectedLine ? 'unchecked' : undefined }
-      : checkLine(item, { asr, hasAudio: Boolean(info.audio), lufs: signals.lufs });
-    if (issue) issues.push(issue);
-    if (!asr && verdict !== 'hard_fail' && info.audio && (input.transcribe === true || input.transcribe === 'true')) {
-      issues.push(ASR_UNAVAILABLE);
-    }
-
-    const idCheck = verdict !== 'hard_fail'
-      ? await measureIdentity({
-          file: item.absPath,
-          duration: signals.duration,
-          refPath: item.refPath,
-          prevTakePath: item.prevTakePath,
-          hasPerson: item.hasPerson
-        })
-      : { identity: null, issues: [] };
-    if (idCheck.issues.length) issues.push(...idCheck.issues);
-
-    const lsCheck = verdict !== 'hard_fail' && info.audio && (item.expectedLine || input.lipSync === true)
-      ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace })
-      : { lipSync: null, issues: [] };
-    if (lsCheck.issues.length) issues.push(...lsCheck.issues);
-    if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
-      suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
-    }
-
-    verdict = withReview(verdict, issues);
-    saveTakeQc(item.absPath, { verdict, codes: issues.map(i => i.code) }, { full: item.full });
-    return {
-      id: item.id,
-      kind: info.kind,
-      absPath: item.absPath,
-      refPath: item.refPath,
-      verdict,
-      duration: signals.duration,
-      res: info.video ? `${info.video.width}x${info.video.height}` : null,
-      fps: info.video?.fps ?? null,
-      hasAudio: Boolean(info.audio),
-      lufs: signals.lufs,
-      maxLumaJump: signals.maxLumaJump,
-      ...(idCheck.identity ? { identity: idCheck.identity } : {}),
-      ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
-      ...asrFields(asr),
-      ...(lineMatch != null ? { lineMatch } : {}),
-      line,
-      issues,
-      ...(suggestedFix ? { suggestedFix } : {})
-    };
-  });
-
-  let contactSheet = null;
-  if (outSheet) {
-    contactSheet = await buildBatchContactSheet(inspected, outSheet, {
-      framesPerClip: input.framesPerClip ?? 4,
-      tileWidth: input.tileWidth ?? 320
-    });
-  }
+  const contactSheet = outSheet ? await buildContactSheet(inspected, outSheet, input) : null;
 
   const summary = { ok: 0, review: 0, auto_trim: 0, hard_fail: 0 };
   for (const x of inspected) summary[x.verdict] = (summary[x.verdict] || 0) + 1;
@@ -575,6 +559,6 @@ export async function inspectBatch(input = {}) {
     summary,
     ...(inspected.some(x => x.line) ? { lineCheck: lines } : {}),
     ...(input.shotTakes || {}),
-    items: inspected.map(({ absPath: _omit, refPath: _ref, line: _line, ...rest }) => rest)
+    items: inspected.map(({ absPath: _omit, refPath: _ref, line: _line, look: _look, ...rest }) => rest)
   };
 }

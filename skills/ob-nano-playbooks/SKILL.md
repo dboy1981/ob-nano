@@ -9,7 +9,7 @@ Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano
 
 - Keep sources untouched; write to `out/`, `vo/`, `music/` next to `timeline.json`.
 - Edit with `ob_render(timelinePath, ops=[...], expect=rev)` instead of rewriting the file. Use `detail:"summary"` on long timelines.
-- Before showing the final render, render one `preview:true` pass and ask the user for corrections.
+- When the timeline is complete, run `dryRun:true` and apply its `suggestedOps`. Then render one `preview:true` pass and ask the user for corrections before the final render.
 - Store taste the user states ("always 9:16", "no transitions") with `ob_wiki` write, so the next job starts from it.
 
 ## 1. Talking head (口播精剪)
@@ -59,14 +59,15 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 
 1. Write the script one sentence per line. Run `ob_synth({mode:"tts", text, voice, out:"vo/vo.wav"})`. Kokoro voices (`zf_xiaobei`, `zm_yunxi`, …) work offline once set up, edge-tts voices (`zh-CN-YunxiNeural`…) need the network, and macOS `say` is the fallback. `ob_env` lists what is installed.
 2. For multi-line text the reply includes `segments`, one `[start, end]` per line. These give subtitle times (`dialogue` per clip) and cut points: make each shot last as long as its line.
-3. Lay picture clips to the line lengths. Put the VO on the first clip with `audio:{mode:"dub", dubSrc:"vo/vo.wav"}`, or as one clip per line with per-line files. Set `bgm` with ducking on.
+3. Lay picture clips to the line lengths. Put the VO on the first clip: `audio:{mode:"dub", dubSrc:"vo/vo.wav", lCutSec:<length of the clips after it>}`, its whole text as `dialogue`, and `dialogue:""` or `audio:{mode:"mute"}` on the clips it runs over. A dub is cut off where its clip ends unless `lCutSec` carries it on; `dryRun:true` names what would be lost and suggests the value. Set `bgm` with ducking on.
 4. To replace the voice in a clip (dubbing), synthesise one line per sentence. Then set each clip's `audio` to `dub` with its line file and `jCutSec` 0.1–0.2 if the line should lead the picture.
+5. With a storyboard, `ob_synth({mode:"tts", shotsPath, castPath, out:"dubs"})` writes one file per shot and `{op:"from_shots", shotsPath, dubs:"dubs"}` puts every voice on its shot.
 
 ## 7. Raw-footage triage (素材整理)
 
 1. `ob_frame({mode:"scenes", src, out:"qc/<name>.png"})` for each source: one contact sheet per file instead of watching it.
 2. `ob_frame({mode:"similar", src:"ref.png" | clip, times:[t], compareSrc:"footage/"})` finds alternate takes of a shot.
-3. `ob_inspect` the candidates in one batch (up to 24). Trust `hard_fail`; rescue `auto_trim` with `ob_fix`.
+3. `ob_inspect` the candidates in one batch (up to 24). Trust `hard_fail`; for `auto_trim` use `suggestedFix.keep` as the clip's `trim`.
 4. Write a selects `timeline.json` (one clip per keeper, `note` with why). It becomes the starting point for any recipe above.
 
 ## 8. AI short drama

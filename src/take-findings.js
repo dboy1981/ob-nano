@@ -2,11 +2,13 @@
 // (ob_compile timelinePath) and the render receipt, so both give the same answer.
 import path from 'node:path';
 import { readTakeQc } from './cache.js';
-import { checkLine, REVIEW_CODES } from './inspect.js';
+import { checkLine, openCodes } from './inspect.js';
+import { LAST_BREATH } from './sound.js';
 import { isScriptedSilent } from './timeline-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 
 const EDGE = 0.04;                 // tolerance before a cut counts as "inside" a word
+const EDGE_SLACK = 0.2;
 const HAN = /\p{sc=Han}/u;
 const LINE_WRONG = 0.25;           // below this the clip says something else, not a misheard word
 
@@ -34,7 +36,13 @@ export function takeFinding(piece, transcript) {
     return { code: 'TAKE_REJECTED', severity: whole ? 'error' : 'warn', codes: qc.codes, whole };
   }
   const heard = speechHeard(piece.clip);
-  const codes = qc.codes.filter(c => REVIEW_CODES.has(c) && !(c.startsWith('LINE_') && (transcript || !heard)) && !(c === 'LOUD_AUDIO' && !heard));
+  // The cut may have answered the question already: a bad edge trimmed off, a frozen picture used as a moving still.
+  const settled = {
+    LOUD_AUDIO: !heard,
+    DEAD_EDGE: qc.live && piece.a >= qc.live[0] - EDGE_SLACK && piece.b <= qc.live[1] + EDGE_SLACK,
+    FROZEN_TAKE: Boolean(piece.clip.motion)
+  };
+  const codes = openCodes(qc, piece.clip.audio?.mode).filter(c => !settled[c] && !(c.startsWith('LINE_') && (transcript || !heard)));
   return codes.length ? { code: 'TAKE_FLAGGED', severity: codes.includes('LINE_UNHEARD') ? 'error' : 'warn', codes } : null;
 }
 
@@ -62,6 +70,33 @@ export function scriptedLineFindings(pieces) {
     if (issue) out.push({ piece, code: issue.code, severity: issue.code === 'LINE_UNHEARD' || lineMatch < LINE_WRONG ? 'error' : 'warn', msg: issue.msg });
   }
   return out;
+}
+
+// Black or frozen heads and tails that ob_inspect found safe to cut off and the timeline still shows, except what a dub
+// is still speaking over. items: clips in timeline order, as laid out for output; removed: seconds of the programme.
+// ops has no edit for a locked clip, nor where one could pull a dub, a transition, sound effects or texts apart.
+export function safeTrims(tl, items, keepOf = it => readTakeQc(it.absSrc)?.keep) {
+  const round = t => Number(t.toFixed(3));
+  return items.flatMap((it, i) => {
+    const keep = keepOf(it);
+    if (!keep) return [];
+    const spoken = it.dub?.speech.length ? it.map.src(it.dub.speech.at(-1)[1] + LAST_BREATH - it.lead - it.tail) : 0;
+    const from = Math.max(it.a, keep[0]);
+    const to = Math.min(it.b, Math.max(keep[1], spoken));
+    const head = from - it.a > EDGE_SLACK;
+    const tail = it.b - to > EDGE_SLACK;
+    if ((!head && !tail) || to - from < EDGE_SLACK) return [];
+    const at = t => round(it.start + it.map.out(t));
+    const length = it.map.out(to) - it.map.out(from);
+    let ops = [{ op: 'set', clip: i + 1, ...(head && { start: round(from) }), ...(tail && { end: round(to) }) }];
+    if (it.clip.locked || (it.dub && head)) ops = [];
+    else if (tl.sfx?.length || tl.texts?.length || it.clip.overlays?.length) {
+      // cut also moves what comes later, in the programme and on the clip.
+      ops = (head && it.dissolve > 0) || (tail && items[i + 1]?.dissolve > 0) ? []
+        : [...(tail ? [{ op: 'cut', start: at(to), end: round(it.end) }] : []), ...(head ? [{ op: 'cut', start: round(it.start), end: at(from) }] : [])];
+    }
+    return [{ clip: i + 1, trim: [head ? round(from) : it.a, tail ? round(to) : it.b], removed: it.end - it.start - length, ops }];
+  });
 }
 
 // One sentence per take still waiting for a look, naming every clip that uses it.

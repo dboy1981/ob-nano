@@ -2,14 +2,18 @@
 // from_shots edit op (first cut of a timeline), so nobody copies ids, lines and paths by hand.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readTakeQc } from './cache.js';
 import { classifyTier, shotIdOf } from './compile.js';
 import { loadCastNearShots, resolveShotPrimaryRef } from './identity.js';
 import { NanoError, need, readJsonFile, resolveSafePath } from './security.js';
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv']);
+const AUDIO_EXT = new Set(['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg']);
 const DEFAULT_DIRS = ['fixed', 'takes'];     // repaired copies win over raw takes
 const MAX_BATCH = 24;
 const fold = s => String(s).normalize('NFC').toLowerCase();
+// Only what some system does not allow in file names is replaced, so that ids in any script stay apart.
+export const fileNameOf = id => String(id).replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_');
 
 export function loadShots(shotsPath, { cwd } = {}) {
   const file = resolveSafePath(shotsPath, { cwd, mustExist: true });
@@ -31,27 +35,41 @@ export function loadShots(shotsPath, { cwd } = {}) {
 }
 
 // Files named "<id>.mp4" or "<id>_2.mp4", "<id>-take3.mp4"… belong to the longest matching shot id
-// (s1 never takes s10 or s1-2 when that shot exists). The highest version in the first folder wins.
+// (s1 never takes s10 or s1-2 when that shot exists), highest version first.
+const newestFirst = (a, b) => path.parse(b).name.localeCompare(path.parse(a).name, 'en', { numeric: true });
+function filesByShot(folder, ids, extensions) {
+  const found = new Map();
+  if (!fs.existsSync(folder)) return found;
+  need(fs.statSync(folder).isDirectory(), `须为文件夹：${path.basename(folder)}`);
+  for (const name of fs.readdirSync(folder)) {
+    const { name: rawStem, ext } = path.parse(name);
+    const stem = fold(rawStem);
+    if (name.startsWith('.') || !extensions.has(ext.toLowerCase()) || stem.endsWith('.preview')) continue;
+    const owner = ids.filter(id => stem === id || (stem.startsWith(id) && /^[\s._(（-]/.test(stem.slice(id.length))))
+      .sort((a, b) => b.length - a.length)[0];
+    if (owner !== undefined) found.set(owner, [...(found.get(owner) || []), path.join(folder, name)].sort(newestFirst));
+  }
+  return found;
+}
+
+// Voices made by ob_synth(mode=tts, shotsPath) or named the same way: shot id -> file.
+export function findDubs({ dir, shots }, dubs) {
+  const nameOf = shot => fold(fileNameOf(shot.id));
+  const found = filesByShot(resolveSafePath(dubs, { cwd: dir, mustExist: true }), shots.map(nameOf), AUDIO_EXT);
+  need(found.size > 0, `${dubs} 里没有以镜头编号命名的配音`);
+  return new Map(shots.filter(s => found.has(nameOf(s))).map(s => [s.id, found.get(nameOf(s))[0]]));
+}
+
+// The highest version in the first folder wins, unless its last check asked for a retake and another version is
+// usable. older: the version before the picked one.
 export function findTakes({ dir, shots }, takes) {
   const given = takes === undefined ? DEFAULT_DIRS : [takes].flat();
   need(given.length > 0 && given.every(d => typeof d === 'string'), 'takes 须为文件夹路径或路径数组');
   const ids = shots.map(s => fold(s.id));
-  const folders = given.map(name => {
-    const folder = resolveSafePath(name, { cwd: dir, mustExist: takes !== undefined });
-    const found = new Map();
-    if (!fs.existsSync(folder)) return found;
-    for (const name of fs.readdirSync(folder)) {
-      const { name: rawStem, ext } = path.parse(name);
-      const stem = fold(rawStem);
-      if (name.startsWith('.') || !VIDEO_EXT.has(ext.toLowerCase()) || stem.endsWith('.preview')) continue;
-      const owner = ids.filter(id => stem === id || (stem.startsWith(id) && /^[\s._(（-]/.test(stem.slice(id.length))))
-        .sort((a, b) => b.length - a.length)[0];
-      if (owner !== undefined) found.set(owner, [...(found.get(owner) || []), path.join(folder, name)]);
-    }
-    return found;
-  });
+  const folders = given.map(name => filesByShot(resolveSafePath(name, { cwd: dir, mustExist: takes !== undefined }), ids, VIDEO_EXT));
 
   const files = new Map();
+  const older = new Map();
   const missing = [];
   const picked = [];
   for (const shot of shots) {
@@ -61,16 +79,22 @@ export function findTakes({ dir, shots }, takes) {
       else missing.push(shot.id);
       continue;
     }
-    const options = folders.map(found => found.get(fold(shot.id))).find(Boolean);
-    if (!options) {
+    const versions = folders.flatMap(found => found.get(fold(shot.id)) || [])
+      .map(file => resolveSafePath(file, { mustExist: true }));
+    if (!versions.length) {
       missing.push(shot.id);
       continue;
     }
-    const versions = options.sort((a, b) => path.parse(a).name.localeCompare(path.parse(b).name, 'en', { numeric: true }));
-    files.set(shot.id, resolveSafePath(versions.at(-1), { mustExist: true }));
-    if (versions.length > 1) picked.push(`${shot.id}: ${path.basename(versions.at(-1))} (${versions.length})`);
+    const rejected = file => (readTakeQc(file)?.verdict === 'hard_fail' ? readTakeQc(file).codes : null);
+    const at = Math.max(0, versions.findIndex(file => !rejected(file)));
+    const file = versions[at];
+    files.set(shot.id, file);
+    if (versions[at + 1]) older.set(shot.id, versions[at + 1]);
+    const count = versions.filter(v => path.dirname(v) === path.dirname(file)).length;
+    const skipped = versions.slice(0, at).map(v => `${path.basename(v)}（${rejected(v).join('、')}）`);
+    if (count > 1 || skipped.length) picked.push(`${shot.id}: ${path.basename(file)} (${count})${skipped.length ? `，跳过需重拍的 ${skipped.join('、')}` : ''}`);
   }
-  return { files, missing, picked };
+  return { files, older, missing, picked };
 }
 
 // Framings where a face is too small for the lip-motion threshold used on close shots.
@@ -123,8 +147,10 @@ export function expandShotInputs(args) {
         ...(hasSmallFace(shot) ? { smallFace: true } : {}),
         ...(Array.isArray(shot.characters) && shot.characters.some(Boolean) ? { hasPerson: true } : {}),
         ...(classifyTier(shot) === 'html_motion' ? { titleCard: true } : {}),
+        ...(classifyTier(shot) === 'static_25d' ? { still: true } : {}),
         ...(refPath ? { ref: refPath } : {}),
-        ...(prevTake ? { prevTake } : {})
+        ...(prevTake ? { prevTake } : {}),
+        ...(found.older.has(shot.id) ? { olderTake: found.older.get(shot.id) } : {})
       });
     }
     picked.push(...found.picked.filter(note => wanted.some(s => note.startsWith(`${s.id}: `))));

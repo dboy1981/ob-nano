@@ -186,7 +186,7 @@ export function locateTools({ refresh = false } = {}) {
   return cachedTools;
 }
 
-export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined, env = undefined } = {}) {
+export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, input = null, cwd = undefined, env = undefined, onStdout = null } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
@@ -198,13 +198,16 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     const out = [];
     const err = [];
     let errBytes = 0;
-    child.stdout.on('data', chunk => out.push(chunk));
+    child.stdout.on('data', onStdout ?? (chunk => out.push(chunk))); // onStdout: read long output as it arrives
     child.stderr.on('data', chunk => {
       errBytes += chunk.length;
       err.push(chunk);
       while (errBytes > 2 * 1024 * 1024 && err.length > 1) errBytes -= err.shift().length;
     });
-    if (input != null) child.stdin.end(input);
+    if (input != null) {
+      child.stdin.on('error', () => {}); // a child that stops early closes the pipe; its exit code says why
+      child.stdin.end(input);
+    }
     child.on('error', error => {
       reject(new NanoError('TOOL_FAILED', `${step} 启动失败：${error.message}`, { step }));
     });
@@ -223,6 +226,20 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       ));
     });
   });
+}
+
+// Results in the order of items, with at most `limit` running at once.
+export async function mapConcurrent(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 // concat demuxer list: names relative to the list's folder when possible (no drive letters, quotes or
@@ -310,6 +327,10 @@ export const BT709_TAGS = ['-colorspace', 'bt709', '-color_primaries', 'bt709', 
 export const bt709Filter = (pixFmt = 'yuv420p') =>
   `scale=out_color_matrix=bt709:out_range=tv,format=${pixFmt},setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709`;
 
+// ob_synth notes in the file which mode made it: a card that holds still on purpose is not a frozen take.
+// Kept by ob_fix, dropped by joins, so finished films never carry it.
+export const synthTag = mode => ['-metadata', `comment=ob-nano:${mode}`];
+
 export function videoCodecArgs(encoder, { crf = 19, preset = 'medium', bitrate = '6M' } = {}) {
   if (encoder === 'h264_videotoolbox') {
     return ['-c:v', 'h264_videotoolbox', '-b:v', bitrate, '-allow_sw', '1', '-pix_fmt', 'yuv420p'];
@@ -364,15 +385,20 @@ export async function probeMedia(file) {
     ['png', 'mjpeg', 'webp', 'bmp', 'gif', 'tiff'].includes(v.codec_name) ||
     /image2|png_pipe|jpeg_pipe|webp_pipe/.test(String(raw.format?.format_name || ''))
   ));
+  // Phones store portrait footage sideways plus a rotation. FFmpeg turns it upright, so report that size.
+  const rotation = Number(v?.side_data_list?.find(d => d.rotation != null)?.rotation ?? v?.tags?.rotate ?? 0);
+  const sideways = Math.abs(Math.abs(rotation) % 180 - 90) < 1;
+  const comment = Object.entries(raw.format?.tags || {}).find(([k]) => k.toLowerCase() === 'comment')?.[1];
   return {
     kind: isImage ? 'image' : (v ? 'video' : (a ? 'audio' : 'unknown')),
     format: raw.format?.format_name || null,
     duration: fmtDur ?? vDur ?? aDur ?? 0,
     sizeBytes: toNum(raw.format?.size) ?? (fs.existsSync(file) ? fs.statSync(file).size : 0),
+    synth: /^ob-nano:(\w+)$/.exec(comment || '')?.[1] ?? null,
     video: v ? {
       codec: v.codec_name,
-      width: toNum(v.width),
-      height: toNum(v.height),
+      width: toNum(sideways ? v.height : v.width),
+      height: toNum(sideways ? v.width : v.height),
       fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || null,
       duration: vDur,
       pixFmt: v.pix_fmt || null

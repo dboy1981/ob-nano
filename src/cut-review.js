@@ -3,6 +3,7 @@
 // suggests ob_render ops that can be applied as one batch.
 import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
+import { cutOffDubs } from './sound.js';
 import { detectSpeechRanges } from './subtitles.js';
 import { scriptedLineFindings, speechHeard, takeFinding, takeFindingText, wordsIn } from './take-findings.js';
 import { loadTimelineLayout } from './timeline-edit.js';
@@ -16,6 +17,7 @@ const PAUSE_KEEP = 0.25;     // silence kept on each side of a tightened pause
 const FLASH_SEC = 0.35;
 const SHORT_SEC = 0.8;
 const PENALTY = { error: 12, warn: 4, info: 0 };
+const SCORED_CLIPS = 12; // longer films are scored by the share of faulty clips, not by their number
 
 const round = n => Number(Number(n).toFixed(3));
 const norm = s => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
@@ -84,7 +86,7 @@ function snapToSilence(speech, t, { side, sourceDuration }) {
 }
 
 export async function reviewCut(input = {}) {
-  const { items, total, baseDir, saved } = await loadTimelineLayout(input);
+  const { tl, items, total, baseDir, saved } = await loadTimelineLayout(input);
   const cacheBase = saved ? baseDir : null;
   const issues = [];
   const fixes = [];
@@ -266,6 +268,11 @@ export async function reviewCut(input = {}) {
   }
 
   for (const f of scriptedLineFindings(pieces)) add(f.severity, f.code, f.piece, f.piece.start, f.msg);
+  for (const { clip, seconds, op } of cutOffDubs(tl, items)) {
+    const it = items[clip - 1];
+    add('error', 'DUB_CUT', it, it.end, `配音比画面长，结尾会被切掉 ${seconds.toFixed(1)} 秒`, op);
+    if (op) fixes.push({ pos: it.start, order: 0, op });
+  }
 
   // Same line kept twice (two takes), or the same footage used twice.
   for (let i = 0; i < items.length; i++) {
@@ -301,7 +308,8 @@ export async function reviewCut(input = {}) {
   const limit = ['summary', 'compact'].includes(input.detail) ? Infinity : 80;
   const counts = { error: 0, warn: 0, info: 0 };
   for (const i of issues) counts[i.severity]++;
-  const score = Math.max(0, 100 - Object.entries(counts).reduce((s, [k, v]) => s + PENALTY[k] * v, 0));
+  const penalty = Object.entries(counts).reduce((s, [k, v]) => s + PENALTY[k] * v, 0);
+  const score = Math.max(0, Math.round(100 - penalty * Math.min(1, SCORED_CLIPS / items.length)));
 
   return {
     mode: 'cut_review',

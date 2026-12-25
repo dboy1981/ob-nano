@@ -28,7 +28,7 @@ export async function measureLoudness(file, from, to) {
 function speechSource(clip) {
   const dub = clip.audioMode === 'dub' && clip.absDub;
   if (!dub && !(clip.audioMode === 'original' && clip.hasAudio)) return null;
-  const heard = dub ? { file: clip.absDub, from: 0, to: clip.clipDuration } : { file: clip.absSrc, from: clip.trimStart, to: clip.trimEnd };
+  const heard = dub ? { file: clip.absDub, from: 0, to: clip.lead + clip.clipDuration + clip.tail } : { file: clip.absSrc, from: clip.trimStart, to: clip.trimEnd };
   if (clip.dialogue) return heard;
   if (!dub && clip.scriptedSilent) return null;
   const said = readCachedTranscript(heard.file)?.segments.some(s => s.text && s.end > heard.from && s.start < heard.to);

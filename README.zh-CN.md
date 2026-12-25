@@ -37,11 +37,11 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_env` | 探测 FFmpeg/ffprobe、实测硬件编码器（自动回退 `libx264`）、`wikiDir`、可选 Whisper / Chrome / TTS |
 | `ob_wiki` | 轻型本地 `grep + LLM wiki` 记忆（`index \| search \| read \| write \| forget \| lint \| productions`），支持拍摄记录自动落档与跨会话作品查询、正则/标签/工作区检索与密钥拦截 |
 | `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁，按 `wear` 逐镜切换角色服装，缺外貌、参考图或文件不存在时提醒）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
-| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/频闪/冻帧/断声/爆音/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
+| `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/频闪/整条没动/头尾坏段/中途定格/断声/爆音/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型，新版本又犯同样问题时提醒换做法；一个文件损坏不影响其余，没改过的文件不重复解码；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 对照图（可用 `crop` 放大同一区域，改动没生效时会提醒）、切点微切片与整集角色比脸总检图 `cast_sheet`；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
-| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音）、程序化配乐与音效 |
-| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
+| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、程序化配乐与音效 |
+| `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
 ## 长视频制作与精简回执
 
@@ -67,9 +67,9 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call ob_render -
 ```
 
-固定流程检查整段源素材，自动裁切仅适用于无声、未锁定且无复杂同步关系的简单镜头。临时副本复检通过后只在本次渲染中套用裁切，保留原片和时间线。硬失败或需人工判断时返回 `phase:"review"`，停止渲染。已质检的时间线可省略 `pipeline` 直接渲染。
+固定流程检查整段源素材，自动剪掉黑场或定格的头尾，不会剪到人声。临时副本复检通过后只在本次渲染中套用裁切，保留原片和时间线。锁定、变速、带转场或叠加层、手动设过 `trim` 或 `audio` 的镜头，时间线有文字、音效或配乐，或要剪掉一半以上时，都留给你决定。配音比画面长、结尾会被切掉时也会停下。有镜头要处理时停止渲染并返回 `phase:"review"`，`checks` 用 `blocked` 一次标出全部卡住的镜头，能直接修的附上 `suggestedOps`，用 `ops` 套用后再调用一次。已质检的时间线可省略 `pipeline` 直接渲染。
 
-只在 `pending:true` 时续调。续调会重新质检，已完成的渲染分段会复用。长任务可用 `--finish` 或允许长调用的 MCP 宿主中的 `finish:true`，跳过分段主动让出，仍受宿主及 FFmpeg 超时限制。报告可能含台词和路径，请勿分享缓存目录。省下的模型费用需根据宿主实际用量核算。
+只在 `pending:true` 时续调。续调会复用质检结果和已完成的渲染分段。长任务可用 `--finish` 或允许长调用的 MCP 宿主中的 `finish:true`，跳过分段主动让出，仍受宿主及 FFmpeg 超时限制。报告可能含台词和路径，请勿分享缓存目录。省下的模型费用需根据宿主实际用量核算。
 
 ### 需要明细时使用 compact
 

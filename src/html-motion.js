@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BT709_TAGS, bt709Filter, locateTools } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
 
 // Detect whether an HTML document defines an explicit seek hook (window.__obSeek or window.__seek).
@@ -98,6 +98,7 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
         '-auto-alt-ref', '0',
         '-deadline', 'good',
         '-cpu-used', '4',
+        ...synthTag('html'),
         outPath
       ];
     }
@@ -107,6 +108,7 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
       '-profile:v', '4444',
       '-vf', bt709Filter('yuva444p10le'),
       ...BT709_TAGS,
+      ...synthTag('html'),
       outPath
     ];
   }
@@ -124,6 +126,7 @@ export function buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, out
     '-ac', '2',
     '-shortest',
     '-movflags', '+faststart',
+    ...synthTag('html'),
     outPath
   ];
 }

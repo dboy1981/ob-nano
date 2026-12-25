@@ -3,12 +3,13 @@ title: L1 Triage & Zero-Cost FFmpeg Rescue Recipes
 category: skills
 tags: [qc, triage, ffmpeg, auto-trim, splice]
 summary: How to turn ob_inspect L1 findings into zero-cost local rescues via ob_fix before spending retake budget.
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 ## Deterministic Triage (`ob_inspect`)
 - `hard_fail`: Decode error, ≥50% black frames, or strobing (brightness swings of 38+ back and forth three times within 1.25 s; a normal dark-to-bright cut does not count). Excluded from contact sheet; retake immediately with 0 vision tokens.
-- `auto_trim`: Leading/trailing black frames or dead freeze tail (`>= 0.75s`) outside speech intervals. Rescue locally with `ob_fix(autoTrim=true)` in under 1 second.
+- `auto_trim`: Leading/trailing black frames or a frozen head/tail (`>= 0.75s`) outside speech. `from_shots` applies the trim; for other clips use `suggestedFix.keep` as `trim`, or `ob_fix(autoTrim=true)`.
+- `review`: The file is sound but needs a look or a listen. `FROZEN_TAKE`: at least 80% of the take holds still, retake or use it as a moving still. `DEAD_EDGE`: black or frozen head/tail with sound over it. `SAME_AGAIN`: the previous version failed the same way, so change the prompt or first frame instead of repeating.
 - `ok`: Included in the wave's single contact sheet JPEG for rapid visual continuity review.
 
 ## Local Micro-Surgery (`ob_fix`)

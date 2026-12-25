@@ -8,7 +8,7 @@ const LONG_SILENT_END = 3;
 const MAX_SPANS = 5;
 const overlaps = ([a, b], [c, d]) => a < d - 0.01 && c < b - 0.01;
 
-// clips: [{ start, end, hasAudio, mute, dipIn }] and texts: [{ start, end }] in output seconds.
+// clips: [{ start, end, hasAudio, mute, dipIn, still, titleCard }] and texts: [{ start, end }] in output seconds.
 // Returns one sentence per kind of fault; things the timeline asks for are left out.
 export function filmFindings(signals, { clips, texts = [], expectsAudio }) {
   const dur = signals.duration;
@@ -25,13 +25,14 @@ export function filmFindings(signals, { clips, texts = [], expectsAudio }) {
 
   const edgeBlack = signals.blackIntervals.filter(r => !mid.black.includes(r) && r[1] - r[0] >= LONG_EDGE_BLACK);
   const black = [...mid.black, ...edgeBlack]
-    .filter(r => !texts.some(t => overlaps(r, [t.start, t.end])))
+    .filter(r => !texts.some(t => overlaps(r, [t.start, t.end])) && !(during(r).length && during(r).every(c => c.titleCard)))
     .filter(r => !clips.some(c => c.dipIn && c.start > r[0] - EDGE && c.start < r[1] + EDGE));
-  // A shot that is still from cut to cut, or a silent graphic holding its first or last picture, is a choice.
+  // A still or title card, a shot that is still from cut to cut, or a silent graphic holding its first or last
+  // picture is a choice.
   const freeze = mid.freeze.filter(r => during(r).some(c => {
     const from = r[0] <= c.start + EDGE;
     const to = r[1] >= c.end - EDGE;
-    return !(from && to) && (c.hasAudio || (!from && !to));
+    return !c.still && !(from && to) && (c.hasAudio || (!from && !to));
   }));
 
   const out = [...say('有黑场', black), ...say('画面定格', freeze)];

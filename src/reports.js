@@ -86,9 +86,11 @@ function summarize(data, tool) {
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
     return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
   }
-  const { clips, timeline, checks, warnings, qcWarnings, delta, ...rest } = data;
+  const { clips, timeline, checks, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
+  const blockedClips = (checks || []).filter(check => check.blocked).map(check => check.clip);
   return { ...rest, ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
-    flaggedChecks: checks.filter(check => check.issues.length > 0).length }),
+    flaggedChecks: checks.filter(check => check.issues.length > 0).length }), ...(blockedClips.length > 1 && { blockedClips }),
+    ...(suggestedOps && { suggestedOps: suggestedOps.length }),
     ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };
 }
 
