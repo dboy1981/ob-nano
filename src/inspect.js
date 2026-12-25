@@ -137,7 +137,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 1, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 2, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;

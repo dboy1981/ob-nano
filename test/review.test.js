@@ -59,6 +59,8 @@ test('静止判断：压缩噪点和编码器补清晰不算动，一小块变�
   assert.ok(push.every(([a, b]) => b - a < 0.75), `整个画面缓慢推近也算动：${JSON.stringify(push)}`);
   assert.deepEqual(read(30, (f, k) => (k % 7 ? 100 : 103 - Math.max(0, 3 - f))).still, [[0, 3]], '片头几帧逐渐变清晰');
   assert.deepEqual(read(30, (f, k) => (k % 7 ? 100 : f < 15 ? 100 : 103)).still, [[0, 3]], '关键帧处轻微变样');
+  const sharpened = (f, k) => (f > 9 ? 100 + (f - 9) * 7 : k % 7 ? 100 : 100 + (f > 3) + (f > 6));
+  assert.deepEqual(read(30, sharpened).still, [[0, 1]], '一秒的定格片头分两次变清晰（x86 上的 x264）');
   assert.deepEqual(read(30, f => (f < 15 ? 100 : 160)).still, [[0, 1.5], [1.5, 3]], '两张静图中间有切换');
   assert.deepEqual(createStillReader({ fps: 10 }).finish(3), { samples: [], still: [] });
 });

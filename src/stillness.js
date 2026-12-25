@@ -3,10 +3,10 @@
 // frames instead: it takes a locked shot in which only a mouth moves for frozen.
 export const STILL_GRID = 64;
 export const STILL_FILTER = `scale=${STILL_GRID}:${STILL_GRID}:flags=area,format=yuv420p,extractplanes=y`;
-// Still: no cell changed by `step` brightness levels (of 255) for `sec` seconds. One level is coding noise. Encoders
-// add up to three while they sharpen a held picture, which a slow push does as well, but only for a moment. A mouth
-// 2% as wide as the frame already changes its cell by seven.
-const RULES = [{ step: 2, sec: 0.35 }, { step: 4, sec: 1.2 }];
+// Still: no cell changed by `step` brightness levels (of 255) for `sec` seconds. Encoders sharpen a held picture bit by
+// bit: by two levels within the first second, by three later on. A slow push stays below that only for a moment, and a
+// mouth 2% as wide as the frame already changes its cell by seven.
+const RULES = [{ step: 3, sec: 0.7 }, { step: 4, sec: 1.2 }];
 const SETTLING = 0.35; // the first picture of a file gets sharper, too
 
 const round = t => Number(t.toFixed(3));
