@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { compileStoryboard } from '../src/compile.js';
+import { compileStoryboard, suggestCloseNames } from '../src/compile.js';
 
 test('ob_compile: Seedance 方言编译、DAG 并发波次、零费用分层与台词超速静检', () => {
   const res = compileStoryboard({
@@ -239,4 +239,53 @@ test('ob_compile: 无台词人物镜头缺 action 时合并提醒一次，有台
     { id: 'c', visual: '雨夜窄巷' },
     { id: 'd', characters: ['甲'], visual: '甲的照片', tier: 'static_25d' }
   ]), []);
+});
+
+test('ob_compile: 拼写相近匹配覆盖常见笔误、倒置、空格大小写与别名，不误匹配无关名字', () => {
+  assert.deepEqual(suggestCloseNames('林厦', ['林夏', '周野']), ['林夏']);
+  assert.deepEqual(suggestCloseNames('夏林', ['林夏', '周野']), ['林夏']);
+  assert.deepEqual(suggestCloseNames('林夏 ', ['林夏', '周野']), ['林夏']);
+  assert.deepEqual(suggestCloseNames('lin xia', ['LinXia', 'ZhouYe']), ['LinXia']);
+  assert.deepEqual(suggestCloseNames('Alcie', ['Alice', 'Bob']), ['Alice']);
+  assert.deepEqual(suggestCloseNames('Detctve', ['Detective', 'Doctor']), ['Detective']);
+  assert.deepEqual(suggestCloseNames('林夏', ['林夏（少年）', '周野']), ['林夏（少年）']);
+  assert.deepEqual(suggestCloseNames('甲', ['乙', '丙']), []);
+  assert.deepEqual(suggestCloseNames('张三', ['李四', '王五']), []);
+  assert.deepEqual(suggestCloseNames('路人', ['林夏', '周野']), []);
+});
+
+test('ob_compile: 人物、说话人、服装和场景写错时给出候选提示，并忽略原型属性名', () => {
+  const cast = {
+    林夏: { look: '短发风衣', ref: 'lin.png', outfits: { 职场: { look: '白衬衫' }, 晚宴: { look: '长裙' } } },
+    周野: { look: '深灰夹克', ref: 'zhou.png', voice: 'zhou.wav' }
+  };
+  const scenes = { 咖啡馆: { desc: '暖光卡座', ref: 'cafe.png' } };
+  const res = compileStoryboard({
+    cast,
+    scenes,
+    shots: [
+      { id: 's1', characters: ['林厦'], scene: '咖啡管', action: '推门进来' },
+      { id: 's2', characters: ['路人'], scene: '雨夜街道', action: '走过' },
+      { id: 's3', characters: ['constructor'], action: '站立' },
+      { id: 's4', characters: ['林夏'], speaker: '林厦', wear: { 林厦: '职场', 林夏: '职常' }, action: '转身', line: '等等。' },
+      { id: 's5', characters: ['林夏'], speaker: '周爷', action: '停步', line: '回头看。' }
+    ]
+  });
+
+  const find = (id, code) => res.warnings.find(w => w.id === id && w.code === code);
+  assert.match(find('s1', 'MISSING_CAST_REF').msg, /是不是「林夏」？.*该镜不会带入外貌与参考图/);
+  assert.match(find('s1', 'MISSING_SCENE_REF').msg, /是不是「咖啡馆」？/);
+  assert.match(find('s2', 'MISSING_CAST_REF').msg, /cast 已定义：林夏、周野/);
+  assert.doesNotMatch(find('s2', 'MISSING_CAST_REF').msg, /是不是/);
+  assert.equal(find('s2', 'MISSING_SCENE_REF'), undefined);
+  assert.ok(find('s3', 'MISSING_CAST_REF'), '原型属性名 constructor 不应命中 castDict');
+  assert.match(find('s4', 'SPEAKER_NOT_IN_SHOT').msg, /是不是「林夏」？/);
+  const s4Outfits = res.warnings.filter(w => w.id === 's4' && w.code === 'OUTFIT_UNKNOWN').map(w => w.msg);
+  assert.ok(s4Outfits.some(m => /wear 写了「林厦」.*是不是「林夏」？/.test(m)));
+  assert.ok(s4Outfits.some(m => /服装「职常」.*是不是「职场」？可选：职场、晚宴/.test(m)));
+  assert.match(find('s5', 'SPEAKER_NOT_IN_SHOT').msg, /cast 中相近角色：「周野」/);
+
+  // Empty cast never prints an empty cast list or false suggestions.
+  const noCast = compileStoryboard({ shots: [{ id: 'x1', characters: ['林夏'], action: '走过' }] });
+  assert.equal(noCast.warnings[0].msg, '角色「林夏」未在 cast 中定义，该镜不会带入外貌与参考图');
 });
