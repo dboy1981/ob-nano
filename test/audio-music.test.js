@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runFfmpeg } from '../src/ffmpeg.js';
-import { findKokoroPython } from '../src/kokoro.js';
+import { defaultKokoroVoice, findKokoroPython, inspectKokoroCache, kokoroSpeak, resolveHfHubCache } from '../src/kokoro.js';
 import { callTool } from '../src/mcp-server.js';
 import { pickTtsEngine } from '../src/synth.js';
 
@@ -234,4 +234,81 @@ test('ob_synth tts 走 Kokoro 桥接（标准 MCP stdio，假桥接脚本）：�
   assert.equal(en.structuredContent.voice, 'af_heart');
   assert.equal(en.structuredContent.segments, undefined, 'single line: no segments');
   assert.deepEqual(fs.readdirSync(dir).filter(n => /tmp|\.partial/i.test(n)), [], 'no temp leftovers');
+});
+
+test('Kokoro 本地缓存检测、优先选用已缓存音色与缺失模型快速报错', async t => {
+  const home = tmpDir(t, 'ob-kokoro-cache-');
+  const work = tmpDir(t, 'ob-kokoro-work-');
+  assert.equal(resolveHfHubCache({ env: { HF_HUB_CACHE: '/a/hub' }, home }), '/a/hub');
+  assert.equal(resolveHfHubCache({ env: { HF_HOME: '/b/hf' }, home }), path.join('/b/hf', 'hub'));
+  assert.equal(resolveHfHubCache({ env: { XDG_CACHE_HOME: '/c/xdg' }, home }), path.join('/c/xdg', 'huggingface', 'hub'));
+  assert.equal(resolveHfHubCache({ env: {}, home }), path.join(home, '.cache', 'huggingface', 'hub'));
+
+  // Empty cache: not ready, falls back to standard defaults, and fails immediately offline / unreachable.
+  assert.equal(inspectKokoroCache({ env: {}, home }).ready, false);
+  assert.equal(defaultKokoroVoice('你好', { env: {}, home }), 'zf_xiaobei');
+  assert.equal(defaultKokoroVoice('hello', { env: {}, home }), 'af_heart');
+
+  await assert.rejects(
+    () => kokoroSpeak({ python: process.execPath, lines: ['你好'], voice: 'zf_xiaobei', dir: work, env: { HF_HUB_OFFLINE: '1' }, home }),
+    err => err.code === 'TOOL_FAILED' && /尚未下载到本机缓存/.test(err.message) && /HF_HUB_OFFLINE=1/.test(err.message)
+  );
+
+  // Populate cached model weights + voices (without zf_xiaobei).
+  const modelDir = path.join(home, '.cache', 'huggingface', 'hub', 'models--hexgrad--Kokoro-82M');
+  const snapDir = path.join(modelDir, 'snapshots', 'mirror-rev');
+  fs.mkdirSync(path.join(modelDir, 'refs'), { recursive: true });
+  fs.mkdirSync(path.join(snapDir, 'voices'), { recursive: true });
+  fs.writeFileSync(path.join(modelDir, 'refs', 'main'), 'mirror-rev\r\n');
+  fs.writeFileSync(path.join(snapDir, 'config.json'), '{}');
+  fs.writeFileSync(path.join(snapDir, 'kokoro-v1_0.pth'), 'weights');
+  fs.writeFileSync(path.join(snapDir, 'voices', 'zm_yunxi.pt'), 'v1');
+  fs.writeFileSync(path.join(snapDir, 'voices', 'zf_xiaoxiao.pt'), 'v2');
+
+  const cache = inspectKokoroCache({ env: {}, home });
+  assert.equal(cache.ready, true);
+  assert.deepEqual(cache.voices, ['zf_xiaoxiao', 'zm_yunxi']);
+  assert.equal(defaultKokoroVoice('你好', { env: {}, home }), 'zf_xiaoxiao', '自动优先选用已缓存的中文音色');
+
+  // Missing explicit voice with unreachable endpoint fails immediately and lists cached voices.
+  await assert.rejects(
+    () => kokoroSpeak({
+      python: process.execPath,
+      lines: ['你好'],
+      voice: 'zf_xiaobei',
+      dir: work,
+      env: { OB_NANO_KOKORO_PROBE_SEC: '1' },
+      home,
+      probeEndpoint: async () => { throw new Error('connect ETIMEDOUT'); }
+    }),
+    err => err.code === 'TOOL_FAILED' && /zf_xiaobei/.test(err.message) && /zf_xiaoxiao、zm_yunxi/.test(err.message) && /HF_ENDPOINT/.test(err.message)
+  );
+});
+
+test('标准 MCP stdio：Kokoro 模型未下载且无法连网时在数秒内快速报错，不干等数分钟', async t => {
+  const dir = tmpDir(t, 'ob-kokoro-mcp-fastfail-');
+  const emptyCache = path.join(dir, 'empty-hf-hub');
+  fs.mkdirSync(emptyCache, { recursive: true });
+  const client = mcp({
+    OB_NANO_KOKORO_PYTHON: process.execPath,
+    HF_HUB_CACHE: emptyCache,
+    HF_ENDPOINT: 'http://127.0.0.1:1',
+    OB_NANO_KOKORO_PROBE_SEC: '1',
+    HTTP_PROXY: '',
+    HTTPS_PROXY: '',
+    ALL_PROXY: '',
+    http_proxy: '',
+    https_proxy: '',
+    all_proxy: ''
+  });
+  t.after(() => client.close());
+  await client.init();
+  const t0 = Date.now();
+  const res = await client.call('ob_synth', { mode: 'tts', text: '测试快速失败', out: path.join(dir, 'out.wav') });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.isError, true);
+  assert.equal(res.structuredContent.error.code, 'TOOL_FAILED');
+  assert.match(res.structuredContent.error.message, /尚未下载到本机缓存/);
+  assert.match(res.structuredContent.error.message, /HF_ENDPOINT/);
+  assert.ok(elapsedMs < 8000, `应在数秒内失败，实际耗时 ${elapsedMs}ms`);
 });
