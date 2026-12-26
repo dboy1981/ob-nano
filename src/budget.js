@@ -198,6 +198,8 @@ export function openBudget(budgetPath, names, readOnly) {
   const atCapacity = totals.calls >= MAX_SAMPLES;
   if (readOnly) return { ...stats, atCapacity, reasons: reasons(stats, totals.calls, toolBytes) };
   return {
+    calls: totals.calls,
+    failed: totals.failed,
     check(requestBytes, reply) {
       return reasons(stats, totals.calls + 1, toolBytes + requestBytes + bytes(reply));
     },

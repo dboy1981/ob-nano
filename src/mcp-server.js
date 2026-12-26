@@ -14,7 +14,7 @@ import { runRender } from './pipeline.js';
 import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
 import { listSections, readReport, reportResult } from './reports.js';
 import { reviewCut } from './cut-review.js';
-import { NanoError, need } from './security.js';
+import { NanoError, need, withBaseDir } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { TOOLS } from './tool-defs.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, runWiki } from './wiki.js';
@@ -58,11 +58,41 @@ function toolError(err) {
   };
 }
 
+function inferAnchorBaseDir(args) {
+  if (!args || typeof args !== 'object') return null;
+  const dirCandidate = typeof args.projectDir === 'string' && path.isAbsolute(args.projectDir) ? args.projectDir : null;
+  if (dirCandidate) {
+    try {
+      if (fs.statSync(dirCandidate).isDirectory()) return path.resolve(dirCandidate);
+    } catch {}
+  }
+  const fileCandidates = [args.timelinePath, args.shotsPath, args.deckPath, args.htmlPath];
+  if (Array.isArray(args.inputs)) {
+    for (const item of args.inputs) {
+      if (item && typeof item.shotsPath === 'string') fileCandidates.push(item.shotsPath);
+    }
+  }
+  if (typeof args.budgetPath === 'string') fileCandidates.push(args.budgetPath);
+  for (const p of fileCandidates) {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) continue;
+    const parent = path.dirname(path.resolve(p));
+    try {
+      if (fs.statSync(parent).isDirectory()) return parent;
+    } catch {}
+  }
+  return null;
+}
+
 export async function callTool(name, args = {}) {
   if (!Object.hasOwn(HANDLERS, name)) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
   args ??= {};
+  const anchorDir = inferAnchorBaseDir(args);
+  return withBaseDir(anchorDir, () => callToolInScope(name, args));
+}
+
+async function callToolInScope(name, args) {
   if (['ob_compile', 'ob_inspect', 'ob_render', 'ob_frame'].includes(name)) checkCompact(args);
   const request = args;
   if (name === 'ob_inspect') args = expandShotInputs(args);
@@ -110,6 +140,8 @@ export async function callTool(name, args = {}) {
       }
       const budgetHint = {
         reasons,
+        calls: budget.calls + 1,
+        failed: budget.failed,
         action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary',
         ...(budgetSource === 'auto' ? { budgetPath: file } : {})
       };

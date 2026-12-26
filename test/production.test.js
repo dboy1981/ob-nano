@@ -734,3 +734,31 @@ test('CLI 零 Schema 自发现：schema、skills list/read 与 MCP 等价，--js
   assert.equal(envJsonErr.status, 1);
   assert.equal(JSON.parse(envJsonErr.stderr).error.code, 'INVALID');
 });
+
+test('标准 MCP stdio：预算触线回执带出 calls 与 failed，绝对锚点目录解析相对输出路径', t => {
+  const { dir, write, options } = project(t);
+  const unrelatedCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-other-cwd-'));
+  t.after(() => fs.rmSync(unrelatedCwd, { recursive: true, force: true }));
+  const epDir = path.join(dir, 'ep03');
+  fs.mkdirSync(epDir, { recursive: true });
+  const budgetPath = write(path.join('ep03', '.ob-budget.json'), { run: 'anchor-test', maxCalls: 2 });
+  const rpcFromOtherCwd = (name, args, failed = false) => {
+    const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n';
+    const raw = execFileSync(process.execPath, [bin, 'mcp'], { ...options, cwd: unrelatedCwd, input });
+    const { result } = JSON.parse(raw);
+    assert.equal(Boolean(result.isError), failed, result.content[0].text.slice(0, 300));
+    return JSON.parse(result.content[0].text);
+  };
+
+  // 1) Record 1 failed call first, then hit maxCalls=2 and verify budget hint reports both calls and failed.
+  rpcFromOtherCwd('ob_frame', { budgetPath, mode: 'tail' }, true);
+  // 2) Call ob_synth from an unrelated process cwd using absolute budgetPath + relative out path.
+  const synth = rpcFromOtherCwd('ob_synth', { mode: 'sfx', sfxKind: 'impact', duration: 0.4, out: 'hit.wav', budgetPath });
+  const expectedOut = path.join(epDir, 'hit.wav');
+  assert.equal(synth.out, expectedOut);
+  assert.ok(fs.existsSync(expectedOut), '相对 out 应解析到 budgetPath 所在项目目录而非进程 cwd');
+  assert.ok(!fs.existsSync(path.join(unrelatedCwd, 'hit.wav')));
+  assert.equal(synth.budget.calls, 2);
+  assert.equal(synth.budget.failed, 1);
+  assert.deepEqual(synth.budget.reasons, ['calls']);
+});

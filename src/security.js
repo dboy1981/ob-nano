@@ -1,8 +1,16 @@
 // Path safety, atomic writes, source protection, and secret-leak guards.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+const baseDirStorage = new AsyncLocalStorage();
+
+export function withBaseDir(dir, fn) {
+  if (!dir || typeof dir !== 'string') return fn();
+  return baseDirStorage.run(path.resolve(dir), fn);
+}
 
 export class NanoError extends Error {
   constructor(code, message, details = null) {
@@ -51,7 +59,7 @@ function realOrResolved(target) {
 }
 
 export function resolveSafePath(inputPath, {
-  cwd = process.cwd(),
+  cwd = baseDirStorage.getStore() || process.cwd(),
   mustExist = false,
   roots = configuredRoots(),
   extraAllowedRoots = []

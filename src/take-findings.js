@@ -11,6 +11,11 @@ const EDGE = 0.04;                 // tolerance before a cut counts as "inside" 
 const EDGE_SLACK = 0.2;
 const HAN = /\p{sc=Han}/u;
 const LINE_WRONG = 0.25;           // below this the clip says something else, not a misheard word
+// Visual / performance review warnings that can be acknowledged after checking the contact sheet (never hard_fail or LINE_*).
+const REVIEWABLE = new Set([
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH',
+  'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP', 'FLICKER', 'LETTERBOX', 'LOW_RES'
+]);
 
 export function speechHeard(clip) {
   const mode = clip.audio?.mode;
@@ -42,7 +47,9 @@ export function takeFinding(piece, transcript) {
     DEAD_EDGE: qc.live && piece.a >= qc.live[0] - EDGE_SLACK && piece.b <= qc.live[1] + EDGE_SLACK,
     FROZEN_TAKE: Boolean(piece.clip.motion)
   };
-  const codes = openCodes(qc, piece.clip.audio?.mode).filter(c => !settled[c] && !(c.startsWith('LINE_') && (transcript || !heard)));
+  const reviewed = piece.clip.reviewed === true;
+  const codes = openCodes(qc, piece.clip.audio?.mode).filter(c =>
+    !settled[c] && !(reviewed && REVIEWABLE.has(c)) && !(c.startsWith('LINE_') && (transcript || !heard)));
   return codes.length ? { code: 'TAKE_FLAGGED', severity: codes.includes('LINE_UNHEARD') ? 'error' : 'warn', codes } : null;
 }
 

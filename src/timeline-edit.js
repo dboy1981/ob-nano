@@ -16,8 +16,8 @@ import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSa
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
-const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'motion', 'look']);
+const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'motion', 'look']);
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);

@@ -299,4 +299,22 @@ test('标准 MCP：成片回执带出没处理的质检提醒，每条素材只�
   const wrong = render([{ ...s2, dialogue: '你不该查这件事。' }]).qcWarnings;
   assert.equal(wrong.length, 1, JSON.stringify(wrong));
   assert.match(wrong[0], /第 1 段 s2\.mp4/);
+
+  // reviewed: true acknowledges visual review warnings (via set_all), without suppressing hard_fail or LINE_UNHEARD.
+  const revTimeline = write('reviewed.json', {
+    output: { path: 'reviewed.mp4', aspect: '9:16', resolution: '540p' },
+    audio: { loudnorm: false },
+    clips: [
+      { ...s1, trim: [0, 1.2] },
+      { ...s1, trim: [1.2, 2.4], dialogue: '' },
+      { src: 'takes/s3.mp4', dialogue: '签了它。', reviewed: true },
+      { src: 'takes/s4.mp4', dialogue: '', trim: [0.5, 2], reviewed: true }
+    ]
+  });
+  rpc('ob_render', { timelinePath: revTimeline, ops: [{ op: 'set_all', src: 'takes/s1.mp4', reviewed: true }] });
+  const dry = rpc('ob_render', { timelinePath: revTimeline, dryRun: true });
+  assert.ok(!dry.warnings.some(w => /s1\.mp4.*LIP_STATIC/.test(w)), `LIP_STATIC should be acknowledged: ${JSON.stringify(dry.warnings)}`);
+  assert.ok(dry.warnings.some(w => /s1\.mp4.*FROZEN_TAKE/.test(w)), 'FROZEN_TAKE still requires motion or trim');
+  assert.ok(dry.warnings.some(w => /s3\.mp4.*LINE_UNHEARD/.test(w)), 'LINE_UNHEARD must not be suppressed by reviewed');
+  assert.ok(dry.warnings.some(w => /s4\.mp4.*需重拍.*BLACK_FRAME/.test(w)), 'hard_fail must not be suppressed by reviewed');
 });
