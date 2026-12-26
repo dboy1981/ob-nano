@@ -690,3 +690,47 @@ test('标准 MCP 与 CLI：角色、说话人、服装与场景拼写相近时�
   assert.match(by('s02', 'OUTFIT_UNKNOWN').msg, /是不是「职场」？可选：职场/);
   assert.equal(by('s02', 'MISSING_SCENE_REF'), undefined, '非相近自由场景名不误报');
 });
+
+test('CLI 零 Schema 自发现：schema、skills list/read 与 MCP 等价，--json 与 OB_CLI_JSON_ERRORS 输出结构化错误', t => {
+  const { options } = project(t);
+  const runCli = (args, { input, env } = {}) => spawnSync(process.execPath, [bin, ...args], {
+    ...options,
+    env: { ...options.env, ...env },
+    ...(input !== undefined ? { input } : {})
+  });
+
+  // schema [tool] matches MCP TOOLS definition
+  const allSchema = JSON.parse(runCli(['schema']).stdout);
+  assert.equal(allSchema.length, 8);
+  const oneSchema = JSON.parse(runCli(['schema', 'ob_compile']).stdout);
+  assert.equal(oneSchema.name, 'ob_compile');
+  assert.deepEqual(oneSchema, allSchema.find(x => x.name === 'ob_compile'));
+
+  // skills list & read match catalog and SKILL.md
+  const skills = JSON.parse(runCli(['skills', 'list']).stdout);
+  assert.ok(skills.length >= 4);
+  assert.ok(skills.some(s => s.dir === 'ob-nano' && s.uri === 'ob-nano://skills/ob-nano'));
+  const rawSkill = runCli(['skills', 'read', 'ob-nano']);
+  assert.equal(rawSkill.status, 0);
+  assert.match(rawSkill.stdout, /ob_compile/);
+  const jsonSkill = JSON.parse(runCli(['skills', 'read', 'ob-nano://skills/ob-nano', '--json']).stdout);
+  assert.equal(jsonSkill.uri, 'ob-nano://skills/ob-nano');
+  assert.equal(jsonSkill.text, rawSkill.stdout);
+
+  // --json and OB_CLI_JSON_ERRORS=1 return MCP-compatible error JSON on stderr
+  const badTool = runCli(['schema', 'no_such_tool', '--json']);
+  assert.equal(badTool.status, 1);
+  assert.equal(JSON.parse(badTool.stderr).error.code, 'NOT_FOUND');
+
+  const badSkill = runCli(['skills', 'read', '../package.json', '--json']);
+  assert.equal(badSkill.status, 1);
+  assert.equal(JSON.parse(badSkill.stderr).error.code, 'NOT_FOUND');
+
+  const badCall = runCli(['call', 'ob_compile', '-', '--json'], { input: '{bad' });
+  assert.equal(badCall.status, 1);
+  assert.equal(JSON.parse(badCall.stderr).error.code, 'INVALID');
+
+  const envJsonErr = runCli(['call', 'ob_compile', '-'], { input: '[]', env: { OB_CLI_JSON_ERRORS: '1' } });
+  assert.equal(envJsonErr.status, 1);
+  assert.equal(JSON.parse(envJsonErr.stderr).error.code, 'INVALID');
+});

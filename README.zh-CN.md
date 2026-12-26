@@ -67,10 +67,13 @@ node bin/ob-nano.js call ob_render render-args.json --finish
 echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call ob_render -
 ```
 
-用 `help <工具>` 查看它接受哪些参数：
+用 `help <工具>` 查看参数说明，用 `schema [工具]` 获取完整 JSON Schema，用 `skills list|read <名称>` 浏览或读取内置 Skill，加 `--json`（或设 `OB_CLI_JSON_ERRORS=1`）可让报错输出结构化 JSON：
 
 ```sh
 node bin/ob-nano.js help ob_render
+node bin/ob-nano.js schema ob_render
+node bin/ob-nano.js skills list
+node bin/ob-nano.js skills read ob-nano
 ```
 
 固定流程检查整段源素材，自动剪掉黑场或定格的头尾，不会剪到人声。临时副本复检通过后只在本次渲染中套用裁切，保留原片和时间线。锁定、变速、带转场或叠加层、手动设过 `trim` 或 `audio` 的镜头，时间线有文字、音效或配乐，或要剪掉一半以上时，都留给你决定。配音比画面长、结尾会被切掉时也会停下。有镜头要处理时停止渲染并返回 `phase:"review"`，`checks` 用 `blocked` 一次标出全部卡住的镜头，能直接修的附上 `suggestedOps`，用 `ops` 套用后再调用一次。已质检的时间线可省略 `pipeline` 直接渲染。

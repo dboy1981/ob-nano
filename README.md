@@ -67,10 +67,13 @@ Use `-` instead of a file to pipe the JSON in. Windows PowerShell 5.1 garbles no
 echo '{"timelinePath":"timeline.json","dryRun":true}' | node bin/ob-nano.js call ob_render -
 ```
 
-See what a tool accepts with `help <tool>`:
+See what a tool accepts with `help <tool>`, dump machine-readable JSON schemas with `schema [tool]`, browse Skills with `skills list|read <name>`, and pass `--json` (or `OB_CLI_JSON_ERRORS=1`) for structured JSON errors:
 
 ```sh
 node bin/ob-nano.js help ob_render
+node bin/ob-nano.js schema ob_render
+node bin/ob-nano.js skills list
+node bin/ob-nano.js skills read ob-nano
 ```
 
 This fixed sequence checks entire sources and trims black or frozen heads and tails, never into speech. After checking a temporary copy, the renderer applies the trim in memory and preserves the originals and timeline. It leaves the decision to you when a clip is locked, retimed, has a transition, overlays, or its own `trim` or `audio`, when the timeline has texts, sound effects or music, or when more than half of the clip would go. It also stops when a dub is longer than its picture and would be cut off. If any clip needs attention, rendering stops with `phase:"review"`: `checks` marks every such clip with `blocked`, and `suggestedOps` holds the edits to pass to `ops` before calling again. Omit `pipeline` to render an already checked timeline directly.

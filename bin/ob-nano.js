@@ -61,9 +61,12 @@ function usage() {
 Usage:
   ob-nano [mcp]                                  Run stateless MCP stdio server
   ob-nano help [tool]                            List the tools, or explain one tool and its parameters
-  ob-nano call <tool> <args.json|-> [--finish]    Run one tool; - reads the JSON from stdin (finish: foreground render without segment yields)
+  ob-nano schema [tool]                          Print MCP JSON schema for all tools or one tool
+  ob-nano skills <list|read> [name] [--json]     List open Agent Skills or read one SKILL.md
+  ob-nano call <tool> <args.json|-> [--finish] [--json]
+                                                 Run one tool; - reads JSON from stdin (--json formats errors as JSON)
   ob-nano budget <budget.json>                   Read run counters and host-supplied usage
-  ob-nano resume <handoff.json>                   Read a stage handoff and check freshness without executing it
+  ob-nano resume <handoff.json>                  Read a stage handoff and check freshness without executing it
   ob-nano env                                    Check FFmpeg, hardware encoder, optional tools
   ob-nano host config <client>                   Print MCP client config
   ob-nano host setup <client> [--file <path>] [--roots <dirs>]
@@ -71,6 +74,45 @@ Usage:
   ob-nano host doctor                            Verify runtime, tools, wiki & schema budget
   ob-nano wiki <index|search|read|write|forget|lint|productions> [--category ...] [--slug ...] [--query ...] [--scan <dir>] [--title ...] [--body ...] [--tags a,b] [--project <dir>] [--regex]
   ob-nano --version                              Print version`);
+}
+
+function loadSkillsCatalog() {
+  const file = path.join(REPO_ROOT, 'skills', 'catalog.json');
+  if (!fs.existsSync(file)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readSkillEntry(name) {
+  const key = String(name || '').trim();
+  need(key, '用法：skills read <name>');
+  const catalog = loadSkillsCatalog();
+  const stripped = key.replace(/^ob-nano:\/\/skills\//, '');
+  const entry = catalog.find(item => item.dir === stripped || item.name === stripped);
+  if (!entry) {
+    throw new NanoError('NOT_FOUND', `未找到 Skill：${key}（可用：${catalog.map(i => i.dir).join(', ')}）`, { skill: key });
+  }
+  const skillsRoot = path.resolve(REPO_ROOT, 'skills');
+  const skillFile = path.resolve(skillsRoot, entry.dir, 'SKILL.md');
+  const rel = path.relative(skillsRoot, skillFile);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(skillFile)) {
+    throw new NanoError('NOT_FOUND', `Skill 文件不存在：${entry.dir}`, { skill: entry.dir });
+  }
+  return {
+    uri: `ob-nano://skills/${entry.dir}`,
+    name: entry.name,
+    dir: entry.dir,
+    description: entry.description,
+    text: fs.readFileSync(skillFile, 'utf8')
+  };
+}
+
+function wantsJsonError(argv) {
+  return argv.includes('--json') || String(process.env.OB_CLI_JSON_ERRORS || '').trim() === '1';
 }
 
 // What an MCP client learns from tools/list, for agents that only have the command line.
@@ -100,7 +142,8 @@ async function main() {
   }
 
   if (cmd === '--help' || cmd === '-h' || cmd === 'help') {
-    if (argv[1]) console.log(describeTool(argv[1]));
+    const target = argv.slice(1).find(a => a !== '--json');
+    if (target) console.log(describeTool(target));
     else {
       usage();
       console.log(`\nTools:\n${TOOLS.map(t => `  ${t.name.padEnd(11)} ${t.title}`).join('\n')}`);
@@ -108,28 +151,73 @@ async function main() {
     return;
   }
 
+  if (cmd === 'schema') {
+    const args = argv.slice(1).filter(a => a !== '--json');
+    need(args.length <= 1, '用法：schema [tool]');
+    if (!args.length) {
+      console.log(JSON.stringify(TOOLS, null, 2));
+      return;
+    }
+    const tool = TOOLS.find(t => t.name === args[0]);
+    if (!tool) {
+      throw new NanoError('NOT_FOUND', `未知工具：${args[0]}（可用：${TOOLS.map(t => t.name).join(', ')}）`, { tool: args[0] });
+    }
+    console.log(JSON.stringify(tool, null, 2));
+    return;
+  }
+
+  if (cmd === 'skills') {
+    const jsonOut = argv.includes('--json');
+    const args = argv.slice(1).filter(a => a !== '--json');
+    const sub = args[0] || 'list';
+    if (sub === 'list') {
+      need(args.length <= 1, '用法：skills list');
+      const catalog = loadSkillsCatalog().map(item => ({
+        name: item.name,
+        dir: item.dir,
+        uri: `ob-nano://skills/${item.dir}`,
+        description: item.description
+      }));
+      console.log(JSON.stringify(catalog, null, 2));
+      return;
+    }
+    if (sub === 'read') {
+      need(args.length === 2, '用法：skills read <name>');
+      const skill = readSkillEntry(args[1]);
+      if (jsonOut) console.log(JSON.stringify(skill, null, 2));
+      else process.stdout.write(skill.text);
+      return;
+    }
+    throw new NanoError('INVALID', `未知 skills 子命令：${sub}（可用：list, read）`, { subcommand: sub });
+  }
+
   if (cmd === 'budget') {
-    need(argv.length === 2, '用法：budget <budget.json>');
-    console.log(JSON.stringify(await callTool('ob_compile', { budgetPath: argv[1] })));
+    const args = argv.slice(1).filter(a => a !== '--json');
+    need(args.length === 1, '用法：budget <budget.json>');
+    console.log(JSON.stringify(await callTool('ob_compile', { budgetPath: args[0] })));
     return;
   }
 
   if (cmd === 'resume') {
-    need(argv.length === 2, '用法：resume <handoff.json>');
-    const data = await callTool('ob_compile', { handoffPath: argv[1] });
+    const args = argv.slice(1).filter(a => a !== '--json');
+    need(args.length === 1, '用法：resume <handoff.json>');
+    const data = await callTool('ob_compile', { handoffPath: args[0] });
     console.log(JSON.stringify(data));
     if (data.stale) process.exitCode = 2;
     return;
   }
 
   if (cmd === 'call') {
-    const [, tool, file, flag] = argv;
-    const finish = flag === '--finish';
+    const tool = argv[1];
+    const file = argv[2];
+    const extraFlags = argv.slice(3);
     if (file === '--help' || file === '-h') {
       console.log(describeTool(tool));
       return;
     }
-    need(file && argv.length <= 4 && (flag === undefined || (finish && tool === 'ob_render')), '用法：call <tool> <args.json|-> [--finish]（- 表示从标准输入读取）');
+    const finish = extraFlags.includes('--finish');
+    const badFlags = extraFlags.filter(f => f !== '--finish' && f !== '--json');
+    need(file && !badFlags.length && (!finish || tool === 'ob_render'), '用法：call <tool> <args.json|-> [--finish] [--json]（- 表示从标准输入读取）');
     const args = file === '-' ? await readJsonStdin() : readJsonFile(resolveSafePath(file, { mustExist: true }));
     need(args && typeof args === 'object' && !Array.isArray(args), '工具参数须为 JSON 对象');
     if (finish) args.finish = true;
@@ -212,6 +300,17 @@ async function main() {
 }
 
 main().catch(err => {
-  process.stderr.write(`[ob-nano] ${err?.code ? `${err.code}: ` : ''}${err?.message || err}\n`);
+  if (wantsJsonError(process.argv.slice(2))) {
+    const payload = {
+      error: {
+        code: err instanceof NanoError ? err.code : (err?.code || 'INTERNAL_ERROR'),
+        message: String(err?.message || err),
+        ...(err?.details ? { details: err.details } : {})
+      }
+    };
+    process.stderr.write(`${JSON.stringify(payload)}\n`);
+  } else {
+    process.stderr.write(`[ob-nano] ${err?.code ? `${err.code}: ` : ''}${err?.message || err}\n`);
+  }
   process.exitCode = 1;
 });
