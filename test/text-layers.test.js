@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { locateTools, runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
-import { normalizeTexts, textHtml } from '../src/text-layers.js';
+import { normalizeTexts, prewarmTextPngs, textHtml, textPng } from '../src/text-layers.js';
 
 test('texts：参数校验、默认值与 HTML 转义', () => {
   const [t] = normalizeTexts([{ text: '<b>片名</b>\n副标题', start: 1, style: 'title' }], 10);
@@ -77,4 +77,28 @@ test('ob_render ops：cut 同步平移或删除文字层', async t => {
   await callTool('ob_render', { timelinePath: tlPath, ops: [{ op: 'cut', start: 2.5, end: 5.5 }] });
   const texts = JSON.parse(fs.readFileSync(tlPath, 'utf8')).texts;
   assert.deepEqual(texts.map(x => [x.text, x.start, x.end]), [['before', 0, 2], ['across', 2.5, 4], ['after', 5, 6]]);
+});
+
+test('prewarmTextPngs：单次 Chrome CDP 批量渲染文字层并去重复用缓存', async t => {
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-text-batch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const layers = normalizeTexts([
+    { text: '第一张标题', start: 0, end: 2, style: 'title' },
+    { text: '花字测试', start: 2, end: 4, style: 'huazi' },
+    { text: '角标', start: 0, end: 4, style: 'tag' },
+    { text: '角标', start: 4, end: 6, style: 'tag' } // same visual HTML as previous layer -> deduped
+  ], 10);
+  const rendered = await prewarmTextPngs(layers, 640, 360, dir);
+  assert.equal(rendered, 3, 'duplicate text layers should be deduplicated before capture');
+  const cached = await prewarmTextPngs(layers, 640, 360, dir);
+  assert.equal(cached, 0, 'second prewarm should hit disk cache');
+  for (const layer of layers) {
+    const p = await textPng(layer, 640, 360, dir);
+    assert.ok(p && fs.existsSync(p));
+    assert.ok(fs.statSync(p).size > 200);
+  }
 });
