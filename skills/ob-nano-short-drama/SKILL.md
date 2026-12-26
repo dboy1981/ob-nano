@@ -23,11 +23,16 @@ my-drama/
 
 ## Context Isolation (Subagent / Fresh Session)
 A long conversation re-sends its entire history on every request, and video generation makes the most requests. Isolate heavy execution without fracturing creative continuity:
-- **Keep in the main conversation**: story, characters, `shots.json`, asset/grid lock, and final visual approval from the contact sheet. Upstream work uses relatively few tokens, benefits from prompt caching, and needs continuous aesthetic judgment—do not split script or storyboard into separate subagents.
-- **Delegate per episode (or per wave) to a fresh-context subagent**: Steps 3–4 (video generation + `ob_inspect` L1 triage + `ob_fix` rescue) and multi-turn Step 5 renders. Never inherit or copy parent chat history into a subagent; start it fresh with only `handoffPath` (from `detail:"handoff"`), the episode/wave goal, and target output paths.
-- **Prevent subagent blow-up**: inside the subagent, dispatch waves concurrently (avoid tight polling loops), keep `detail:"summary"` / `compact`, and review only the single wave `contactSheetOut` JPEG instead of opening dozens of individual frames.
-- **Compact handback & targeted retakes**: return only a brief summary, contact-sheet path, and failed/needs-review shot IDs to the main conversation. For retakes after main-thread review, spawn a lightweight subagent for only the failed shot IDs instead of re-running the whole episode.
-- **Cross-platform fallback**: if the host does not support isolated subagents (or cannot guarantee a fresh context), pass the same `handoffPath` to a new conversation and call `ob_compile({handoffPath})` first.
+- **Hard trigger (`i2v >= 2`)**: As soon as `ob_compile` returns `nextHint:"ready_for_wave_handoff"` (i.e. `tierSummary.i2v >= 2`, even for a 30-second single episode), save a `detail:"handoff"` snapshot and delegate Steps 3–4 execution to a fresh-context subagent (or new session).
+- **Keep in the main conversation**: story, characters, `shots.json`, asset/grid lock, paid-generation user approval, and final visual approval from the single wave contact sheet. Upstream work uses relatively few tokens, benefits from prompt caching, and needs continuous aesthetic judgment—do not split script or storyboard into separate subagents.
+- **Delegate per episode (or per wave) to a fresh-context subagent**: Steps 3–4 (video generation + polling + `ob_inspect` L1 triage + `ob_fix` rescue) and multi-turn Step 5 renders. Never inherit or copy parent chat history into a subagent.
+- **Standard Worker Brief (pass only these 4 items)**:
+  1. `handoffPath` (worker calls `ob_compile({handoffPath})` first, reads `summary.wavePlan`, and pages only the needed `i2v` IDs via `ob_compile({reportPath, section:"compiled", id})` or `detail:"compact"`—never load full parent chat or full 60-shot prompts).
+  2. **Explicit paid authorization & locked model parameters** approved by the user in the main thread (exact capability/model ID, aspect, resolution, audio mode, allowed shot IDs, and "never resubmit unknown jobs").
+  3. **Target output paths** (`takes/`, `qc/waveN_sheet.jpg`, `budgetPath`).
+  4. **5-line return contract**: return only `handoffPath` (post-QC), `contactSheetOut`, `counts` (`ok/review/auto_trim/hard_fail`), `flaggedIds` (with one-line reason), and `jobIds`—no raw JSON dumps or individual frames.
+- **Prevent subagent blow-up**: inside the subagent, dispatch waves concurrently (avoid tight polling loops), keep `detail:"summary"` / `compact`, and review only the single wave `contactSheetOut` JPEG. For retakes after main-thread review, spawn a lightweight subagent for only the failed shot IDs.
+- **Cross-platform fallback & mapping**: use the host's native fresh-context worker (`invoke_subagent` / Claude Code `Agent` / Codex subagent / Cindy `cindy_orca` worker). If the host has no isolated subagent (or cannot guarantee a fresh context), pass the same `handoffPath` + 4-item brief to a new conversation and start with `ob_compile({handoffPath})`.
 
 ## 5 Steps
 No script yet, or weak characters or hooks? Read `ob-nano-screenwriting` (`ob-nano://skills/ob-nano-screenwriting`) first. Skip it when `shots.json` is already approved.

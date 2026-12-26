@@ -75,10 +75,22 @@ function summarize(data, tool) {
     const readyForWaveHandoff = ok && errors.length === 0 &&
       !warnings.some(w => w.code === 'MISSING_FILE') &&
       (tierSummary?.i2v || 0) >= 2;
+    let wavePlan;
+    if (readyForWaveHandoff && Array.isArray(waves) && waves.length > 0 && shotCount <= 36) {
+      const tierById = new Map(data.compiled.map(s => [s.id, s.tier]));
+      const candidate = waves.map((w, idx) => {
+        const ids = Array.isArray(w) ? w : (Array.isArray(w?.shotIds) ? w.shotIds : []);
+        const i2v = ids.filter(id => tierById.get(id) === 'i2v');
+        const local = ids.filter(id => tierById.get(id) !== 'i2v');
+        return { wave: idx + 1, ...(i2v.length ? { i2v } : {}), ...(local.length ? { local } : {}) };
+      });
+      if (Buffer.byteLength(JSON.stringify(candidate)) <= 600) wavePlan = candidate;
+    }
     return {
       ok, shotCount, tierSummary, targetModel, aspect,
       errors: errors.length, warnings: warnings.length, waveCount: waves.length,
-      ...(readyForWaveHandoff ? { nextHint: 'ready_for_wave_handoff' } : {})
+      ...(readyForWaveHandoff ? { nextHint: 'ready_for_wave_handoff' } : {}),
+      ...(wavePlan ? { wavePlan } : {})
     };
   }
   if (data.mode === 'cut_review') {

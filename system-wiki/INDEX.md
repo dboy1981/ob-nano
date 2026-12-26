@@ -9,4 +9,4 @@
 ## skills
 - [skills/ffmpeg-rescue-recipes](skills/ffmpeg-rescue-recipes.md) — L1 Triage & Zero-Cost FFmpeg Rescue Recipes [qc, triage, ffmpeg, auto-trim, splice] — How to turn ob_inspect L1 findings into zero-cost local rescues via ob_fix before spending retake budget. (2026-12-25)
 - [skills/music-and-voice](skills/music-and-voice.md) — Music, Beat Sync and Voiceover Recipes [music, beats, bgm, tts, kokoro, voiceover, montage] — Cutting to music with ob_frame beats and the beats edit op, BGM start point and fades, and TTS engines with per-line timings. (2026-12-25)
-- [skills/short-drama-sop](skills/short-drama-sop.md) — Short-Drama 5-Step Production SOP [workflow, short-drama, low-token, waves, handoff] — Token-efficient 5-step AI short-drama production workflow using OB-Nano stateless MCP tools. (2026-12-25)
+- [skills/short-drama-sop](skills/short-drama-sop.md) — Short-Drama 5-Step Production SOP [workflow, short-drama, low-token, waves, handoff] — Token-efficient 5-step AI short-drama production workflow using OB-Nano stateless MCP tools. (2026-12-26)

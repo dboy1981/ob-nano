@@ -590,6 +590,7 @@ test('标准 MCP：自动发现项目 .ob-budget.json、默认摘要、波次交
   assert.ok(first.reportPath, '自动发现预算时默认返回 summary + reportPath');
   assert.equal(first.compiled, undefined, '未显式传 full 时不返回全量 compiled');
   assert.equal(first.nextHint, 'ready_for_wave_handoff');
+  assert.deepEqual(first.wavePlan, [{ wave: 1, i2v: ['s1', 's2'] }]);
   assert.equal(first.budget, undefined);
 
   // Explicit detail:"full" still works even when .ob-budget.json is active, and still counts toward budget
@@ -607,6 +608,21 @@ test('标准 MCP：自动发现项目 .ob-budget.json、默认摘要、波次交
   // Verify counters recorded under project root .ob-cache/usage
   const totals = rpc('ob_compile', { budgetPath: autoBudget });
   assert.equal(totals.calls, 3);
+
+  // Resuming from handoffPath preserves wavePlan; mixed local + i2v waves split cleanly
+  const resumedWave = rpc('ob_compile', { handoffPath: third.handoffPath });
+  assert.deepEqual(resumedWave.summary.wavePlan, [{ wave: 1, i2v: ['s1', 's2'] }]);
+  const mixedPath = write(path.join('ep01', 'mixed.json'), [
+    { id: 's01', duration: 4, tier: 'static_25d', visual: '桌面静物特写' },
+    { id: 's02', duration: 5, characters: ['主角'], action: '推门进入', line: '我来了。' },
+    { id: 's03', duration: 5, characters: ['主角'], action: '转身回望', line: '别动。', dependsOn: ['s02'] }
+  ]);
+  const mixed = rpc('ob_compile', { shotsPath: mixedPath, castPath, detail: 'handoff' });
+  assert.equal(mixed.nextHint, 'ready_for_wave_handoff');
+  assert.deepEqual(mixed.wavePlan, [
+    { wave: 1, i2v: ['s02'], local: ['s01'] },
+    { wave: 2, i2v: ['s03'] }
+  ]);
 
   // 2) OB_AUTO_BUDGET=0 disables auto discovery
   assert.equal(discoverBudgetPath({ shotsPath }, { roots: [dir], env: { OB_AUTO_BUDGET: '0' } }), null);
