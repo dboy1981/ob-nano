@@ -10,7 +10,7 @@ import { normalizeTexts, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { throwIfCancelled } from './cancel.js';
-import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, envNumber, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { filmFindings, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
@@ -26,9 +26,11 @@ function htmlEscape(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, fontSize, avoidEdgePunctuation, maxChars }) {
+async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, fontSize, fontName, avoidEdgePunctuation, maxChars }) {
   const { chrome } = locateTools();
   if (!chrome) return null;
+  const cleanFont = String(fontName || '').replace(/[\r\n;{}]+/g, ' ').trim();
+  const cssFont = cleanFont ? `${JSON.stringify(cleanFont)},` : '';
   const overlays = [];
   for (let i = 0; i < cues.length; i++) {
     const c = cues[i];
@@ -43,7 +45,7 @@ async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, font
       html,body{margin:0;padding:0;width:${width}px;height:${height}px;background:transparent;overflow:hidden;}
       .wrap{position:absolute;left:36px;right:36px;bottom:${marginBottom}px;text-align:center;}
       .txt{display:inline-block;padding:8px 18px;border-radius:10px;background:rgba(0,0,0,0.42);
-        color:#fff;font:700 ${fontSize}px/1.35 "PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+        color:#fff;font:700 ${fontSize}px/1.35 ${cssFont}"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
         text-shadow:0 2px 6px rgba(0,0,0,0.9);}
     </style></head><body><div class="wrap"><span class="txt">${text}</span></div></body></html>`;
     fs.writeFileSync(htmlPath, html, 'utf8');
@@ -736,11 +738,12 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const cutOff = cutOffDubs(tl, pieces);
   if (cutOff.length) warnings.push(cutOffText(cutOff));
   const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
+  const fontName = String(subSpec.fontName || '').trim() || detectSubtitleFont();
   const subtitle = {
     mode: subMode,
     burn,
-    assOptions: { width, height, fontSize, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
-    pngOptions: { width, height, fontSize, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
+    assOptions: { width, height, fontSize, fontName, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
+    pngOptions: { width, height, fontSize, fontName, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
   };
 
   // Cache layout: one directory per output file; segment files are named by content hash.

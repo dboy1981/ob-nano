@@ -1,5 +1,5 @@
 // Zero-dependency FFmpeg/ffprobe discovery, safe execFile/spawn execution, and hardware encoder fallback.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -423,6 +423,68 @@ export async function probeMedia(file) {
   };
 }
 
+const LINUX_CJK_FONTS = [
+  'Noto Sans CJK SC',
+  'Source Han Sans SC',
+  'WenQuanYi Micro Hei',
+  'WenQuanYi Zen Hei',
+  'PingFang SC',
+  'Microsoft YaHei',
+  'Droid Sans Fallback'
+];
+
+let cachedSubtitleFont = null;
+
+function probeLinuxCjkFonts() {
+  try {
+    const out = execFileSync('fc-list', [':lang=zh', 'family'], {
+      encoding: 'utf8',
+      timeout: 2000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    return out
+      .split(/\r?\n/)
+      .flatMap(line => line.split(','))
+      .map(name => name.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function detectSubtitleFont({
+  platform = process.platform,
+  env = process.env,
+  listLinuxFonts = null,
+  refresh = false
+} = {}) {
+  const override = String(env?.OB_SUBTITLE_FONT || '').trim();
+  if (override) return override;
+  const useCache = platform === process.platform && env === process.env && !listLinuxFonts;
+  if (useCache && !refresh && cachedSubtitleFont) return cachedSubtitleFont;
+
+  let chosen;
+  if (platform === 'darwin') {
+    chosen = 'PingFang SC';
+  } else if (platform === 'win32') {
+    chosen = 'Microsoft YaHei';
+  } else {
+    const installed = (listLinuxFonts ? listLinuxFonts() : probeLinuxCjkFonts())
+      .map(name => String(name || '').trim())
+      .filter(Boolean);
+    const byLower = new Map();
+    for (const font of installed) {
+      const key = font.toLowerCase();
+      if (!byLower.has(key)) byLower.set(key, font);
+    }
+    chosen = LINUX_CJK_FONTS.map(font => byLower.get(font.toLowerCase())).find(Boolean)
+      || installed[0]
+      || 'Noto Sans CJK SC';
+  }
+  if (useCache) cachedSubtitleFont = chosen;
+  return chosen;
+}
+
 export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
   const tools = locateTools({ refresh: true });
   const ready = Boolean(tools.ffmpeg && tools.ffprobe);
@@ -450,7 +512,8 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
       chrome: Boolean(tools.chrome),
       tts,
       faceCheck: Boolean(findFaceBridge()),
-      lipSync: Boolean(findLipSyncBridge())
+      lipSync: Boolean(findLipSyncBridge()),
+      subtitleFont: detectSubtitleFont({ refresh: true })
     },
     missingHint: ready ? null : '请安装 FFmpeg 与 ffprobe（macOS: brew install ffmpeg；Linux: apt install ffmpeg；Windows: winget install Gyan.FFmpeg）'
   };

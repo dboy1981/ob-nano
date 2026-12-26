@@ -1,8 +1,12 @@
 // Deterministic FFmpeg VAD dialogue alignment, edge-punctuation-safe line wrapping, and SRT / ASS generation.
-import { runFfmpeg } from './ffmpeg.js';
+import { detectSubtitleFont, runFfmpeg } from './ffmpeg.js';
 
-const NO_LINE_START = new Set([...'，。！？；：、）》」』】…,.!?;:)]}']);
-const NO_LINE_END = new Set([...'（《「『【([{"\'']);
+const NO_LINE_START = new Set([...'，。！？；：、）》」』】”’〉〕…—,.!?;:)]}']);
+const NO_LINE_END = new Set([...'（《「『【“‘〈〔([{']);
+const BREAK_AFTER = new Set([...'。！？；，、：…—.!?;,:']);
+const isAsciiWord = ch => ch != null && /[A-Za-z0-9]/.test(ch);
+const isSpace = ch => ch != null && /\s/.test(ch);
+const visibleCount = arr => arr.filter(ch => !NO_LINE_START.has(ch) && !NO_LINE_END.has(ch) && !isSpace(ch)).length;
 
 export function splitDialogueClauses(text, maxChars = 16) {
   const clean = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
@@ -32,20 +36,100 @@ export function splitDialogueClauses(text, maxChars = 16) {
   return clauses.filter(c => c.replace(/[，。！？；：、,.!?;:\s]/g, '').length > 0);
 }
 
+function fitsOneLine(chars, start, limit) {
+  const rem = chars.length - start;
+  if (rem <= limit) return true;
+  return rem <= limit + 2 && chars.slice(start + limit).every(ch => NO_LINE_START.has(ch));
+}
+
+function adjustCut(chars, start, cut, limit) {
+  let end = Math.max(start + 1, Math.min(chars.length, cut));
+  // Keep ASCII words / numbers intact when a boundary lies nearby.
+  if (end < chars.length && isAsciiWord(chars[end - 1]) && isAsciiWord(chars[end])) {
+    let left = end;
+    while (left > start && isAsciiWord(chars[left - 1])) left--;
+    let right = end;
+    while (right < chars.length && isAsciiWord(chars[right])) right++;
+    const canLeft = left - start >= 2 && visibleCount(chars.slice(left)) >= 2;
+    const canRight = right - start <= limit && (right === chars.length || visibleCount(chars.slice(right)) >= 2);
+    if (canLeft && canRight) {
+      end = (end - left) <= (right - end) ? left : right;
+    } else if (canRight) {
+      end = right;
+    } else if (canLeft) {
+      end = left;
+    }
+  }
+  // Avoid orphan leading punctuation on next line (allow up to +2 hanging punctuation).
+  while (end < chars.length && NO_LINE_START.has(chars[end]) && end - start < limit + 2) end++;
+  // Avoid opening bracket/quote dangling at end of current line.
+  while (end - start > 2 && NO_LINE_END.has(chars[end - 1])) end--;
+  // Avoid leaving a single-character orphan tail on the next line.
+  if (end < chars.length && visibleCount(chars.slice(end)) <= 1) {
+    let pulled = end;
+    while (pulled - start > 2 && visibleCount(chars.slice(pulled)) < 2) pulled--;
+    while (pulled - start > 2 && NO_LINE_END.has(chars[pulled - 1])) pulled--;
+    if (pulled > start && !NO_LINE_START.has(chars[pulled]) && visibleCount(chars.slice(pulled)) >= 2) {
+      end = pulled;
+    }
+  }
+  return Math.max(start + 1, end);
+}
+
+function pickNaturalCut(chars, start, ideal, limit, remLines) {
+  const rem = chars.length - start;
+  const minLen = Math.max(2, Math.floor(limit * 0.35), rem - (remLines - 1) * limit);
+  const maxLen = Math.min(rem - 1, limit + 2);
+  let best = null;
+  let bestDist = Infinity;
+  for (let len = minLen; len <= maxLen; len++) {
+    const cut = start + len;
+    if (len > limit && !chars.slice(start + limit, cut).every(ch => NO_LINE_START.has(ch))) break;
+    const isBreak = BREAK_AFTER.has(chars[cut - 1]) || isSpace(chars[cut - 1]) || isSpace(chars[cut]);
+    if (!isBreak) continue;
+    let nextStart = cut;
+    while (nextStart < chars.length && NO_LINE_START.has(chars[nextStart]) && nextStart - start < limit + 2) nextStart++;
+    while (nextStart < chars.length && isSpace(chars[nextStart])) nextStart++;
+    if (nextStart >= chars.length) continue;
+    const tail = chars.slice(nextStart);
+    if (visibleCount(tail) < 2) continue;
+    const tailFits = tail.length <= (remLines - 1) * limit + 2;
+    if (!tailFits) continue;
+    const dist = Math.abs((nextStart - start) - ideal);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = cut;
+    }
+  }
+  return best;
+}
+
 export function wrapAvoidEdgePunctuation(text, maxChars = 16) {
-  const chars = [...String(text || '').trim()];
-  if (chars.length <= maxChars) return chars.join('');
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  if (/\r?\n/.test(raw)) {
+    return raw.split(/\r?\n/).map(line => wrapAvoidEdgePunctuation(line, maxChars)).filter(Boolean).join('\n');
+  }
+  const limit = Math.max(2, Math.floor(Number(maxChars) || 16));
+  const chars = [...raw];
+  if (fitsOneLine(chars, 0, limit)) return chars.join('');
+
   const lines = [];
   let i = 0;
   while (i < chars.length) {
-    let end = Math.min(chars.length, i + maxChars);
-    if (end < chars.length) {
-      // Avoid orphan leading punctuation on next line.
-      if (NO_LINE_START.has(chars[end]) && end + 1 <= chars.length) end++;
-      // Avoid opening bracket dangling at end of current line.
-      if (end - i > 2 && NO_LINE_END.has(chars[end - 1])) end--;
+    while (lines.length && i < chars.length && isSpace(chars[i])) i++;
+    if (i >= chars.length) break;
+    if (fitsOneLine(chars, i, limit)) {
+      lines.push(chars.slice(i).join('').trimEnd());
+      break;
     }
-    lines.push(chars.slice(i, end).join(''));
+    const rem = chars.length - i;
+    const remLines = Math.max(2, Math.ceil(rem / limit));
+    const ideal = Math.ceil(rem / remLines);
+    const natural = pickNaturalCut(chars, i, ideal, limit, remLines);
+    const end = adjustCut(chars, i, natural ?? (i + ideal), limit);
+    const line = chars.slice(i, end).join('').trimEnd();
+    if (line) lines.push(line);
     i = end;
   }
   return lines.join('\n');
@@ -227,11 +311,12 @@ export function formatAss(cues, {
   width = 1080,
   height = 1920,
   fontSize = 46,
-  fontName = 'PingFang SC',
+  fontName = detectSubtitleFont(),
   karaoke = false,
   avoidEdgePunctuation = true,
   maxChars = 16
 } = {}) {
+  const safeFont = String(fontName || '').replace(/[\r\n,]+/g, ' ').trim() || detectSubtitleFont();
   const marginV = Math.round(height * 0.12);
   const header = [
     '[Script Info]',
@@ -242,7 +327,7 @@ export function formatAss(cues, {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},&H00FFFFFF,&H0000E5FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${marginV},1`,
+    `Style: Default,${safeFont},${fontSize},&H00FFFFFF,&H0000E5FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
@@ -251,10 +336,11 @@ export function formatAss(cues, {
     const wrapped = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, maxChars) : c.text).replace(/\n/g, '\\N');
     let payload = wrapped;
     if (karaoke) {
-      const chars = [...wrapped];
       const durCs = Math.max(10, Math.round((c.end - c.start) * 100));
-      const per = Math.max(1, Math.floor(durCs / Math.max(1, chars.length)));
-      payload = chars.map(ch => `{\\kf${per}}${ch}`).join('');
+      const segments = wrapped.split('\\N');
+      const totalChars = segments.reduce((sum, seg) => sum + [...seg].length, 0);
+      const per = Math.max(1, Math.floor(durCs / Math.max(1, totalChars)));
+      payload = segments.map(seg => [...seg].map(ch => `{\\kf${per}}${ch}`).join('')).join('\\N');
     }
     header.push(`Dialogue: 0,${fmtAssTime(c.start)},${fmtAssTime(c.end)},Default,,0,0,0,,${payload}`);
   }

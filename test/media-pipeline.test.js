@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { inspectEnv, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
+import { detectSubtitleFont, inspectEnv, probeMedia, runFfmpeg } from '../src/ffmpeg.js';
 import { fixClip } from '../src/fix.js';
 import { extractFrame } from '../src/frame.js';
 import { inspectBatch } from '../src/inspect.js';
 import { renderTimeline } from '../src/render.js';
 import { resolveSafePath } from '../src/security.js';
-import { splitDialogueClauses, wrapAvoidEdgePunctuation } from '../src/subtitles.js';
+import { formatAss, splitDialogueClauses, wrapAvoidEdgePunctuation } from '../src/subtitles.js';
 import { synthesizeLocal } from '../src/synth.js';
 
 async function makeMovingClip(file, { duration = 2.0, freq = 440, color = 'testsrc2' } = {}) {
@@ -214,5 +214,82 @@ test('字幕分句与避头尾标点换行 & OB_ROOTS 路径沙箱隔离', () =>
     );
   } finally {
     fs.rmSync(safeRoot, { recursive: true, force: true });
+  }
+});
+
+test('字幕换行避免末尾孤字、自然断句、英文不断词与 ASS 卡拉 OK 换行保持', () => {
+  // 17 chars: balanced 9 + 8 instead of 16 + 1 orphan character.
+  const orphan = wrapAvoidEdgePunctuation('今天我们来看看这个横屏转竖屏的效果', 16).split('\n');
+  assert.deepEqual(orphan, ['今天我们来看看这个', '横屏转竖屏的效果']);
+
+  // 16 chars + trailing closing punctuation stays on one line (no orphan punctuation line).
+  assert.equal(wrapAvoidEdgePunctuation('今天我们来看看这个横屏转竖屏效。', 16), '今天我们来看看这个横屏转竖屏效。');
+  assert.equal(wrapAvoidEdgePunctuation('今天我们来看看这个横屏转竖屏效。”', 16), '今天我们来看看这个横屏转竖屏效。”');
+
+  // Natural comma break preferred when both halves stay balanced.
+  assert.deepEqual(
+    wrapAvoidEdgePunctuation('今天天气真好，我们一起去公园散步吧。', 16).split('\n'),
+    ['今天天气真好，', '我们一起去公园散步吧。']
+  );
+
+  // Reject a comma break that would leave a single-character tail.
+  const noTail = wrapAvoidEdgePunctuation('一二三四五六七八九十十一十二十三，啊', 16).split('\n');
+  assert.equal(noTail.length, 2);
+  assert.ok([...noTail[1]].length >= 4, noTail.join(' | '));
+
+  // Opening quote / bracket never dangles at line end.
+  const openQuote = wrapAvoidEdgePunctuation('一二三四五六七八「九十十一十二十三四', 16).split('\n');
+  assert.ok(!openQuote[0].endsWith('「'), openQuote.join(' | '));
+
+  // Mixed Chinese + English keeps ASCII words intact.
+  const mixed = wrapAvoidEdgePunctuation('这个版本的OpenBacklot太好用了吧', 16).split('\n');
+  assert.ok(mixed.some(line => line.includes('OpenBacklot')), mixed.join(' | '));
+
+  // English sentence wraps on spaces without splitting words.
+  const en = wrapAvoidEdgePunctuation('The quick brown fox jumps over the lazy dog', 24).split('\n');
+  assert.equal(en.length, 2);
+  assert.ok(en.every(line => line.length <= 24), en.join(' | '));
+  assert.equal(en.join(' '), 'The quick brown fox jumps over the lazy dog');
+
+  // 3-line subtitle balances evenly instead of 16 + 16 + 1.
+  const three = wrapAvoidEdgePunctuation('一二三四五六七八九十甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥终', 16).split('\n');
+  assert.equal(three.length, 3);
+  assert.ok([...three[2]].length >= 8, three.join(' | '));
+
+  // Pathological repeated punctuation always terminates.
+  assert.ok(wrapAvoidEdgePunctuation('（'.repeat(20), 10).includes('\n'));
+  assert.ok(wrapAvoidEdgePunctuation('。'.repeat(20), 10).includes('\n'));
+
+  // Karaoke mode keeps ASS \N line breaks intact instead of splitting \ and N.
+  const ass = formatAss([{ start: 0, end: 2, text: '今天我们来看看这个横屏转竖屏的效果' }], { karaoke: true, fontName: 'Custom,Font\nEvil' });
+  assert.match(ass, /^Style: Default,Custom Font Evil,/m);
+  assert.ok(ass.includes('\\N'), 'ASS 卡拉 OK 应保留完整 \\N 换行符');
+  assert.ok(!ass.includes('}\\{\\kf'), '不应把 \\N 拆成单独字符');
+});
+
+test('跨平台中文字幕字体探测：macOS / Windows / Linux 与 OB_SUBTITLE_FONT 覆盖', () => {
+  assert.equal(detectSubtitleFont({ platform: 'darwin', env: {} }), 'PingFang SC');
+  assert.equal(detectSubtitleFont({ platform: 'win32', env: {} }), 'Microsoft YaHei');
+  assert.equal(
+    detectSubtitleFont({ platform: 'linux', env: {}, listLinuxFonts: () => ['DejaVu Sans', 'WenQuanYi Micro Hei', 'Noto Sans CJK SC'] }),
+    'Noto Sans CJK SC'
+  );
+  assert.equal(
+    detectSubtitleFont({ platform: 'linux', env: {}, listLinuxFonts: () => ['WenQuanYi Micro Hei'] }),
+    'WenQuanYi Micro Hei'
+  );
+  assert.equal(
+    detectSubtitleFont({ platform: 'linux', env: {}, listLinuxFonts: () => ['Custom Zh Sans'] }),
+    'Custom Zh Sans'
+  );
+  assert.equal(
+    detectSubtitleFont({ platform: 'linux', env: {}, listLinuxFonts: () => [] }),
+    'Noto Sans CJK SC'
+  );
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    assert.equal(
+      detectSubtitleFont({ platform, env: { OB_SUBTITLE_FONT: 'Source Han Sans SC' }, listLinuxFonts: () => [] }),
+      'Source Han Sans SC'
+    );
   }
 });

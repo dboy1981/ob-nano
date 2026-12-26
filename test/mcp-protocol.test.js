@@ -136,6 +136,8 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const envCall = await rpc.request('tools/call', { name: 'ob_env', arguments: {} });
   assert.ok(!envCall.result.isError);
   assert.equal(envCall.result.structuredContent.wikiDir, tmpWiki);
+  assert.equal(typeof envCall.result.structuredContent.optional.subtitleFont, 'string');
+  assert.ok(envCall.result.structuredContent.optional.subtitleFont.length > 0);
 
   const badCall = await rpc.request('tools/call', { name: 'no_such_tool', arguments: {} });
   assert.equal(badCall.result.isError, true);
@@ -144,7 +146,7 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
 });
 
 test('标准 MCP 客户端（Content-Length 帧）与协议版本回退兼容', async t => {
-  const { child } = spawnMcp();
+  const { child } = spawnMcp({ OB_SUBTITLE_FONT: 'Source Han Sans SC' });
   t.after(() => child.kill());
 
   const rpc = createContentLengthClient(child);
@@ -152,6 +154,8 @@ test('标准 MCP 客户端（Content-Length 帧）与协议版本回退兼容', 
   assert.equal(init.result.protocolVersion, '2025-03-26');
   const list = await rpc.request('tools/list');
   assert.equal(list.result.tools.length, TOOLS.length);
+  const env = await rpc.request('tools/call', { name: 'ob_env', arguments: {} });
+  assert.equal(env.result.structuredContent.optional.subtitleFont, 'Source Han Sans SC');
 });
 
 test('跨平台 host config / setup（JSON 与 Codex TOML 安全合并与备份）/ doctor', async t => {

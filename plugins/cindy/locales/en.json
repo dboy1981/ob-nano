@@ -3,7 +3,7 @@
   "description": "Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.",
   "tools": {
     "ob_env": {
-      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. It installs nothing; missingHint says how to get FFmpeg."
+      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, hardware encoder, Whisper, Chrome and TTS, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. It installs nothing; missingHint says how to get FFmpeg."
     },
     "ob_wiki": {
       "description": "Search, read and edit local Markdown notes (preferences, config, productions, skills, entities). Use productions to list/find recorded or local projects across sessions (compile/render log automatically); use index/search for notes and write to save lasting ones. read/write/forget need category + slug (read also accepts key); write needs body (mode=append keeps existing text), forget deletes permanently. Reads merge project > user > read-only system. Secret-like text is blocked."

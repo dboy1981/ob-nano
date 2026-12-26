@@ -22,7 +22,7 @@
   "tools": [
     {
       "name": "ob_env",
-      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. It installs nothing; missingHint says how to get FFmpeg.",
+      "description": "Check which local video tools this machine has: FFmpeg/ffprobe, hardware encoder, Whisper, Chrome and TTS, plus the wiki folders. Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. It installs nothing; missingHint says how to get FFmpeg.",
       "parameters": {
         "type": "object",
         "properties": {
