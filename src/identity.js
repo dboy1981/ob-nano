@@ -14,7 +14,7 @@ import {
   pickCharacterRefSpec,
   visualDrift
 } from './identity-core.js';
-import { assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { assertDistinctOutput, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { findTakes, loadShots } from './takes.js';
 
 export { findFaceBridge, runFaceBridge } from './face.js';
@@ -336,7 +336,7 @@ export async function buildCastSheet(input = {}) {
       characters: reportChars
     };
   } catch (err) {
-    try { fs.rmSync(tmpOut, { force: true }); } catch {}
+    try { removeSafe(tmpOut); } catch {}
     throw err;
   }
 }

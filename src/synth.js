@@ -7,7 +7,7 @@ import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg,
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
-import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { LAST_BREATH, measureDub } from './sound.js';
 import { fileNameOf, loadShots } from './takes.js';
 
@@ -239,7 +239,7 @@ async function synthPptDeck(input, out) {
         fs.writeFileSync(tmp, built.buffer);
         commitTempOutput(tmp, out);
       } catch (err) {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
+        try { removeSafe(tmp); } catch {}
         throw err;
       }
       return {
@@ -259,7 +259,7 @@ async function synthPptDeck(input, out) {
         fs.writeFileSync(tmp, html, 'utf8');
         commitTempOutput(tmp, out);
       } catch (err) {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
+        try { removeSafe(tmp); } catch {}
         throw err;
       }
       return {
@@ -305,7 +305,7 @@ async function synthPptDeck(input, out) {
         });
         commitTempOutput(tmp, out);
       } catch (err) {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
+        try { removeSafe(tmp); } catch {}
         throw err;
       }
       return {
@@ -428,7 +428,7 @@ async function synthPptDeck(input, out) {
             }, { hwAccel: input.hwAccel ?? 'auto', step: 'ppt_timeline_clip', timeoutMs: 60_000, cwd: dir });
             commitTempOutput(tmpClip, clipOut);
           } catch (err) {
-            try { fs.rmSync(tmpClip, { force: true }); } catch {}
+            try { removeSafe(tmpClip); } catch {}
             throw err;
           }
           totalDuration += dur;
@@ -458,7 +458,7 @@ async function synthPptDeck(input, out) {
         fs.writeFileSync(tmpJson, JSON.stringify(timeline, null, 2) + '\n', 'utf8');
         commitTempOutput(tmpJson, out);
       } catch (err) {
-        try { fs.rmSync(tmpJson, { force: true }); } catch {}
+        try { removeSafe(tmpJson); } catch {}
         throw err;
       }
       return {
@@ -520,12 +520,12 @@ async function synthPptDeck(input, out) {
         ...(warnings.length ? { warnings } : {})
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   } finally {
     if (cleanupDir) {
-      try { fs.rmSync(cleanupDir, { recursive: true, force: true }); } catch {}
+      try { removeSafe(cleanupDir, { recursive: true }); } catch {}
     }
   }
 }
@@ -566,7 +566,7 @@ export async function synthesizeLocal(input = {}) {
       const outInfo = await probeMedia(out);
       return { mode: '25d', out, motion, duration: Number((outInfo.duration || duration).toFixed(3)), res: `${width}x${height}`, zeroPaidVideoCall: true };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -610,7 +610,7 @@ export async function synthesizeLocal(input = {}) {
       const outInfo = await probeMedia(out);
       return { mode: 'animatic', out, slideCount: resolvedSlides.length, duration: Number((outInfo.duration || 0).toFixed(3)), res: `${width}x${height}` };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -697,7 +697,7 @@ export async function synthesizeLocal(input = {}) {
       commitTempOutput(tmp, out);
       return { mode: 'html', out, duration, transparent, animated: false, res: `${width}x${height}`, ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -784,7 +784,7 @@ export async function synthesizeLocal(input = {}) {
             duration: Number((duration || 0).toFixed(3))
           });
         } catch (err) {
-          try { fs.rmSync(tmp, { force: true }); } catch {}
+          try { removeSafe(tmp); } catch {}
           throw err;
         }
       }
@@ -838,7 +838,7 @@ export async function synthesizeLocal(input = {}) {
         ...(segments && lines.length > 1 ? { segments: segments.map(([a, b]) => [Number(a.toFixed(3)), Number(b.toFixed(3))]) } : {})
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -858,7 +858,7 @@ export async function synthesizeLocal(input = {}) {
       commitTempOutput(tmp, out);
       return { mode: 'sfx', sfxKind: kind, out, duration };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -879,7 +879,7 @@ export async function synthesizeLocal(input = {}) {
     commitTempOutput(tmp, out);
     return { mode: 'score', style, bpm, out, duration };
   } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    try { removeSafe(tmp); } catch {}
     throw err;
   }
 }

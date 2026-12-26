@@ -7,7 +7,7 @@ import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } fr
 import { detectScenes, findSimilar, syncTakes } from './footage.js';
 import { beatsReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
-import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildCropFilter(crop, width) {
   const parts = [];
@@ -123,7 +123,7 @@ export async function extractFrame(input = {}) {
         res: outInfo.video ? `${outInfo.video.width}x${outInfo.video.height}` : null
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -163,7 +163,7 @@ export async function extractFrame(input = {}) {
         commitTempOutput(tmp, outPaths[i]);
         frames.push({ time: times[i], path: outPaths[i] });
       } catch (err) {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
+        try { removeSafe(tmp); } catch {}
         throw err;
       }
     }
@@ -210,7 +210,7 @@ export async function extractFrame(input = {}) {
         channels: outInfo.audio?.channels || 1
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -259,7 +259,7 @@ export async function extractFrame(input = {}) {
         commitTempOutput(tmp, outPaths[i]);
         panels.push({ index: i, row: r, col: c, path: outPaths[i], res: `${cropW}x${cropH}` });
       } catch (err) {
-        try { fs.rmSync(tmp, { force: true }); } catch {}
+        try { removeSafe(tmp); } catch {}
         throw err;
       }
     }
@@ -296,7 +296,7 @@ export async function extractFrame(input = {}) {
         { file: src, at: Number(timeA), crop: cropA }, { file: compareSrc, at: Number(timeB), crop: cropB });
       return { mode: 'pair', out, times: [timeA, timeB], ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -340,7 +340,7 @@ export async function extractFrame(input = {}) {
       commitTempOutput(tmp, out);
       return { mode: 'seam', out, seamMetric };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   } else {
@@ -356,7 +356,7 @@ export async function extractFrame(input = {}) {
       commitTempOutput(tmp, out);
       return { mode: 'seam', out, window: win };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
