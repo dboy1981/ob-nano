@@ -2,7 +2,8 @@
 // dance cues are local to a shot. Neither needs a host, model or filesystem.
 const ms = t => Math.round(t * 1000) / 1000;
 
-export function planMusicVideo(grid, { range = [0, grid.duration], beatsPerShot = 8, performer = '主唱', style = '' } = {}) {
+export function planMusicVideo(grid, { range = [0, grid.duration], beatsPerShot = 8, performer = '主唱', style = '',
+  performance = 'dance', aspect = '9:16', vocalRange = range } = {}) {
   const [start, end] = range;
   const beats = grid.beats.filter(t => t >= start && t < end);
   const bars = new Set(grid.downbeats);
@@ -20,6 +21,16 @@ export function planMusicVideo(grid, { range = [0, grid.duration], beatsPerShot 
     }
   }
   cuts.push(end);
+  // A vocal boundary wins over a nearby beat. Do not create sub-0.5s
+  // fragments that cannot be compiled or passed to the singing bridge.
+  if (performance === 'singing') {
+    const edges = vocalRange.filter(t => t > start && t < end);
+    for (let i = cuts.length - 2; i > 0; i--) {
+      if (edges.some(t => Math.abs(cuts[i] - t) < 0.5)) cuts.splice(i, 1);
+    }
+    cuts.push(...edges);
+    cuts.sort((a, b) => a - b);
+  }
   // A quiet lead-in, break or tail can extend past the tracked beat grid.
   const bounds = [start];
   for (const cut of cuts.slice(1)) {
@@ -33,6 +44,21 @@ export function planMusicVideo(grid, { range = [0, grid.duration], beatsPerShot 
     const a = bounds[i];
     const section = sections.find(s => s.start <= (a + b) / 2 && s.end > (a + b) / 2);
     const energy = section?.energy ?? null;
+    if (performance === 'singing') {
+      const singing = a >= vocalRange[0] && b <= vocalRange[1];
+      const close = singing && (i % 2 === 0 || b === vocalRange[1]);
+      return {
+        id: 'mv' + String(i + 1).padStart(3, '0'), duration: ms(b - a),
+        songRange: [a, b], singing, ...(singing ? { dubRange: [a, b] } : {}),
+        characters: [performer], energy,
+        framing: singing ? (close ? '近景' : '中景') : '全景', camera: close ? '慢推' : '固定',
+        visual: singing ? '正面演唱，嘴部清晰，手不遮脸' : '歌者静立，环境入画',
+        action: singing
+          ? '跟随参考音频原唱的咬字、换气和长音自然演唱，保留原生口型。' +
+            (close ? '眼神随乐句变化。' : '随节奏轻抬手，保持面部可见。')
+          : '器乐段，闭口不唱，随乐呼吸，目光自然移动。'
+      };
+    }
     const wide = energy != null && energy >= 0.75 ? i % 3 !== 2 : i % 2 === 1;
     const danceBeats = beats.filter(t => t >= a && t < b).map(t => ms(t - a));
     const steps = wide
@@ -47,7 +73,8 @@ export function planMusicVideo(grid, { range = [0, grid.duration], beatsPerShot 
       action: cues.length ? '跟随人声演唱，按镜内秒数动作：' + cues.join('，') : '随乐呼吸，听到人声再开口'
     };
   });
-  return { aspect: '9:16', style, bpm: grid.bpm, range, shots };
+  return { aspect, style, bpm: grid.bpm, range, shots,
+    ...(performance === 'singing' ? { performance, vocalRange } : {}) };
 }
 
 // Frame differences measure visible accents, not skeletons. Separate isolated

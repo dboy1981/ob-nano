@@ -61,7 +61,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 
 两个工具都按输出扩展名选择格式，支持 MP3、WAV、FLAC、M4A 和 AAC，统一输出 48 kHz 双声道。音频会重新编码，源文件受保护，验证成功后替换同名成品。详见[音频时间线](skills/ob-nano-timeline/SKILL.md)。
 
-## 从歌曲制作唱跳 MV
+## 从歌曲制作演唱或唱跳 MV
 
 把下面参数存为 `plan.json`，运行 `ob-nano call ob_frame plan.json`，或把相同参数传给 MCP 的 `ob_frame`。
 
@@ -71,7 +71,9 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 
 歌曲至少 4 秒。可省略 `range` 处理全曲，最长分析前 600 秒。输出按节拍与能量段落切镜，包含镜内动作提示、歌曲绝对秒数 `dubRange`、镜内秒数 `danceBeats` 和母带连续的 `timeline` 模板。用 `ob_compile` 编译分镜，按镜号准备实拍或外部生成的视频。人物表演与演唱模型由宿主提供。
 
-用 `ob_fix` 的 `lipSync:true`、`dub`（完整人声轨）与该镜的 `dubRange` 驱动已配置的外部歌唱口型模型。用 `ob_inspect` 的 `inputs:[{"shotsPath":"shots.json"}]` 联查人物、口型、动作峰与节拍。局部突变时间供人工复查手脚，无法自动判断解剖是否正确。打开 [唱跳 MV 流程](skills/ob-nano-music-video/SKILL.md) 或 `ob-nano://skills/ob-nano-music-video` 查看模型接入、复核与渲染步骤。
+拍摄演唱 MV 时，可将上例的 `mv` 改为 `{"performance":"singing","aspect":"16:9","vocalRange":[3,15]}`。演唱范围使用选段内的歌曲绝对秒数，省略时视为全段演唱。演唱及非空前后奏各至少 0.5 秒。默认仍为 `dance` 和 `9:16`，还支持 `16:9`、`21:9`、`1:1`、`4:5`。
+
+外部模型支持参考音频时，经授权直接传入歌曲选段，保留原生口型。演唱模式每镜都有 `songRange`，仅演唱镜头有 `dubRange` 和自动口型质检。向 `ob_inspect` 传入 `inputs:[{"shotsPath":"shots.json"}]` 逐镜检查，默认优先选 `takes` 原片，可显式指定其他版本。需要重绘时，先用 `ob_fix` 试修有问题的短镜头并对比。详见 [MV 制作流程](skills/ob-nano-music-video/SKILL.md) 或 `ob-nano://skills/ob-nano-music-video`。
 
 ## 口播选句、竖屏取景与交付验收
 

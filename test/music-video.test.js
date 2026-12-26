@@ -32,6 +32,17 @@ test('MV cues cover the selection, follow real downbeats and change on energy bo
   assert.ok(quiet.shots.every(s => s.duration <= 12 && !s.danceBeats.length));
 });
 
+test('singing mode preserves the first and last syllables with or without detected beats', () => {
+  const grid = { duration: 42, beats: [], downbeats: [], sections: [], bpm: 0 };
+  const whole = planMusicVideo(grid, { performance: 'singing' });
+  assert.ok(whole.shots.every(s => s.singing && s.duration <= 12));
+  assert.deepEqual(whole.shots.at(-1).dubRange, [31.5, 42]);
+  const nearCut = planMusicVideo({ ...grid, beats: [0, 1, 2, 3, 4, 5, 6, 7, 8] },
+    { performance: 'singing', beatsPerShot: 4, vocalRange: [3.9, 8.1] });
+  assert.deepEqual(nearCut.shots.filter(s => s.singing).map(s => s.dubRange), [[3.9, 8.1]]);
+  assert.ok(nearCut.shots.every(s => s.duration >= 0.5 && s.duration <= 12));
+});
+
 test('MV motion review distinguishes on-beat, shifted, uncertain and localized jumps', () => {
   const frames = Buffer.alloc(48 * 48 * 100);
   const beats = [0.4, 1.2, 2, 2.8, 3.6];
@@ -83,6 +94,33 @@ else fs.copyFileSync(arg('--video'), arg('--out'));`);
   assert.equal(receipt.bpm, 120);
   assert.ok(receipt.shotCount >= 3);
   const board = JSON.parse(fs.readFileSync(args.out));
+  assert.equal(board.aspect, '9:16');
+  assert.equal(board.shots[0].singing, undefined);
+  const vocal = { ...args, out: file('singing.json'),
+    mv: { performance: 'singing', aspect: '16:9', vocalRange: [2.75, 14.1] } };
+  const vocalReceipt = call('ob_frame', vocal);
+  const planVocal = JSON.parse(fs.readFileSync(vocal.out));
+  assert.equal(planVocal.timeline.output.aspect, '16:9');
+  assert.equal(planVocal.timeline.audio.bgm.from, 2);
+  assert.equal(planVocal.timeline.audio.bgm.ducking, false);
+  assert.deepEqual(planVocal.shots[0].songRange, [2, 2.75]);
+  assert.deepEqual(planVocal.shots.at(-1).songRange, [14.1, 18]);
+  assert.equal(planVocal.shots[1].singing, true);
+  for (const [i, shot] of planVocal.shots.entries()) {
+    assert.ok(shot.duration >= 0.5 && shot.duration <= 12);
+    if (i) assert.equal(shot.songRange[0], planVocal.shots[i - 1].songRange[1]);
+    assert.equal(shot.danceBeats, undefined);
+    assert.deepEqual(shot.dubRange, shot.singing ? shot.songRange : undefined);
+    assert.match(shot.action, shot.singing ? /参考音频/ : /闭口/);
+  }
+  assert.equal(call('ob_compile', { shotsPath: vocal.out }).ok, true);
+  for (const change of [{ aspect: '5:3' }, { performance: 'dance' }, { performance: 'other' },
+    { vocalRange: [1, 14] }, { vocalRange: [2, 18.1] }, { vocalRange: [6, 6.2] },
+    { vocalRange: [2.1, 16] }, { vocalRange: [4, 17.8] }, { vocalRange: null }]) {
+    call('ob_frame', { ...vocal, mv: { ...vocal.mv, ...change } }, {}, true);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(vocal.out)), planVocal);
+  assert.deepEqual(run([bin, 'call', 'ob_frame', '-'], vocal), vocalReceipt);
   assert.equal(board.shots.length, receipt.shotCount);
   assert.equal(board.timeline.audio.bgm.from, 2);
   assert.equal(board.timeline.audio.bgm.src, plan.src);
@@ -92,6 +130,9 @@ else fs.copyFileSync(arg('--video'), arg('--out'));`);
   for (const entry of [[path.join(root, 'plugins', 'cindy', 'node', 'worker.cjs')], server.args]) {
     const res = run(entry, rpc('tools/call', { name: 'ob_frame', arguments: args }));
     assert.deepEqual(res.result.structuredContent, receipt);
+    const viaPlugin = run(entry, rpc('tools/call', { name: 'ob_frame', arguments: vocal }));
+    assert.deepEqual(viaPlugin.result.structuredContent, vocalReceipt);
+    assert.deepEqual(JSON.parse(fs.readFileSync(vocal.out)), planVocal);
   }
   const compiled = call('ob_compile', { shotsPath: args.out, detail: 'full' });
   assert.equal(compiled.ok, true);
@@ -122,6 +163,20 @@ else fs.copyFileSync(arg('--video'), arg('--out'));`);
   const [item] = call('ob_inspect', inspect).items;
   assert.ok(item.dance && item.lipSync && item.identity, JSON.stringify(item));
   assert.equal(item.identity.ref, 'singer.png');
+  // The native take has no audio, while the repaired copy has vocals.
+  // Singing boards prefer native versions and suppress lip QC on the intro.
+  const checkVocal = { ...inspect, inputs: [{ shotsPath: vocal.out, ids: ['mv001', 'mv002'] }] };
+  fs.copyFileSync(out, file('takes', 'mv002.mp4'));
+  const [intro, sung] = call('ob_inspect', { ...checkVocal, lipSync: true }).items;
+  assert.equal(intro.hasAudio, false);
+  assert.equal(intro.lipSync, undefined);
+  assert.ok(sung.lipSync && !sung.dance);
+  const withFixed = { shotsPath: vocal.out, ids: ['mv001'], takes: ['fixed', 'takes'] };
+  const [forced] = call('ob_inspect', { ...inspect, inputs: [withFixed], lipSync: true }).items;
+  assert.equal(forced.hasAudio, true);
+  assert.equal(forced.lipSync, undefined);
+  const [auto] = call('ob_inspect', { ...inspect, inputs: [{ shotsPath: vocal.out, ids: ['mv002'] }] }).items;
+  assert.ok(auto.lipSync);
   const muted = call('ob_inspect', { inputs: [{ path: src, danceBeats: [0.25, 0.75, 1.25] }], transcribe: 'false', detail: 'full' });
   assert.ok(muted.items[0].issues.some(i => i.code === 'CHECK_INCOMPLETE'));
   call('ob_fix', { ...repair, audioShift: 1 }, {}, true);

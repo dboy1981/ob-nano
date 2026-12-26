@@ -201,7 +201,7 @@ export const TOOLS = Object.freeze([
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times/pair: [x, y, width, height] in source pixels', 'number'),
-        mv: obj('music_video: {beatsPerShot:4|8|16, performer, style}'),
+        mv: obj('music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] absolute song seconds for singing}'),
         range: list('music_video/strip/scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
