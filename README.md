@@ -43,6 +43,24 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards & frame-by-frame CDP transparent motion overlays (`.mov` ProRes 4444 / `.webm` VP9 alpha; driven by `__obSeek`, CSS or paused GSAP timelines on `__timelines`, with a warning when nothing moves), 3D/WebGL previs (e.g. a local Three.js scene, no GPU needed), animatic, PPT decks & narrated presentation videos (zero-dep native editable `.pptx`, interactive `.html`, narrated `.mp4`, or `timeline.json` from `deck.json`, `shots.json` + `cast.json`, or existing `.pptx`), TTS (offline Kokoro, edge-tts or macOS `say`; supports per-line timings and `shotsPath` + `castPath` batch character dubbing that names lines longer than their shot), procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, `from_shots` builds the first cut from the storyboard, with its dubs and without dead heads and tails, `beats` snaps cuts to the music, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue, `audio.levelMatch` evens out speech levels between shots (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking with start point and fades, VAD SRT/ASS, FCPXML/OTIO/multi-track Jianying draft packages) + post-flight verification. `dryRun` finds what would spoil the film before anything is encoded (all missing files, black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, open QC findings) and returns `suggestedOps` for whatever has one clear remedy. After a render it watches the finished film once more and lists black gaps, freezes, missing sound, strobing and overload in `qcWarnings`, with times and clip numbers. |
 
+## Edit MP3 and other audio
+
+Pass this JSON to `ob_fix`, or save it as `args.json` and run `node bin/ob-nano.js call ob_fix args.json`. Keep seconds 10–50 and remove seconds 20–25 of the original recording. The fades apply once to the resulting 35 seconds.
+
+```json
+{"src":"talk.mp3","trim":[10,50],"cuts":[[20,25]],"audio":{"denoise":true,"volume":0.9,"fadeIn":0.5,"fadeOut":1},"out":"edit.mp3"}
+```
+
+For conversion alone, supply `src` and `out`. To join recordings, replace `src`, `trim` and `cuts` with `"splice":[{"src":"a.mp3","start":2,"end":8},{"src":"b.wav"}]`. Set `speed` to change tempo while preserving pitch (0.25–4×).
+
+For background music or timed layers, pass the following to `ob_render`. Add top-level `"dryRun":true` to check inputs and duration first.
+
+```json
+{"timeline":{"output":{"path":"mix.mp3"},"clips":[{"src":"intro.wav"},{"src":"edit.mp3","speed":1.1}],"audio":{"bgm":{"src":"bed.mp3","volume":0.12},"fadeOut":1},"sfx":[{"src":"bell.wav","at":2}]}}
+```
+
+Both tools select the encoder by output extension. MP3, WAV, FLAC, M4A and AAC exports are re-encoded at 48 kHz stereo. Source files are protected. A verified export replaces an existing destination. See the [audio timeline reference](skills/ob-nano-timeline/SKILL.md).
+
 ## Deliver a short clip
 
 Use the same JSON over stdio MCP or `ob-nano call <tool> -`. For a long recording, `ob_frame` with `{"mode":"strip","src":"talk.mp4","out":"strip.png"}` draws a time-labelled overview. Inspect the original frames at interesting times.

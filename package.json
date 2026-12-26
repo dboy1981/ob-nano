@@ -18,6 +18,7 @@
   },
   "exports": {
     ".": "./src/mcp-server.js",
+    "./audio-edit": "./src/audio-edit.js",
     "./wiki": "./src/wiki.js",
     "./nle-export": "./src/nle-export.js",
     "./jianying-draft": "./src/jianying-draft.js",

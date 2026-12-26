@@ -2,7 +2,7 @@
   {
     "dir": "ob-nano",
     "name": "ob-nano",
-    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline and rendering."
+    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline, audio editing and rendering."
   },
   {
     "dir": "ob-nano-playbooks",
@@ -37,7 +37,7 @@
   {
     "dir": "ob-nano-timeline",
     "name": "ob-nano-timeline",
-    "description": "Full timeline.json reference for ob_render: output, clips, transitions, fit, push-in/pan motion, speed ramps, colour grade and LUTs, text layers, audio, subtitles, sound effects, and edit ops."
+    "description": "Full timeline.json reference for ob_render: output, clips, transitions, fit, push-in/pan motion, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects, and edit ops."
   },
   {
     "dir": "ob-nano-wiki",

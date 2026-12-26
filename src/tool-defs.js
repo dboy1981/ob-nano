@@ -240,19 +240,20 @@ export const TOOLS = Object.freeze([
   },
   {
     name: 'ob_fix',
-    title: 'Repair one clip',
-    description: 'Repair one clip into a new MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. ' +
+    title: 'Edit audio or repair video',
+    description: 'Audio output: trim, cuts, splice, speed, effects or convert. For layers use ob_render. Video to MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. ' +
       'For multi-clip edits use ob_render; for new clips or TTS ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
         src: str('Clip to repair; required unless splice is used'),
-        out: str('New .mp4 file; must differ from every source'),
+        out: str('New .mp4 or audio-only .mp3/.wav/.flac/.m4a/.aac file, distinct from sources'),
+        audio: obj('Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds'),
         autoTrim: bool('Cut a frozen or black head and tail without cutting speech'),
         trim: list('Keep only [start, end]', 'number'),
         cuts: { ...list('Ranges to remove: [[start, end], ...]'), items: { type: 'array', items: { type: 'number' } } },
-        splice: list('Parts to join: [{src, start, end, audioMaster}]', 'object'),
+        splice: list('Parts to join: [{src, start, end}], audioMaster only for video', 'object'),
         speed: num('0.25-4, keeps voice pitch'),
         zoomEnd: num('Final zoom of a slow push-in, 1-1.6'),
         colorRef: str('Image or video to match in brightness'),
@@ -269,7 +270,7 @@ export const TOOLS = Object.freeze([
       duration: num('New length in seconds'),
       appliedOps: list('Repairs made; copy_reencode means nothing needed changing', 'string'),
       dubFit: obj('dub: offsetSec, tempo, fittedDur, overflowSec'),
-      verified: bool('The result has a readable video track')
+      verified: bool('The output track is readable')
     }),
     annotations: hints(true, true)
   },
@@ -328,7 +329,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_render',
     title: 'Edit and render timeline',
-    description: 'Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n' +
+    description: 'Edit or render video or audio (.mp3/.wav/.flac/.m4a/.aac). Pass timelinePath or timeline, then:\n' +
       '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
       '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\n' +
       'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). ' +
@@ -339,23 +340,23 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         timelinePath: str('timeline.json; paths inside are relative to it. Only from_shots can create it'),
-        timeline: obj('Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}; edits are returned, not saved'),
+        timeline: obj('Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved'),
         detail, maxBytes, brief,
         pipeline: list('Check and trim raw clips first; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
         finish: bool('Render to the end in one long call'),
-        dryRun: bool('Check only; write no video'),
+        dryRun: bool('Check only, no media written'),
         preview: bool('Render <name>.preview.mp4 at 540p'),
         ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"keep_sentences",ids,scriptRev} alone with expect=rev, {op:"from_shots",shotsPath,takes,dubs,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
         expect: str('rev from the last read; the edit fails if the file has changed since')
       }
     },
     outputSchema: reply({
-      done: bool('Video is finished'),
+      done: bool('Render is finished'),
       pending: bool('Call again with the same arguments'),
-      ok: bool('No failure; with done=true, the video has picture and sound'),
+      ok: bool('No failure, output tracks checked when done'),
       phase: str('Current step; review means a clip needs a decision'),
       progress: obj('Segments or files done, and total'),
-      outputPath: str('Video file'),
+      outputPath: str('Video or audio file'),
       srtPath: any('Subtitle file, or null'),
       nlePath: any('Exported editor project, or null'),
       duration: num('Length in seconds'),

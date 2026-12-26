@@ -1,6 +1,6 @@
 ---
 name: ob-nano-timeline
-description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, speed ramps, colour grade and LUTs, text layers, audio, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline.
+description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline.
 ---
 
 # OB-Nano timeline.json Reference
@@ -10,6 +10,19 @@ description: Full timeline.json reference for OB-Nano's ob_render — output, cl
 A dry run (`ob_render(timelinePath, dryRun=true)`) encodes nothing and finds what would spoil the film: missing files (all at once), black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, takes with open QC findings. `suggestedOps` repairs whatever has one clear remedy; pass it to `ops`.
 
 Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (see the end of this page) over rewriting the file.
+
+## Audio only
+
+Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a single recording or simple splice use `ob_fix` with the same output extensions. Both tools re-encode to 48 kHz stereo, protect all inputs and replace existing output after verification.
+
+```json
+{"timeline":{"output":{"path":"mix.mp3"},"clips":[{"src":"intro.wav"},{"src":"edit.mp3","speed":1.1}],"audio":{"bgm":{"src":"bed.mp3","volume":0.12},"fadeOut":1},"sfx":[{"src":"bell.wav","at":2}]}}
+```
+
+- Pass the example to `ob_render`. For file edits save the inner timeline object as JSON and use `timelinePath`. Use `dryRun:true` to check paths, audio streams and duration. Use `ops` for cuts, splits, moves and undo. Each clip needs a source audio stream. Set `trim:[start,end]` in source seconds and `speed` from 0.25 to 4. Omit trim for the full recording.
+- Clip `audio` and timeline `audio` accept `volume` (linear 0–4, default 1), `denoise` (boolean), `fadeIn` and `fadeOut` (seconds after retiming). Set clip `audio.mode` to `mute` to keep its duration as silence. Timeline effects apply to the complete mix.
+- `audio.bgm` loops with the music settings below. `sfx` entries play once at `at` output seconds. The main clips set the mix length. Lower gains when adding loud layers. Automatic loudness adjustment and micro-fades default to off for audio exports. Set `audio.loudnorm` to a LUFS target or `audio.crossfadeMs` to 0–100 to opt in.
+- Use `output.maxSeconds` for a duration limit. Audio exports run in one call. Omit video preview, pipeline, picture effects, transitions, ramps, subtitles and video delivery settings.
 
 ## Skeleton
 

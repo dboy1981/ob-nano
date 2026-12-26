@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runFfmpeg } from '../src/ffmpeg.js';
+import { probeMedia, runFfmpeg } from '../src/ffmpeg.js';
 import { defaultKokoroVoice, findKokoroPython, inspectKokoroCache, kokoroSpeak, resolveHfHubCache } from '../src/kokoro.js';
 import { callTool } from '../src/mcp-server.js';
 import { pickTtsEngine } from '../src/synth.js';
@@ -311,4 +311,119 @@ test('标准 MCP stdio：Kokoro 模型未下载且无法连网时在数秒内快
   assert.match(res.structuredContent.error.message, /尚未下载到本机缓存/);
   assert.match(res.structuredContent.error.message, /HF_ENDPOINT/);
   assert.ok(elapsedMs < 8000, `应在数秒内失败，实际耗时 ${elapsedMs}ms`);
+});
+
+async function tone(file, frequency, duration) {
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=${duration}`, file]);
+}
+
+// Check the decoded sound at the requested time, independent of codec delay and file size.
+async function samples(file) {
+  const { stdout } = await runFfmpeg(['-v', 'error', '-i', file, '-ar', '8000', '-ac', '1', '-f', 's16le', '-']);
+  return (start, hz) => {
+    let x = 0, y = 0;
+    for (let i = 0; i < 800; i++) {
+      const sample = stdout.readInt16LE(2 * (Math.round(start * 8000) + i));
+      const phase = 2 * Math.PI * hz * i / 8000;
+      x += sample * Math.cos(phase);
+      y += sample * Math.sin(phase);
+    }
+    return Math.hypot(x, y) / 400;
+  };
+}
+
+test('标准 MCP 与 CLI：长 MP3 裁剪、删段、保调变速、降噪、转码和拼接后的淡入淡出', async t => {
+  const dir = tmpDir(t, 'ob 声音 #% ');
+  const file = name => path.join(dir, name);
+  const src = file("录音 '01.MP3");
+  await tone(src, 440, 17);
+  const original = fs.readFileSync(src);
+  const client = mcp({ OB_AUTO_LOG: '0' });
+  t.after(() => client.close());
+  await client.init();
+  const out = file('long.mp3');
+  const args = { src, out, trim: [1, 16], cuts: [[7, 8], [6, 7.5]], audio: { volume: 0.5, fadeIn: 1, fadeOut: 1 } };
+  const result = await client.call('ob_fix', args);
+  assert.ok(!result.isError, JSON.stringify(result));
+  const receipt = result.structuredContent;
+  assert.ok(receipt.verified && Math.abs(receipt.duration - 13) < 0.08);
+  assert.equal((await probeMedia(out)).audio.codec, 'mp3');
+  const sound = await samples(out);
+  const level = sound(3, 440);
+  const reference = (await samples(src))(2, 440);
+  assert.ok(level > 0.3 * reference && level < 0.6 * reference);
+  assert.ok(sound(0, 440) < level / 5 && sound(12.9, 440) < level / 5);
+  assert.ok(sound(5, 440) > level * 0.85, '删段后不应重新淡入');
+  const cli = (name, args) => JSON.parse(execFileSync(process.execPath, [BIN, 'call', name, '-'], {
+    cwd: dir, input: JSON.stringify(args), encoding: 'utf8', env: { ...process.env, OB_AUTO_LOG: '0' }
+  }));
+  assert.deepEqual(cli('ob_fix', args), receipt);
+  const second = file('second.wav');
+  await tone(second, 880, 2);
+  const splice = [{ src, start: 8, end: 10 }, { src: second, start: 0, end: 2 }];
+  const joined = cli('ob_fix', { splice, speed: 2, audio: { denoise: true }, out: file('join.flac') });
+  assert.ok(Math.abs(joined.duration - 2) < 0.05);
+  const joinedSound = await samples(joined.out);
+  assert.ok(joinedSound(0.4, 440) > 500 && joinedSound(1.4, 880) > 500);
+  for (const ext of ['m4a', 'aac']) {
+    const converted = cli('ob_fix', { src: second, out: file('converted.' + ext) });
+    assert.equal((await probeMedia(converted.out)).audio.codec, 'aac');
+  }
+  for (const invalid of [{ src, out: src }, { splice, out: second }, { ...args, cuts: [[0, 17]] },
+    { ...args, audio: { volume: '1,anull' } }, { ...args, speed: 0 }, { ...args, zoomEnd: 1.2 }]) {
+    const failure = await client.call('ob_fix', invalid);
+    assert.equal(failure.structuredContent.error.code, 'INVALID');
+  }
+  assert.deepEqual(fs.readFileSync(src), original);
+  assert.equal(fs.readdirSync(dir).some(name => name.includes('.tmp-')), false);
+});
+
+test('标准 MCP：音频时间线相对路径、编辑与撤销、配乐循环、定时混音、原件保护和 CLI 等价', async t => {
+  const dir = tmpDir(t, 'ob mix 录音 ');
+  const file = name => path.join(dir, name);
+  await tone(file('a.mp3'), 440, 4);
+  await tone(file('b.wav'), 660, 0.4);
+  await tone(file('c.wav'), 880, 0.5);
+  const timelinePath = file('timeline.json');
+  const timeline = { output: { path: '成品.wav' }, clips: [
+    { src: 'a.mp3', trim: [0, 2], speed: 2 }, { src: 'a.mp3', trim: [2, 3], audio: { volume: 0 } }
+  ], audio: { bgm: { src: 'b.wav', volume: 0.3, ducking: false, fadeOut: 0 } }, sfx: [{ src: 'c.wav', at: 1.3 }] };
+  fs.writeFileSync(timelinePath, JSON.stringify(timeline));
+  const client = mcp({ OB_AUTO_LOG: '0' });
+  t.after(() => client.close());
+  await client.init();
+  const render = async (extra = {}) => {
+    const r = await client.call('ob_render', { timelinePath, ...extra });
+    assert.ok(!r.isError, JSON.stringify(r));
+    return r.structuredContent;
+  };
+  const invalid = await client.call('ob_render', { timelinePath, ops: [{ op: 'settings', output: { path: 'bad.mp4' } }] });
+  assert.equal(invalid.structuredContent.error.code, 'INVALID');
+  assert.deepEqual(JSON.parse(fs.readFileSync(timelinePath, 'utf8')), timeline);
+  const cut = await render({ ops: [{ op: 'cut', start: 0.2, end: 0.6 }] });
+  assert.equal(cut.duration, 1.6);
+  assert.equal((await render({ ops: [{ op: 'undo' }] })).duration, 2);
+  const out = file(timeline.output.path);
+  assert.equal((await render({ dryRun: true })).duration, 2);
+  assert.equal(fs.existsSync(out), false);
+  const result = await render();
+  assert.ok(result.done && result.verified && result.duration === 2);
+  const read = await samples(out);
+  assert.ok(read(0.4, 440) > 500 && read(1.1, 440) < 20);
+  assert.ok(read(0.2, 660) > 200 && read(1.8, 660) > 200);
+  assert.ok(read(1.1, 880) < 20 && read(1.4, 880) > 500);
+  const cli = JSON.parse(execFileSync(process.execPath, [BIN, 'call', 'ob_render', '-'], {
+    input: JSON.stringify({ timelinePath }), encoding: 'utf8', env: { ...process.env, OB_AUTO_LOG: '0' }
+  }));
+  assert.deepEqual(cli, result);
+  const before = fs.readFileSync(out);
+  for (const name of ['a.mp3', 'b.wav', 'c.wav']) {
+    const original = fs.readFileSync(file(name));
+    const error = await client.call('ob_render', { timelinePath, timeline: { ...timeline, output: { path: name } } });
+    assert.equal(error.structuredContent.error.code, 'INVALID');
+    assert.deepEqual(fs.readFileSync(file(name)), original);
+  }
+  const capped = await render({ timeline: { ...timeline, output: { ...timeline.output, maxSeconds: 1 } } });
+  assert.equal(capped.reason, 'MAX_SECONDS');
+  assert.deepEqual(fs.readFileSync(out), before);
 });

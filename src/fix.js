@@ -1,4 +1,6 @@
 // ob_fix: Zero-cost local FFmpeg micro-surgery (speech-safe autoTrim, trim, cuts, cross-take splice, speed, zoom, colorRef).
+import { audioEncoder } from './audio-edit.js';
+import { fixAudio } from './audio-only.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
@@ -50,6 +52,8 @@ function invertCutsToSegments(duration, cuts) {
 export async function fixClip(input = {}) {
   need(input.out, 'out 输出路径必填');
   const out = resolveSafePath(input.out);
+  if (audioEncoder(out)) return fixAudio(input, out);
+  need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
   const appliedOps = [];
 
   // Mode A: Cross-take splice (combines segments across takes, optionally keeping audioMaster track).
