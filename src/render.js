@@ -1018,7 +1018,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         await mixAudio({ ...ctx, gains }, tmpA);
         renameSafe(tmpA, audioFile);
       } finally {
-        try { fs.rmSync(tmpA, { force: true }); } catch {}
+        try { fs.rmSync(tmpA, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
       }
     }
     return { pending: false, gains, levelWarnings, audioFile };
@@ -1051,7 +1051,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           await encodeWindow(windows[i], ctx, encoder, tmp, { threads: x264Threads });
           renameSafe(tmp, segFiles[i]);
         } finally {
-          try { fs.rmSync(tmp, { force: true }); } catch {}
+          try { fs.rmSync(tmp, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
         }
       }
     });
@@ -1110,7 +1110,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
     commitTempOutput(tmpOut, outPath);
   } catch (err) {
-    try { fs.rmSync(tmpOut, { force: true }); } catch {}
+    try { fs.rmSync(tmpOut, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
     throw err;
   }
 
@@ -1118,7 +1118,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
   for (const name of fs.readdirSync(renderDir)) {
     if (!keep.has(name)) {
-      try { fs.rmSync(path.join(renderDir, name), { force: true }); } catch {}
+      try { fs.rmSync(path.join(renderDir, name), { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
     }
   }
 
