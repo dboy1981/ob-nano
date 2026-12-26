@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, readTakeQc, writeJsonCache } from './cache.js';
+import { numberedScript, sentenceCuts } from './sentence-edit.js';
+import { readCachedTranscript } from './transcribe.js';
 import { timelineDelta } from './compact.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
@@ -16,8 +18,8 @@ import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSa
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'motion', 'look']);
-const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'motion', 'look']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look']);
+const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'focus', 'motion', 'look']);
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
@@ -90,9 +92,11 @@ export async function loadTimelineLayout(input = {}) {
   const inline = input.timeline && typeof input.timeline === 'object';
   need(timelineAbs || inline, '必须提供 timelinePath 或 timeline');
   const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
-  let tl;
+  let tl, rev;
   try {
-    tl = inline ? input.timeline : readJsonFile(timelineAbs);
+    const text = inline ? serialize(input.timeline) : readTextFile(timelineAbs);
+    rev = revisionOf(text);
+    tl = inline ? input.timeline : JSON.parse(text);
   } catch (err) {
     throw new NanoError('INVALID', `timeline.json 不是合法 JSON：${err.message}`);
   }
@@ -102,6 +106,7 @@ export async function loadTimelineLayout(input = {}) {
   return {
     tl,
     baseDir,
+    rev,
     saved: Boolean(timelineAbs),
     total,
     items: (await withSound(items, baseDir, timelineAbs ? baseDir : null))
@@ -479,6 +484,27 @@ async function buildFromShots(tl, op, ctx) {
     ...(dubs.size ? { dubbed: tl.clips.filter(c => c.audio).map(c => c.id) } : {}) };
 }
 
+function cutLayers(tl, start, end) {
+  if (Array.isArray(tl.sfx)) {
+    const removed = end - start;
+    tl.sfx = tl.sfx
+      .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
+      .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
+  }
+  if (Array.isArray(tl.texts)) {
+    // Text layers live in output seconds: drop the removed span from each one.
+    const removed = end - start;
+    const shift = x => (x <= start ? x : x >= end ? x - removed : start);
+    tl.texts = tl.texts
+      .map(t => {
+        const ts = Number(t.start ?? 0);
+        const te = t.end == null ? ts + 3 : Number(t.end);
+        return { ...t, start: round(shift(ts)), end: round(shift(te)) };
+      })
+      .filter(t => t.end - t.start > 0.04);
+  }
+}
+
 async function applyOp(tl, op, ctx) {
   const { sourceInfo, warnings } = ctx;
   need(op && typeof op === 'object' && typeof op.op === 'string', '每条操作须为 {op:"...", ...}');
@@ -500,24 +526,7 @@ async function applyOp(tl, op, ctx) {
     }
     need(next.length > 0, '不能删除全部画面');
     tl.clips = next;
-    if (Array.isArray(tl.sfx)) {
-      const removed = end - start;
-      tl.sfx = tl.sfx
-        .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
-        .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
-    }
-    if (Array.isArray(tl.texts)) {
-      // Text layers live in output seconds: drop the removed span from each one.
-      const removed = end - start;
-      const shift = x => (x <= start ? x : x >= end ? x - removed : start);
-      tl.texts = tl.texts
-        .map(t => {
-          const ts = Number(t.start ?? 0);
-          const te = t.end == null ? ts + 3 : Number(t.end);
-          return { ...t, start: round(shift(ts)), end: round(shift(te)) };
-        })
-        .filter(t => t.end - t.start > 0.04);
-    }
+    cutLayers(tl, start, end);
     return;
   }
 
@@ -709,7 +718,7 @@ async function applyOp(tl, op, ctx) {
 
   if (kind === 'from_shots') return buildFromShots(tl, op, ctx);
 
-  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, from_shots, undo, redo）`);
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, keep_sentences, from_shots, undo, redo）`);
 }
 
 function historyPaths(baseDir, timelineAbs) {
@@ -753,6 +762,67 @@ async function summarize(tl, sourceInfo, { rev, warnings = [], log = [], extra =
     warnings,
     ...extra
   };
+}
+
+export function scriptVersion(rev, pieces) {
+  return hashKey([rev, pieces.map(({ transcript: tr }) => tr && [tr.file, tr.language, tr.segments])]);
+}
+
+async function keepSentences(tl, op, ctx, rev) {
+  const { items } = await layout(tl, ctx.sourceInfo);
+  const pieces = items.map(piece => {
+    const c = piece.clip;
+    need(!piece.dissolve && !c.audio?.jCutSec && !c.audio?.lCutSec && c.audio?.mode !== 'dub',
+      '按句剪辑需要原声硬切时间线，请先处理叠化、配音和 J/L 剪辑');
+    const spoken = piece.hasAudio && c.audio?.mode !== 'mute' && !isScriptedSilent(c);
+    const transcript = spoken ? readCachedTranscript(resolveSafePath(c.src, { cwd: ctx.baseDir, mustExist: true })) : null;
+    need(!spoken || transcript, `第 ${piece.index + 1} 段缺少转写，请先用 ob_inspect 转写`);
+    return { piece, transcript };
+  });
+  if (op.scriptRev !== scriptVersion(rev, pieces)) throw conflict('转写或时间线已变化，请重新 ob_compile 选句', { rev });
+  const script = numberedScript(pieces);
+  need(Array.isArray(op.ids) && op.ids.length && op.ids.every(id => Number.isInteger(id) && id >= 1 && id <= script.length)
+    && new Set(op.ids).size === op.ids.length, 'ids 须为本次复查中非重复的句子编号');
+  for (const [i, r] of script.entries()) {
+    need(!i || r.at >= script[i - 1].end, '句子时间重叠，请先校对转写');
+    need(!tl.clips[r.clip - 1].dialogue, '手写台词无法按词同步裁切，请先改用转写字幕');
+  }
+  const cuts = sentenceCuts(script, items, op.ids);
+  // All cuts are expressed on the original, non-overlapping layout. Traverse
+  // that layout once instead of probing and re-laying out the cut after every line.
+  const ranges = [];
+  for (const cut of cuts) cutLayers(tl, cut.start, cut.end);
+  let k = cuts.length - 1;
+  for (const it of items) {
+    let cursor = it.start;
+    let first = true;
+    const add = end => {
+      if (end - cursor <= EPS) return;
+      if (cursor <= it.start + EPS && end >= it.end - EPS) {
+        ranges.push(it.clip);
+        return;
+      }
+      const from = cursor - it.start, to = end - it.start;
+      const c = withTrim(it.clip, it.map.src(from), it.map.src(to));
+      if (!first) {
+        delete c.transitionIn;
+        c.id = `${it.clip.id || `c${it.index + 1}`}b`;
+      }
+      if (it.clip.overlays) c.overlays = splitOverlays(it.clip.overlays, from, to);
+      ranges.push(c);
+      first = false;
+    };
+    while (k >= 0 && cuts[k].start < it.end - EPS) {
+      assertUnlocked(it.clip, it.index + 1);
+      add(cuts[k].start);
+      cursor = cuts[k--].end;
+    }
+    add(it.end);
+  }
+  need(ranges.length, '不能删除全部画面');
+  tl.clips = ranges;
+  await layout(tl, ctx.sourceInfo); // reject too-short trims before writing history
+  ctx.notes.keptSentences = op.ids.length;
 }
 
 export async function editTimeline(input = {}) {
@@ -816,7 +886,11 @@ export async function editTimeline(input = {}) {
   const notes = {};
   for (let k = 0; k < ops.length; k++) {
     try {
-      await applyOp(next, ops[k], { sourceInfo, warnings, baseDir, notes, fresh });
+      const ctx = { sourceInfo, warnings, baseDir, notes, fresh };
+      if (ops[k]?.op === 'keep_sentences') {
+        need(ops.length === 1 && input.expect === rev, 'keep_sentences 须单独提交并传入 ob_compile 给出的 expect=rev');
+        await keepSentences(next, ops[k], ctx, rev);
+      } else await applyOp(next, ops[k], ctx);
     } catch (err) {
       if (err instanceof NanoError) {
         err.details = { ...(err.details || {}), opIndex: k, op: ops[k]?.op };

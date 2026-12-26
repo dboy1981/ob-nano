@@ -28,7 +28,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           }
         }
       }
@@ -41,7 +41,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "action": {
             "enum": [
@@ -158,7 +158,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "detail": {
             "enum": [
@@ -167,7 +167,7 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply: full (default to 16 KB), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
+            "description": "full (default to 16 KB), summary + reportPath, compact (byte cap), handoff + handoffPath"
           },
           "maxBytes": {
             "type": "integer",
@@ -188,7 +188,7 @@
           },
           "section": {
             "type": "string",
-            "description": "Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings, scenes, matches..."
+            "description": "Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, deliveryChecks, qcWarnings, scenes, matches..."
           },
           "id": {
             "type": "string",
@@ -274,7 +274,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "detail": {
             "enum": [
@@ -283,7 +283,7 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
+            "description": "full (default), summary + reportPath, compact (byte cap), handoff + handoffPath"
           },
           "maxBytes": {
             "type": "integer",
@@ -338,13 +338,13 @@
     },
     {
       "name": "ob_frame",
-      "description": "Extract still frames or audio from one media file, or analyse its shots, sync and beats.\nModes that write files to out:\n- tail: last frame, e.g. to start the next shot\n- times: frames at given seconds\n- extract_audio: voice sample, mono 24 kHz, at most 12 s\n- slice_grid: split a grid image into panels\n- pair: src and compareSrc side by side\n- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\nModes that return data:\n- scenes: shot changes (contact sheet if out is set)\n- similar: shots in compareSrc that look like src (contact sheet if out is set)\n- sync: time offset of compareSrc recordings, by sound\n- beats: music BPM and bars\nExisting output files are replaced; src never is. For fault checks or transcripts use ob_inspect; to change a clip use ob_fix.",
+      "description": "Extract still frames or audio from one media file, or analyse its shots, sync and beats.\nModes that write files to out:\n- tail: last frame, e.g. to start the next shot\n- times: frames at given seconds\n- extract_audio: voice sample, mono 24 kHz, at most 12 s\n- slice_grid: split a grid image into panels\n- pair: src and compareSrc side by side\n- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\nModes that return data:\n- scenes: shot changes (optional sheet); strip: time bands to out (.jpg/.png)\n- similar: shots in compareSrc that look like src (contact sheet if out is set)\n- sync: time offset of compareSrc recordings, by sound\n- beats: music BPM and bars\nExisting output files are replaced; src never is. For fault checks or transcripts use ob_inspect; to change a clip use ob_fix.",
       "parameters": {
         "type": "object",
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "detail": {
             "enum": [
@@ -367,6 +367,7 @@
               "seam",
               "cast_sheet",
               "scenes",
+              "strip",
               "similar",
               "sync",
               "beats"
@@ -407,7 +408,7 @@
             "items": {
               "type": "number"
             },
-            "description": "scenes/extract_audio: [start, end] seconds"
+            "description": "strip/scenes/extract_audio: [start, end] seconds"
           },
           "grid": {
             "type": "object",
@@ -443,7 +444,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "src": {
             "type": "string",
@@ -531,7 +532,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "mode": {
             "enum": [
@@ -674,13 +675,13 @@
     },
     {
       "name": "ob_render",
-      "description": "Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\nIf a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means the pipeline stopped: checks marks every blocked clip. To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.",
+      "description": "Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\nIf a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.",
       "parameters": {
         "type": "object",
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path, e.g. {\"run\":\"ep01\",\"maxCalls\":12}; logs call size under .ob-cache"
+            "description": "Usage budget JSON path; logs call size locally"
           },
           "timelinePath": {
             "type": "string",
@@ -688,7 +689,7 @@
           },
           "timeline": {
             "type": "object",
-            "description": "Inline timeline {output:{path}, clips:[{src, trim:[in, out]}], ...}; edits to it are returned, not saved"
+            "description": "Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}; edits are returned, not saved"
           },
           "detail": {
             "enum": [
@@ -697,7 +698,7 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
+            "description": "full (default), summary + reportPath, compact (byte cap), handoff + handoffPath"
           },
           "maxBytes": {
             "type": "integer",
@@ -732,7 +733,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Edits in order; clips count from 1, times are output seconds: {op:\"cut\",start,end}, {op:\"split\",at}, {op:\"move\",clip,to}, {op:\"copy\"|\"remove\",clip}, {op:\"insert\",clip:{src},to}, {op:\"set\",clip,start,end,...clip fields} (source seconds), {op:\"set_all\",...fields}, {op:\"slip\",clip,delta}, {op:\"retime\",factor}, {op:\"settings\",audio|look|output|subtitles:{}}, {op:\"beats\",every}, {op:\"from_shots\",shotsPath,takes,dubs,partial,replace} first in the batch; {op:\"undo\"} or {op:\"redo\"} alone"
+            "description": "Edits in order; clips count from 1, times are output seconds: {op:\"cut\",start,end}, {op:\"split\",at}, {op:\"move\",clip,to}, {op:\"copy\"|\"remove\",clip}, {op:\"insert\",clip:{src},to}, {op:\"set\",clip,start,end,...clip fields} (source seconds), {op:\"set_all\",...fields}, {op:\"slip\",clip,delta}, {op:\"retime\",factor}, {op:\"settings\",audio|look|output|subtitles:{}}, {op:\"beats\",every}, {op:\"keep_sentences\",ids,scriptRev} alone with expect=rev, {op:\"from_shots\",shotsPath,takes,dubs,partial,replace} first in the batch; {op:\"undo\"} or {op:\"redo\"} alone"
           },
           "expect": {
             "type": "string",

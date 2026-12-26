@@ -14,10 +14,14 @@ export function cacheDir(baseDir, ...parts) {
   return dir;
 }
 
-// Cheap identity for large media: path + size + mtime (content hashing multi-GB footage would be too slow).
+// Cheap metadata for large footage. Small assets can change without changing size or mtime.
 export function fileFingerprint(absPath) {
   const st = fs.statSync(absPath);
-  return `${path.resolve(absPath)}|${st.size}|${Math.round(st.mtimeMs)}`;
+  const id = path.resolve(absPath);
+  if (st.isFile() && st.size <= 4 * 1024 * 1024) {
+    return `${id}|${crypto.createHash('sha256').update(fs.readFileSync(absPath)).digest('hex')}`;
+  }
+  return `${id}|${st.size}|${st.mtimeMs}|${st.ctimeMs}`;
 }
 
 export function hashKey(value, length = 20) {

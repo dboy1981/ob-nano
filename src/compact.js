@@ -110,7 +110,7 @@ export function compactPage(args, page) {
 export function fitReply(reply, max = DEFAULT_BYTES) {
   if (bytes(reply) <= max) return reply;
   const result = { truncated: true };
-  const keep = ['ok', 'done', 'pending', 'phase', 'reason', 'blockedClip', 'progress', 'verified', 'changed',
+  const keep = ['ok', 'done', 'pending', 'phase', 'reason', 'blockedClip', 'progress', 'verified', 'delivery', 'changed', 'scriptRev', 'needsChoice',
     'rev', 'previousRev', 'clipCount', 'shotCount', 'summary', 'mode', 'score', 'counts', 'section', 'offset',
     'omitted', 'neededBytes', 'reportError', 'handoffError', 'budgetError', 'budget', 'handoffPath', 'reportPath', 'outputPath'];
   for (const key of keep) {

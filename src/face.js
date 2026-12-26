@@ -38,8 +38,13 @@ def face(path):
         return None
     found = sorted(found, key=lambda f: -f[2] * f[3])
     f = found[0]
+    if req.get('boxes') and len(found) > 1:
+        return None
     if len(found) > 1 and found[1][2] * found[1][3] > 0.35 * f[2] * f[3]:
         return None  # two people: no telling which one is meant
+    if req.get('boxes'):
+        h, w = small.shape[:2]
+        return [float(f[0]/w), float(f[1]/h), float(f[2]/w), float(f[3]/h)] if f[14] >= 0.8 else None
     left, right = sorted((float(f[4]), float(f[6])))
     nose = (float(f[8]) - left) / max(1.0, right - left)
     if f[14] < 0.8 or f[2] < 36 or not 0.15 < nose < 0.85 or (right - left) / f[2] < 0.28:
@@ -84,13 +89,13 @@ function run(bridge, args, timeoutMs) {
 }
 
 // One entry per picture (a unit vector or null), or null when the comparison did not run.
-export async function readFaces(bridge, images, { timeoutMs = 90_000 } = {}) {
+export async function readFaces(bridge, images, { timeoutMs = 90_000, boxes = false } = {}) {
   if (bridge?.kind !== 'sface' || !images.length) return null;
   return withTempDir('faces', async dir => {
     const script = path.join(dir, 'faces.py');
     const request = path.join(dir, 'request.json');
     fs.writeFileSync(script, SCRIPT, 'utf8');
-    fs.writeFileSync(request, JSON.stringify({ detector: bridge.detector, recognizer: bridge.recognizer, images }), 'utf8');
+    fs.writeFileSync(request, JSON.stringify({ detector: bridge.detector, recognizer: bridge.recognizer, images, boxes }), 'utf8');
     const faces = (await run(bridge, [...bridge.args, script, request], timeoutMs))?.faces;
     return Array.isArray(faces) && faces.length === images.length ? faces : null;
   });
@@ -126,4 +131,21 @@ export async function readTakeFaces(bridge, file, { duration, refPath = null }) 
     if (!faces) return null;
     return { ref: refPath ? faces[0] : null, faces: refPath ? faces.slice(1) : faces, step: duration / FACE_SAMPLES };
   }), { keep: Boolean });
+}
+
+// Only the optional local YuNet installation yields geometry. A similarity
+// score from an external identity bridge cannot tell us where a person is.
+export async function sampleFaceBoxes(file, from, to, projectDir) {
+  const bridge = findFaceBridge();
+  if (bridge?.kind !== 'sface') return [];
+  const count = Math.min(64, Math.max(1, Math.ceil((to - from) * 2)));
+  const key = { kind: 'framing', v: 1, file: fileFingerprint(file), from, to, detector: fileFingerprint(bridge.detector) };
+  return cachedJson(projectDir, 'analysis', key, () => withTempDir('focus', async dir => {
+    await runFfmpeg(['-nostdin', '-v', 'error', '-ss', String(from), '-t', String(to - from), '-i', file,
+      '-map', '0:V:0', '-vf', `fps=${count / (to - from)},scale='min(iw,640)':'min(ih,640)':force_original_aspect_ratio=decrease`,
+      '-frames:v', String(count), '-q:v', '2', path.join(dir, 'f%03d.jpg')], { step: 'focus_samples', timeoutMs: 90_000 });
+    const frames = fs.readdirSync(dir).filter(n => /^f\d+\.jpg$/.test(n)).sort().map(n => path.join(dir, n));
+    const boxes = await readFaces(bridge, frames, { boxes: true });
+    return boxes?.length === count ? boxes : [];
+  }), { keep: boxes => boxes.length > 0 });
 }

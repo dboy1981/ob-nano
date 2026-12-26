@@ -30,7 +30,7 @@ export function preflight({ tl, clips, pieces, width, height, preview }) {
 
   // Bars nobody asked for: crop a sliver, put a blurred copy behind a really different shape.
   const bars = (c, aspect = width / height) => 1 - Math.min(c.width / c.height / aspect, aspect * c.height / c.width);
-  const unset = numbersOf((c, i) => !tl.clips[i].fit && !tl.output?.fit && bars(c) > VISIBLE_BARS);
+  const unset = numbersOf((c, i) => !tl.clips[i].fit && tl.clips[i].focus == null && !tl.output?.fit && bars(c) > VISIBLE_BARS);
   const shared = tl.output?.aspect ? null : Object.keys(ASPECTS).find(k => clips.every(c => bars(c, ASPECTS[k]) <= HARMLESS_CROP));
   if (unset.length && shared && shared !== '9:16') {
     warnings.push(`没有写 output.aspect，成片会按 9:16 输出，而素材都接近 ${shared}`);

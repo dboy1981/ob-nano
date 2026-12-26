@@ -17,7 +17,7 @@ Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano
 1. `ob_inspect` the takes (with whisper.cpp this caches transcripts and sentence `segments`).
 2. Draft `timeline.json` with one clip per take, `audio.voiceEnhance: true`, and `subtitles: {mode:"burn_in"}` if the user wants captions.
 3. `ob_compile({timelinePath})` lists long pauses, fillers, stutters, restarted sentences and cuts inside words. Summarise these for the user, then apply `suggestedOps`.
-4. Drop whole sentences by cutting their `at`–`end` range from the review `script`.
+4. For a time limit set `output.maxSeconds`. After any cleanup edits, review again, select numbered `script` lines within the brief and pass `expect:rev` with `ops:[{op:"keep_sentences",ids:[1,3],scriptRev}]`. Check the duration again.
 5. Hide jump cuts with a slow push-in on alternate clips: `motion` `1 → 1.08`, or `set_all` with a `motion` and override every second clip.
 6. Optional: add `texts` for a `lower_third` name card at 1–4 s and a quiet `bgm` (volume 0.08–0.12, ducking on). Then preview and render.
 
@@ -43,7 +43,7 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 ## 4. Landscape to vertical cut-down (横转竖)
 
 1. Copy the 16:9 timeline and set `output.aspect:"9:16"` and `output.fit:"blur"`. Use `cover` on a clip when its subject must fill the frame.
-2. `cover` crops from the centre. To keep an off-centre subject, give that clip a static `motion` with a little zoom aimed at it, e.g. `{from:{zoom:1.15,x:0.3,y:0.5},to:{zoom:1.15,x:0.3,y:0.5}}` (`x` 0 = left edge). At zoom 1 there is nothing to aim.
+2. With clip `fit:"cover"`, use `focus:{x:0.3,y:0.5}` for a subject left of centre, timed focus points for movement or `focus:"auto"` for a single talking head. Motion happens after cropping. Check the edges in a preview.
 3. Shorten to 15/30/60 s. Use `ob_compile({timelinePath})` and the `script` to keep the strongest sentences. Cut the rest with `cut` ops.
 4. Burn in subtitles (`burn_in`). Keep titles in the top third; the bottom 20% is for captions and platform UI.
 

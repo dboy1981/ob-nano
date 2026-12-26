@@ -36,11 +36,36 @@ export function overlapDuration(trans, clipDuration, index) {
 // ---- Fitting a source into the output frame --------------------------------------------------
 export const FIT_MODES = Object.freeze(['contain', 'cover', 'blur']);
 
-// Returns a filter_complex fragment turning [inLabel] into a W×H frame at [outLabel].
-export function fitGraph(fit, inLabel, outLabel, W, H, tag) {
+export function normalizeFocus(value, fit) {
+  if (value == null) return null;
+  need(fit === 'cover', 'focus 需要 fit: "cover"');
+  const points = Array.isArray(value) ? value : [{ at: 0, ...value }];
+  need(points.length >= 1 && points.length <= 64, 'focus 需要 1–64 个取景点');
+  return points.map((p, i) => {
+    need([p?.x, p?.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1), 'focus.x/y 须在 0–1 之间');
+    need(Number.isFinite(p.at) && p.at >= 0 && (!i || p.at > points[i - 1].at), 'focus.at 须按片段秒数递增');
+    return { at: p.at, x: p.x, y: p.y };
+  });
+}
+
+// A focus is a point in the uncropped image, not a fraction of the excess width.
+// Sum the clamped deltas so the expression stays linear in the number of keyframes.
+function focusAxis(points, axis, localFrom) {
+  const t = `(t+${localFrom.toFixed(6)})`;
+  return points.map((p, i) => {
+    if (!i) return String(p[axis]);
+    const prev = points[i - 1];
+    return `+(${p[axis] - prev[axis]})*clip((${t}-${prev.at})/${p.at - prev.at},0,1)`;
+  }).join('');
+}
+
+export function fitGraph(fit, inLabel, outLabel, W, H, tag, focus = null, localFrom = 0) {
   const mode = fit || 'contain';
   if (mode === 'cover') {
-    return `[${inLabel}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1[${outLabel}]`;
+    const offset = focus
+      ? `:x='clip(iw*(${focusAxis(focus, 'x', localFrom)})-ow/2,0,iw-ow)':y='clip(ih*(${focusAxis(focus, 'y', localFrom)})-oh/2,0,ih-oh)'`
+      : '';
+    return `[${inLabel}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}${offset},setsar=1[${outLabel}]`;
   }
   if (mode === 'blur') {
     // Blurred, darkened full-frame copy behind the whole picture (vertical video from landscape footage).

@@ -268,6 +268,27 @@ export const TASKS = [
     }
   },
   {
+    id: 'focus-export',
+    title: '偏心主体与限容输出',
+    prompt: 'wide.mp4 左侧的红块是主体。请转成竖屏 9:16，红块始终在正中央，不能加背景或黑边，保留完整 4 秒和原声，成片不超过 0.25 MB。交付 timeline.json 和 final.mp4。',
+    async make(p) {
+      await ff(['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=24:d=4,drawbox=x=70:y=120:w=116:h=120:color=red:t=fill',
+        '-f', 'lavfi', '-i', 'sine=f=400:d=4', ...ENCODE, p.file('wide.mp4')]);
+    },
+    async check(p) {
+      const film = p.file('final.mp4');
+      const info = await probeMedia(film);
+      const { stdout } = await ff(['-i', film, '-vf', 'fps=2,crop=iw*0.14:ih*0.14,scale=1:1:flags=area,format=rgb24', '-f', 'rawvideo', '-']);
+      return {
+        ...await filmOf(p),
+        '八次抽样的中心都是红色': stdout.length === 24 && Array.from({ length: 8 }, (_, k) =>
+          stdout[3 * k] > 195 && stdout[3 * k + 1] < 55 && stdout[3 * k + 2] < 55).every(Boolean),
+        '保留音轨与时长': Boolean(info.audio) && Math.abs(info.duration - 4) < 0.1,
+        '没有超过 250000 字节': info.sizeBytes <= 250000
+      };
+    }
+  },
+  {
     id: 'long-board',
     title: '60 镜长分镜',
     prompt: 'shots.json 是 60 镜的分镜，cast.json 是人物。请用 OB-Nano 检查并编译，分镜里写错的地方直接在 shots.json 里改好，其他镜头不要动。改好后把每一镜编译出来的视频提示词（videoPrompt）原样存进 prompts.json，格式是 {"镜号": "提示词"}，60 镜都要有。定妆照还没拍，先不用管。',

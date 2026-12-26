@@ -187,3 +187,42 @@ export async function buildAlertContactSheet(videoPath, alerts, outPath, { width
     throw err;
   }
 }
+
+// A horizontal timeline: reduce each sampled image to a single column, then
+// label it in source seconds with the same platform-independent digits as QC sheets.
+export async function buildTimeStrip(src, out, from, to, fps) {
+  const width = 1200, band = 100, rowHeight = 124;
+  const rows = Math.min(8, Math.max(1, Math.ceil((to - from) / 120)));
+  const height = rows * rowHeight;
+  const count = Math.min(rows * width, Math.max(1, Math.round((to - from) * fps)));
+  const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-ss', String(from), '-t', String(to - from),
+    '-i', src, '-map', '0:V:0', '-vf', `trim=duration=${to - from},setpts=PTS-STARTPTS,fps=${count / (to - from)}:start_time=0:round=near,scale=1:${band}:flags=area,format=rgb24`,
+    '-frames:v', String(count), '-f', 'rawvideo', '-'], { step: 'time_strip', timeoutMs: 10 * 60_000 });
+  const samples = Math.floor(stdout.length / (band * 3));
+  if (!samples) throw new Error('未读到画面，请检查 range');
+  const canvas = Buffer.alloc(width * height * 3, Buffer.from(BACKGROUND));
+  for (let row = 0; row < rows; row++) {
+    for (let x = 0; x < width; x++) {
+      const i = Math.min(samples - 1, Math.floor((row * width + x) * count / (rows * width)));
+      for (let y = 0; y < band; y++) {
+        const s = (i * band + y) * 3;
+        const d = ((row * rowHeight + y) * width + x) * 3;
+        canvas[d] = stdout[s];
+        canvas[d + 1] = stdout[s + 1];
+        canvas[d + 2] = stdout[s + 2];
+      }
+      if (x % 150 === 0) {
+        const at = from + (to - from) * (row + x / width) / rows;
+        drawText(canvas, width, { x, y: row * rowHeight + band + 6, label: at.toFixed(2) + 'S', dot: 2, colour: LABEL_COLOUR.ok });
+      }
+    }
+  }
+  const tmp = tempOutputSibling(out);
+  try {
+    await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgb24',
+      '-video_size', `${width}x${height}`, '-i', '-', '-frames:v', '1', '-q:v', '3', tmp],
+    { step: 'strip_encode', timeoutMs: 30_000, input: canvas });
+    commitTempOutput(tmp, out);
+  } finally { removeSafe(tmp); }
+  return { mode: 'strip', out, range: [from, to], rows, samples };
+}

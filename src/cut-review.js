@@ -6,7 +6,8 @@ import { cachedJson, fileFingerprint } from './cache.js';
 import { cutOffDubs } from './sound.js';
 import { detectSpeechRanges } from './subtitles.js';
 import { scriptedLineFindings, speechHeard, takeFinding, takeFindingText, wordsIn } from './take-findings.js';
-import { loadTimelineLayout } from './timeline-edit.js';
+import { numberedScript, sentenceCuts } from './sentence-edit.js';
+import { loadTimelineLayout, scriptVersion } from './timeline-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 
 const PAD = 0.05;            // breathing room kept around a word when snapping a cut
@@ -233,7 +234,7 @@ function snapToSilence(speech, t, { side, sourceDuration }) {
 }
 
 export async function reviewCut(input = {}) {
-  const { tl, items, total, baseDir, saved } = await loadTimelineLayout(input);
+  const { tl, items, total, baseDir, saved, rev } = await loadTimelineLayout(input);
   const cacheBase = saved ? baseDir : null;
   const issues = [];
   const fixes = [];
@@ -245,7 +246,6 @@ export async function reviewCut(input = {}) {
     issues.push(issue);
     return issue;
   };
-  const script = [];
   const pieces = [];
 
   for (const it of items) {
@@ -254,7 +254,7 @@ export async function reviewCut(input = {}) {
     else if (it.dur < SHORT_SEC) add('info', 'SHORT_CLIP', it, it.start, `只有 ${round(it.dur)}s，确认是否有意为之`);
 
     // What ob_inspect already found in this take, so a flagged take cannot pass as a clean cut.
-    const heardHere = speechHeard(it.clip);
+    const heardHere = it.hasAudio && speechHeard(it.clip);
     const cached = heardHere ? readCachedTranscript(it.absSrc) : null;
     const finding = takeFinding(it, cached);
     if (finding) add(finding.severity, finding.code, it, it.start, takeFindingText(finding));
@@ -384,12 +384,6 @@ export async function reviewCut(input = {}) {
     }
     if (Math.abs(keepFrom - it.a) > 1e-3) fixes.push({ pos: it.start, order: 0, op: { op: 'set', clip: n, start: round(keepFrom) } });
 
-    // What is said in this clip, in output time (for text-based editing).
-    for (const seg of tr ? tr.segments : []) {
-      const ws = (seg.words || []).filter(w => w.e > it.a + EDGE && w.s < it.b - EDGE);
-      if (ws.length) script.push({ at: toOut(it, Math.max(it.a, ws[0].s)), end: toOut(it, Math.min(it.b, ws.at(-1).e)), clip: n, text: ws.map(w => w.w).join(/^(zh|ja|ko)$/.test(tr.language || 'zh') ? '' : ' ') });
-    }
-
     // Sentences actually heard in this clip, for repeated-take detection.
     const lines = (tr ? tr.segments : [])
       .map(seg => ({ text: norm((seg.words || []).filter(w => w.e > keepFrom + EDGE && w.s < keepTo - EDGE).map(w => w.w).join('')), raw: seg.text }))
@@ -435,6 +429,10 @@ export async function reviewCut(input = {}) {
   // Apply from the end of the timeline backwards so earlier positions and clip numbers stay valid.
   fixes.sort((x, y) => y.pos - x.pos || y.order - x.order);
   issues.sort((x, y) => x.at - y.at || x.clip - y.clip);
+  const script = numberedScript(pieces);
+  const maxSeconds = tl.output?.maxSeconds;
+  const cuts = sentenceCuts(script, items, script.map(r => r.id));
+  const speechCutSeconds = round(total - cuts.reduce((s, c) => s + c.end - c.start, 0));
   const limit = ['summary', 'compact'].includes(input.detail) ? Infinity : 80;
   const counts = { error: 0, warn: 0, info: 0 };
   for (const i of issues) counts[i.severity]++;
@@ -450,7 +448,10 @@ export async function reviewCut(input = {}) {
     issues: issues.slice(0, limit),
     ...(issues.length > limit ? { issuesTruncated: issues.length - limit } : {}),
     suggestedOps: fixes.map(f => f.op),
-    script: script.sort((x, y) => x.at - y.at).slice(0, limit),
+    rev,
+    ...(script.length && !missing.size ? { scriptRev: scriptVersion(rev, pieces), speechCutSeconds } : {}),
+    ...(total > maxSeconds ? { needsChoice: true, maxSeconds } : {}),
+    script: script.slice(0, limit),
     ...(script.length > limit ? { scriptTruncated: script.length - limit } : {}),
     ...(missing.size ? {
       transcriptsMissing: [...missing],

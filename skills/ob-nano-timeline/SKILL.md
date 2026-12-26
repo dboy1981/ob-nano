@@ -35,6 +35,9 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | `resolution` | `1080p` (default), `720p`, `540p` (short side) |
 | `fps` | 12–60, default 24 |
 | `fit` | Default framing for every clip: `contain`, `cover`, `blur` (see Framing) |
+| `maxSeconds` | Positive limit in seconds. When the planned duration exceeds it, a final render returns `phase:"review"`, `needsChoice:true` without writing the video. Dry run warns. Check the measured duration too. |
+| `maxMB` | Hard cap on the final MP4, decimal MB. Over budget, retry video at a lower bitrate up to three times with the original mixed audio and dimensions. `SIZE_LIMIT` leaves prior output intact. Preview ignores the byte cap. |
+| `maxTruePeakDb` | Check the finished track against this true peak ceiling in dBTP. This is a measurement target, not a limiter setting. |
 | `hwAccel` | `auto` (default), `none`/`cpu` for libx264 |
 | `exportNle` | `fcpxml`, `otio` or `jianying`: also writes an editable project (not for previews). `fcpxml` and `otio` carry only the clips and cut points, no transitions, sound layers or text. `jianying` writes a ready-to-open `<stem>_jianying_draft/` multi-track package (main video, overlays/PiP, dub, SFX, BGM, rich text/花字, subtitles, transitions, `draft_info.json`, `draft_content.json`, `draft_meta_info.json`, `Resources/`, `subtitles.srt`) |
 | `nleCopyMedia` | `true` copies referenced media into `Resources/` with portable draft path placeholders (recommended for macOS Jianying sandbox or sharing); default `false` references local paths |
@@ -50,6 +53,7 @@ Prefer editing an existing timeline with `ob_render(timelinePath, ops=[...])` (s
 | `id`, `note` | Free labels; `locked: true` protects the clip from edit ops |
 | `transitionIn` | `{ "type", "duration" }` into this clip (see Transitions) |
 | `fit` | Overrides `output.fit` for this clip |
+| `focus` | Original-image point, timed points or `"auto"` for cover (below). Check the framing in the rendered video, since NLE exports omit focus. |
 | `motion` | Push-in / pan keyframes (see Motion) |
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
 | `dialogue` | Subtitle text for this clip; without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
@@ -70,6 +74,14 @@ Use transitions sparingly: hard cuts for dialogue, `dissolve` for time passing, 
 - `contain` (default): whole picture, black bars where the aspect differs.
 - `cover`: fill the frame, cropping the overflow from the centre.
 - `blur`: whole picture over a blurred, slightly darkened copy of itself — the usual way to put landscape footage in a vertical video.
+
+For `cover`, specify `focus:{"x":0.25,"y":0.5}` to centre the original quarter-width point as closely as the edges allow. Both coordinates are 0–1. For a moving subject, use up to 64 points such as `[{"at":0,"x":0.2,"y":0.5},{"at":3,"x":0.7,"y":0.5}]`. Times are increasing clip-local output seconds. The frame holds outside the points and interpolates between them. Recheck after trimming or retiming.
+
+For one continuous talking-head shot use `focus:"auto"` without motion. The optional local YuNet/SFace setup samples up to 64 images per clip. Ambiguous, missing or oversized faces cause a full-picture blur fit and warning. `framing` reports the fit, sample count and missed clip seconds. Sampling cannot certify every frame or tell who is speaking. Split at scene changes and check a preview.
+
+## Delivery checks
+
+`verified` covers tracks and decode. `delivery.result` is `pass`, `fail` or `unmeasured`. Review `failed` and `unmeasured` lists, then `deliveryChecks` for targets and actuals (also a report section). Resolution, fps (±0.05), duration (one frame plus 60 ms) and explicit limits are checked. Numeric `audio.loudnorm` requests an integrated loudness check within 1 LU. A silent mix has no measurable loudness. An intact file can miss its targets.
 
 ## Motion (push-in / pan)
 
@@ -159,6 +171,12 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `fontSize` | Pixels; default scales with the frame |
 | `vadAlign` | Default `true`: `dialogue` follows the detected speech, and a pause of 0.5 s or more at punctuation starts a new cue when the speaker resumes, so no manual split is needed. `false` spreads it evenly |
 | `avoidEdgePunctuation` | `false` to allow punctuation at line starts |
+
+## Choosing sentences
+
+Use `ob_compile({timelinePath})` after transcription. Each `script` row has a one-based id, clip, at, end, duration and text. Page a long script with `detail:"summary"` and section `script`. `speechCutSeconds` estimates the length when keeping all numbered sentences with short breaths. When `needsChoice` is true, choose content with the user or within their brief. Do not cut off the last word to meet a limit.
+
+Submit `ob_render({timelinePath,expect:rev,ops:[{op:"keep_sentences",ids:[1,3],scriptRev}]})` using both values from the same review. Only the selected spoken sentences remain in source order, with up to 80 ms padding on each side. Clips without rows remain. This standalone, undoable edit requires current word timings, hard cuts and original speech. It rejects overlapping lines, locked changes, hand-written dialogue, dubs and J/L cuts. Re-review after any edit or transcript change.
 
 ## Edit ops (no render)
 

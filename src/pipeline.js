@@ -74,7 +74,7 @@ export async function runRender(input) {
   const byHand = trims.filter(({ clip: n, removed }) => {
     // The trim never touches speech, but it could undo an edit made by hand or shift something synced to the clip.
     const { clip: c, start, end } = items[n - 1];
-    return c.locked || c.trim || c.ramp || c.audio || c.overlays?.length || c.transitionIn || tl.clips[n]?.transitionIn ||
+    return c.locked || c.trim || c.ramp || c.audio || c.focus || c.overlays?.length || c.transitionIn || tl.clips[n]?.transitionIn ||
       tl.texts?.length || tl.sfx?.length || tl.audio?.bgm || (c.speed != null && c.speed !== 1) || removed > (end - start) / 2;
   });
   for (const { clip, trim } of trims) checks[clip - 1].trim = trim;
