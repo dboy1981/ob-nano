@@ -659,3 +659,34 @@ test('标准 MCP：自动发现项目 .ob-budget.json、默认摘要、波次交
   fs.writeFileSync(path.join(path.dirname(longPath), '.ob-cache'), 'not a folder');
   assert.equal(rpc('ob_compile', { shotsPath: longPath }).compiled.length, 60);
 });
+
+test('标准 MCP 与 CLI：角色、说话人、服装与场景拼写相近时给出候选提示，不误报自由场景', t => {
+  const { write, rpc, options } = project(t);
+  const castPath = write('cast.json', {
+    characters: {
+      林夏: { look: '黑色短发，米色风衣', ref: 'lin.png', outfits: { 职场: { look: '白衬衫' } } },
+      周野: { look: '深灰夹克', ref: 'zhou.png' }
+    },
+    scenes: {
+      咖啡馆: { desc: '靠窗卡座暖光', ref: 'cafe.png' }
+    }
+  });
+  write('lin.png', 'x');
+  write('zhou.png', 'x');
+  write('cafe.png', 'x');
+  const shotsPath = write('shots.json', [
+    { id: 's01', duration: 4, characters: ['林厦'], scene: '咖啡管', action: '推门进来' },
+    { id: 's02', duration: 4, characters: ['林夏'], speaker: '林厦', wear: { 林夏: '职常' }, scene: '雨夜街头', action: '回头', line: '别走。' }
+  ]);
+  const req = { shotsPath, castPath, detail: 'full' };
+  const mcpRes = rpc('ob_compile', req);
+  const cliRes = JSON.parse(execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('req.json', req)], options));
+  assert.deepEqual(cliRes, mcpRes);
+
+  const by = (id, code) => mcpRes.warnings.find(w => w.id === id && w.code === code);
+  assert.match(by('s01', 'MISSING_CAST_REF').msg, /是不是「林夏」？.*不会带入外貌与参考图/);
+  assert.match(by('s01', 'MISSING_SCENE_REF').msg, /是不是「咖啡馆」？/);
+  assert.match(by('s02', 'SPEAKER_NOT_IN_SHOT').msg, /是不是「林夏」？/);
+  assert.match(by('s02', 'OUTFIT_UNKNOWN').msg, /是不是「职场」？可选：职场/);
+  assert.equal(by('s02', 'MISSING_SCENE_REF'), undefined, '非相近自由场景名不误报');
+});
