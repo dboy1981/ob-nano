@@ -61,6 +61,18 @@ For background music or timed layers, pass the following to `ob_render`. Add top
 
 Both tools select the encoder by output extension. MP3, WAV, FLAC, M4A and AAC exports are re-encoded at 48 kHz stereo. Source files are protected. A verified export replaces an existing destination. See the [audio timeline reference](skills/ob-nano-timeline/SKILL.md).
 
+## Make a singing and dancing music video
+
+Save these arguments as `plan.json` and run `ob-nano call ob_frame plan.json`, or pass them to `ob_frame` over MCP.
+
+```json
+{"mode":"music_video","src":"song.wav","out":"shots.json","range":[2,18],"mv":{"beatsPerShot":8,"performer":"Lead","style":"Silver stage"}}
+```
+
+Use at least four seconds of audio. Omit `range` for a whole track of up to 600 seconds. The board follows beats and energy changes, with timed movement prompts, absolute song windows (`dubRange`), shot-local seconds (`danceBeats`) and a `timeline` template with a continuous master track. Compile it with `ob_compile` and supply filmed or externally generated takes by shot ID. The host supplies any performance or singing model.
+
+For an external singing lip-sync model, give `ob_fix` the full aligned vocal stem as `dub`, the shot's `dubRange` and `lipSync:true`. Pass `inputs:[{"shotsPath":"shots.json"}]` to `ob_inspect` for identity, lip and motion checks. Local jumps mark frames for manual limb review. Motion peaks cannot establish anatomical correctness. See the [music video workflow](skills/ob-nano-music-video/SKILL.md) or `ob-nano://skills/ob-nano-music-video` for bridge setup, review and rendering.
+
 ## Deliver a short clip
 
 Use the same JSON over stdio MCP or `ob-nano call <tool> -`. For a long recording, `ob_frame` with `{"mode":"strip","src":"talk.mp4","out":"strip.png"}` draws a time-labelled overview. Inspect the original frames at interesting times.

@@ -61,6 +61,18 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 
 两个工具都按输出扩展名选择格式，支持 MP3、WAV、FLAC、M4A 和 AAC，统一输出 48 kHz 双声道。音频会重新编码，源文件受保护，验证成功后替换同名成品。详见[音频时间线](skills/ob-nano-timeline/SKILL.md)。
 
+## 从歌曲制作唱跳 MV
+
+把下面参数存为 `plan.json`，运行 `ob-nano call ob_frame plan.json`，或把相同参数传给 MCP 的 `ob_frame`。
+
+```json
+{"mode":"music_video","src":"song.wav","out":"shots.json","range":[2,18],"mv":{"beatsPerShot":8,"performer":"主唱","style":"银蓝舞台"}}
+```
+
+歌曲至少 4 秒。可省略 `range` 处理全曲，最长分析前 600 秒。输出按节拍与能量段落切镜，包含镜内动作提示、歌曲绝对秒数 `dubRange`、镜内秒数 `danceBeats` 和母带连续的 `timeline` 模板。用 `ob_compile` 编译分镜，按镜号准备实拍或外部生成的视频。人物表演与演唱模型由宿主提供。
+
+用 `ob_fix` 的 `lipSync:true`、`dub`（完整人声轨）与该镜的 `dubRange` 驱动已配置的外部歌唱口型模型。用 `ob_inspect` 的 `inputs:[{"shotsPath":"shots.json"}]` 联查人物、口型、动作峰与节拍。局部突变时间供人工复查手脚，无法自动判断解剖是否正确。打开 [唱跳 MV 流程](skills/ob-nano-music-video/SKILL.md) 或 `ob-nano://skills/ob-nano-music-video` 查看模型接入、复核与渲染步骤。
+
 ## 口播选句、竖屏取景与交付验收
 
 标准 stdio MCP 和 `ob-nano call <工具名> -` 共用同一份 JSON。长素材可先调用 `ob_frame`，传入 `{"mode":"strip","src":"talk.mp4","out":"strip.png"}`，用带秒数的全片色带定位变化，再按时间抽帧核对。

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { detectScenes, findSimilar, syncTakes } from './footage.js';
 import { buildTimeStrip } from './contact-sheet.js';
-import { beatsReport } from './beats.js';
+import { beatsReport, musicVideoReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
 import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -84,11 +84,12 @@ const outPath = input => {
 
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'cast_sheet'];
+  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
   if (mode === 'sync') return syncTakes(input);
+  if (mode === 'music_video') return musicVideoReport(input);
   if (mode === 'beats') return beatsReport(input);
   if (mode === 'cast_sheet') return buildCastSheet(input);
 

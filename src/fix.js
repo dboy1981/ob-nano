@@ -55,6 +55,14 @@ export async function fixClip(input = {}) {
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
   const appliedOps = [];
+  const range = input.dubRange;
+  if (range !== undefined) {
+    need(input.lipSync === true && input.dub && !input.splice && !input.trim && !input.cuts && !input.speed &&
+      !input.dubFit && !input.autoTrim && !input.audioShift && !input.zoomEnd && !input.colorRef,
+      'dubRange 仅用于 lipSync=true + dub，不能同时应用其他修复');
+    need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) &&
+      range[0] >= 0 && range[1] - range[0] >= 0.5 && range[1] - range[0] <= 30, 'dubRange 须为歌曲中的 [起点秒, 终点秒]，长度 0.5–30 秒');
+  }
 
   // Mode A: Cross-take splice (combines segments across takes, optionally keeping audioMaster track).
   if (Array.isArray(input.splice) && input.splice.length > 0) {
@@ -157,6 +165,24 @@ export async function fixClip(input = {}) {
     try {
       await withTempDir('lipsync_bridge', async dir => {
         let audioIn = dubPath;
+        if (range) {
+          const length = range[1] - range[0];
+          const track = await probeMedia(dubPath);
+          need(track.audio && track.audio.duration + 0.001 >= range[1], 'dubRange 超出人声轨');
+          need(dur + 0.001 >= length, '视频比歌唱选段短，请补足画面');
+          audioIn = path.join(dir, 'vocal.wav');
+          const videoIn = path.join(dir, 'take.mp4');
+          const painted = path.join(dir, 'sung.mp4');
+          await runFfmpeg(['-nostdin', '-v', 'error', '-i', dubPath, '-ss', String(range[0]), '-t', String(length),
+            '-map', '0:a:0', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', audioIn], { step: 'singing_vocal' });
+          await runFfmpegWithCodecFallback(codec => ['-nostdin', '-v', 'error', '-y', '-i', src, '-t', String(length),
+            '-map', '0:v:0', '-an', ...codec, videoIn], { step: 'singing_take', hwAccel: input.hwAccel });
+          await runLipSyncBridge(bridge, { src: videoIn, dub: audioIn, out: painted });
+          // A bridge may return silent video or alter the audio. Restore the exact vocal cue for QC.
+          await runFfmpeg(['-nostdin', '-v', 'error', '-i', painted, '-i', audioIn, '-map', '0:v:0', '-map', '1:a:0',
+            '-t', String(length), '-c:v', 'copy', '-c:a', 'aac', tmp], { step: 'singing_mux' });
+          return;
+        }
         if (!audioIn) {
           need(info.audio, 'lipSync 模式需要 dub 配音文件，或源视频包含音轨');
           audioIn = path.join(dir, 'src_audio.wav');
@@ -164,12 +190,18 @@ export async function fixClip(input = {}) {
         }
         await runLipSyncBridge(bridge, { src, dub: audioIn, out: tmp });
       });
+      const outInfo = await probeMedia(tmp);
+      need(outInfo.video && outInfo.duration > 0, '对口型模型未返回有效视频');
+      if (range) {
+        const length = range[1] - range[0];
+        need(outInfo.audio && Math.abs(outInfo.audio.duration - length) < 0.08 &&
+          Math.abs(outInfo.video.duration - length) <= 1 / (outInfo.video.fps || 24) + 0.01, '对口型模型输出与选定歌声时长不符');
+      }
       commitTempOutput(tmp, out);
-      const outInfo = await probeMedia(out);
       return {
         out,
         duration: Number((outInfo.duration || 0).toFixed(3)),
-        appliedOps: ['lipsync_bridge'],
+        appliedOps: range ? ['dub_range', 'lipsync_bridge'] : ['lipsync_bridge'],
         verified: Boolean(outInfo.video && outInfo.duration > 0)
       };
     } catch (err) {

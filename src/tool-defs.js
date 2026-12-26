@@ -158,7 +158,7 @@ export const TOOLS = Object.freeze([
       type: 'object',
       properties: {
         budgetPath, detail, maxBytes, brief,
-        inputs: list('Files: [{path, id, expectedDuration, expectedLine, ref, hasPerson (if no ref), still (meant to hold), silent (nobody speaks)}], or [{shotsPath, castPath, takes, ids}] to match takes, refs, seams, lines', 'object'),
+        inputs: list('[{path,id,expectedDuration,expectedLine,ref,hasPerson,still,silent,danceBeats (shot seconds for motion + lip QC)}] or [{shotsPath,castPath,takes,ids}] for scripted QC', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
         contactSheetOut: str('JPEG of all but hard_fail clips'),
@@ -171,7 +171,7 @@ export const TOOLS = Object.freeze([
     outputSchema: reply({
       pending: bool('No verdicts yet: call again'),
       summary: obj('Number of files per verdict'),
-      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
+      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, dance, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged, unchecked (no transcript)'),
       faceCheck: obj('Faces compared, and why not'),
       missing: list('Shot ids without a file', 'string'),
@@ -185,33 +185,24 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_frame',
     title: 'Extract frames and analyse footage',
-    description: 'Extract still frames or audio from one media file, or analyse its shots, sync and beats.\n' +
-      'Modes that write files to out:\n' +
-      '- tail: last frame, e.g. to start the next shot\n' +
-      '- times: frames at given seconds\n' +
-      '- extract_audio: voice sample, mono 24 kHz, at most 12 s\n' +
-      '- slice_grid: split a grid image into panels\n' +
-      '- pair: src and compareSrc side by side\n' +
-      '- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n' +
-      '- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\n' +
-      'Modes that return data:\n' +
-      '- scenes: shot changes (optional sheet); strip: time bands to out (.jpg/.png)\n' +
-      '- similar: shots in compareSrc that look like src (contact sheet if out is set)\n' +
-      '- sync: time offset of compareSrc recordings, by sound\n' +
-      '- beats: music BPM and bars\n' +
-      'Existing output files are replaced; src never is. For fault checks or transcripts use ob_inspect; to change a clip use ob_fix.',
+    description: 'Extract or analyse footage. Files written to out are replaced, never src.\n' +
+      'tail: last frame. times: frames at seconds. extract_audio: 24 kHz mono, up to 12 s. slice_grid: panels. pair: side by side. seam: cut check or single window. ' +
+      'cast_sheet: ref and take grid from shots + cast. strip: time bands.\n' +
+      'scenes: shot changes. similar: matching shots in compareSrc. Both accept out for a sheet. sync: audio offsets. beats: BPM and bars. ' +
+      'music_video: song to shots.json with dance cues and timeline. For QC use ob_inspect, for repairs ob_fix.',
     inputSchema: {
       type: 'object',
       properties: {
         budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
+        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
         src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times/pair: [x, y, width, height] in source pixels', 'number'),
-        range: list('strip/scenes/extract_audio: [start, end] seconds', 'number'),
+        mv: obj('music_video: {beatsPerShot:4|8|16, performer, style}'),
+        range: list('music_video/strip/scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
         window: list('seam without compareSrc: [start, end] seconds of src', 'number'),
@@ -230,6 +221,7 @@ export const TOOLS = Object.freeze([
       scenes: any('scenes: start and end per shot'),
       matches: any('similar: src, at, from, to and score (0-1), best first'),
       results: any('sync: src, offset (s after the reference started), confidence, ok'),
+      shotCount: int('music_video: shots in out'),
       bpm: num('beats: tempo; altBpm is the half or double reading'),
       confidence: num('beats: below 0.5 is unreliable'),
       downbeats: any('beats: bar starts in seconds'),
@@ -259,6 +251,7 @@ export const TOOLS = Object.freeze([
         colorRef: str('Image or video to match in brightness'),
         audioShift: num('Shift audio by -5..5 s (+ delays it)'),
         dub: str('Local audio file to replace clip sound'),
+        dubRange: list('lipSync + dub: vocal [start,end] in song seconds, 0.5-30 s', 'number'),
         dubFit: bool('Align dub to speech/motion, tempo 0.88-1.15x (default true)'),
         lipSync: bool('Run the external OB_NANO_LIPSYNC_CMD bridge on src + dub'),
         hwAccel: oneOf(['auto', 'none', 'cpu'], 'auto (default) falls back to CPU; none and cpu force it')
