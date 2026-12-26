@@ -12,7 +12,8 @@ import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJso
 import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { captureHtmlBatch } from './html-motion.js';
-import { filmFindings, scanFilm } from './film-check.js';
+import { buildAlertContactSheet } from './contact-sheet.js';
+import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
@@ -1185,6 +1186,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
   }
   let decodeOk = true;
+  let filmAlerts = [];
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
@@ -1194,17 +1196,30 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         need(decodeOk, seen.decodeError); // never cache a broken file
         return seen;
       });
-      qcWarnings.push(...filmFindings(signals, {
+      const analyzed = analyzeFilm(signals, {
         clips: resolvedClips.map(c => ({
           start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio, ...c.traits,
           mute: c.audioMode === 'mute', dipIn: c.transitionIn?.type === 'dipblack' || c.transitionIn?.type === 'fadeblack'
         })),
         texts,
         expectsAudio: Boolean(bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub || (c.hasAudio && c.audioMode !== 'mute')))
-      }));
+      });
+      qcWarnings.push(...analyzed.warnings);
+      filmAlerts = analyzed.alerts;
     } catch (err) {
       qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
     }
+  }
+  let verifySheet = null;
+  if (outSpec.verifySheet && filmAlerts.length && finalInfo.video && decodeOk) {
+    const sheetTarget = typeof outSpec.verifySheet === 'string'
+      ? resolveSafePath(outSpec.verifySheet, { cwd: projectDir })
+      : resolveSafePath(`${outPath.slice(0, outPath.length - path.extname(outPath).length)}.alerts.jpg`, { cwd: projectDir });
+    assertDistinctOutput(sheetTarget, [outPath, ...resolvedClips.map(c => c.absSrc)]);
+    verifySheet = await buildAlertContactSheet(outPath, filmAlerts, sheetTarget, {
+      width: finalInfo.video.width || width,
+      height: finalInfo.video.height || height
+    });
   }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
   qcWarnings.push(...unresolvedTakeWarnings(pieces));
@@ -1216,6 +1231,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     outputPath: outPath,
     srtPath,
     nlePath,
+    ...(verifySheet ? { verifySheet } : {}),
     duration: Number((finalInfo.duration || 0).toFixed(3)),
     res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
     fps: finalInfo.video?.fps ?? fps,

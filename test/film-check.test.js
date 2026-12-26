@@ -134,17 +134,18 @@ test('标准 MCP：渲染后复查成片，指出秒数和段号；没问题不�
     clip(file('a.mp4'), { vf: DARK }), clip(file('b.mp4'), { vf: BRIGHT }),
     clip(file('black.mp4'), { vf: blackAt(1, 2) }), clip(file('gap.mp4'), { d: 5, af: "volume=0:enable='between(t,1,4)'" })
   ]);
-  const render = (name, clips) => {
+  const render = (name, clips, extraOut = {}) => {
     const timelinePath = file(`${name}.json`);
-    fs.writeFileSync(timelinePath, JSON.stringify({ output: { path: `${name}.mp4`, resolution: '540p', aspect: '9:16', hwAccel: 'cpu' }, subtitles: { mode: 'none' }, clips }));
+    fs.writeFileSync(timelinePath, JSON.stringify({ output: { path: `${name}.mp4`, resolution: '540p', aspect: '9:16', hwAccel: 'cpu', ...extraOut }, subtitles: { mode: 'none' }, clips }));
     return rpc('ob_render', { timelinePath, finish: true });
   };
-  const good = render('good', [{ src: 'a.mp4' }, { src: 'b.mp4' }]);
-  assert.deepEqual([good.verified, good.qcWarnings], [true, []]);
+  const good = render('good', [{ src: 'a.mp4' }, { src: 'b.mp4' }], { verifySheet: true });
+  assert.deepEqual([good.verified, good.qcWarnings, good.verifySheet], [true, [], undefined]);
 
   const clips = [{ src: 'a.mp4' }, { src: 'black.mp4' }, { src: 'gap.mp4' }];
   const bad = render('bad', clips);
   assert.equal(bad.ok, true, '只提醒，不挡交付');
+  assert.equal(bad.verifySheet, undefined, '未开启 verifySheet 不额外出图');
   assert.equal(bad.qcWarnings.length, 2, JSON.stringify(bad.qcWarnings));
   assert.match(bad.qcWarnings[0], /黑场：4\.\d–5\.\d 秒（第 2 段）/);
   assert.match(bad.qcWarnings[1], /没有声音：7\.\d–10\.\d 秒（第 3 段）/);
@@ -152,6 +153,16 @@ test('标准 MCP：渲染后复查成片，指出秒数和段号；没问题不�
   const before = reports();
   assert.deepEqual(render('bad', clips).qcWarnings, bad.qcWarnings);
   assert.equal(reports(), before);
+
+  // With verifySheet: true (or custom path), post-flight alerts produce one labelled JPEG contact sheet.
+  const withSheet = render('bad-sheet', clips, { verifySheet: true });
+  assert.equal(withSheet.verifySheet, file('bad-sheet.alerts.jpg'));
+  assert.ok(fs.existsSync(withSheet.verifySheet));
+  const sheetInfo = await probeMedia(withSheet.verifySheet);
+  assert.ok(sheetInfo.video.width > 100 && sheetInfo.video.height > 100);
+  const customSheet = render('bad-custom', clips, { verifySheet: 'alerts/check.jpg' });
+  assert.equal(customSheet.verifySheet, file(path.join('alerts', 'check.jpg')));
+  assert.ok(fs.existsSync(customSheet.verifySheet));
 });
 
 test('标准 MCP：前后对比能放大同一区域，并指出没有生效的修改', async t => {

@@ -1,6 +1,7 @@
 // One review picture for a whole batch: labelled frames of every clip side by side. Its size stays within what
 // chat models accept (Claude refuses more than 8000 px on a side) and see without shrinking it much.
 import fs from 'node:fs';
+import path from 'node:path';
 import { mapConcurrent, runFfmpeg } from './ffmpeg.js';
 import { commitTempOutput, tempOutputSibling } from './security.js';
 
@@ -125,6 +126,60 @@ export async function buildContactSheet(items, outPath, { framesPerClip = 4, til
   try {
     await runFfmpeg(['-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', `${sheet.width}x${sheet.height}`, '-i', '-',
       '-vf', 'format=yuvj420p', '-frames:v', '1', '-q:v', '4', tmpOut], { step: 'sheet_encode', timeoutMs: 45_000, input: canvas });
+    commitTempOutput(tmpOut, outPath);
+    return outPath;
+  } catch (err) {
+    fs.rmSync(tmpOut, { force: true });
+    throw err;
+  }
+}
+
+// Single contact sheet of post-flight alert timestamps from one finished video (up to 12 tiles).
+export async function buildAlertContactSheet(videoPath, alerts, outPath, { width = 1080, height = 1920, tileWidth = 320 } = {}) {
+  const list = Array.isArray(alerts) ? alerts.filter(a => Number.isFinite(a?.at) && a.at >= 0).slice(0, 12) : [];
+  if (!list.length) return null;
+  const aspect = Math.max(0.2, Math.min(5, (Number(width) || 1080) / Math.max(1, Number(height) || 1920)));
+  const sheet = planSheet({
+    clips: list.length,
+    tiles: 1,
+    aspect,
+    tileWidth: Math.max(64, Math.min(1280, Number(tileWidth) || 320))
+  });
+  const canvas = Buffer.alloc(sheet.width * sheet.height * 3, Buffer.from(BACKGROUND));
+
+  const jobs = list.map((alert, i) => {
+    const left = CLIP_GAP + (i % sheet.perRow) * sheet.clipWidth;
+    const top = CLIP_GAP + Math.floor(i / sheet.perRow) * sheet.rowHeight;
+    const tag = String(alert.label || 'ALERT').toUpperCase().replace(/[^A-Z0-9._#-]/g, '');
+    const text = `${tag || 'ALERT'} ${alert.at.toFixed(1)}S`;
+    const dot = Math.max(1, Math.min(sheet.dot, Math.floor(sheet.w / (text.length * 4))));
+    return {
+      file: videoPath,
+      at: alert.at,
+      label: drawable(text) ? text : `${alert.at.toFixed(1)}S`,
+      dot,
+      x: left,
+      y: top,
+      colour: LABEL_COLOUR.review
+    };
+  });
+
+  const drawn = await mapConcurrent(jobs, PARALLEL, async job => {
+    const rgb = await grab(job, sheet);
+    if (!rgb) return false;
+    drawText(canvas, sheet.width, job);
+    for (let row = 0; row < sheet.h; row++) {
+      rgb.copy(canvas, ((job.y + sheet.dot * 7 + row) * sheet.width + job.x) * 3, row * sheet.w * 3, (row + 1) * sheet.w * 3);
+    }
+    return true;
+  });
+  if (!drawn.some(Boolean)) return null;
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  const tmpOut = tempOutputSibling(outPath, '.jpg');
+  try {
+    await runFfmpeg(['-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgb24', '-video_size', `${sheet.width}x${sheet.height}`, '-i', '-',
+      '-vf', 'format=yuvj420p', '-frames:v', '1', '-q:v', '4', tmpOut], { step: 'alert_sheet_encode', timeoutMs: 45_000, input: canvas });
     commitTempOutput(tmpOut, outPath);
     return outPath;
   } catch (err) {
