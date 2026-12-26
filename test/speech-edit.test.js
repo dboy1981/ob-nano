@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { fileFingerprint } from '../src/cache.js';
+import { findRetakes } from '../src/cut-review.js';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
 import { remapDriftedSegments, snapWordsToSpeech, transcriptCues } from '../src/transcribe.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(ROOT, 'bin', 'ob-nano.js');
 
 const w = (s, e, word, g = 0) => ({ s, e, w: word, p: 0.9, g });
 
@@ -150,4 +157,115 @@ test('人声增强：停顿里的底噪明显降低，说话段保留', async t 
   }
   assert.ok(results.true.pause < results.false.pause - 4, JSON.stringify(results));
   assert.ok(Math.abs(results.true.speech - results.false.speech) < 3, JSON.stringify(results));
+});
+
+test('findRetakes：识别 Whisper 并成一句的重说（逗号、无停顿、三遍、句尾重起与英文），不误伤排比句', () => {
+  const seg = words => ({ start: words[0].s, end: words.at(-1).e, words });
+
+  // 1) Comma-separated false start + retake merged into one Whisper segment.
+  const comma = findRetakes([seg([
+    w(0.5, 0.9, '大家好，'),
+    w(1.0, 1.3, '今天'), w(1.3, 1.6, '我们'), w(1.6, 1.9, '来讲，'),
+    w(2.0, 2.3, '今天'), w(2.3, 2.6, '我们'), w(2.6, 2.9, '来讲'), w(2.9, 3.3, '剪辑。')
+  ])], { speech: [[0.5, 3.3]] });
+  assert.equal(comma.length, 1);
+  assert.equal(comma[0].raw, '今天我们来讲，');
+  assert.ok(comma[0].from >= 0.94 && comma[0].to <= 2.0, `keeps 大家好: ${JSON.stringify(comma[0])}`);
+
+  // 2) Zero-pause, no-punctuation restart inside one segment.
+  const seamless = findRetakes([seg([
+    w(1.0, 1.3, '今天'), w(1.3, 1.6, '我们'), w(1.6, 1.9, '来讲'),
+    w(1.95, 2.25, '今天'), w(2.25, 2.55, '我们'), w(2.55, 2.85, '来讲'), w(2.85, 3.3, '剪辑。')
+  ])], { speech: [[1.0, 3.3]] });
+  assert.equal(seamless.length, 1);
+  assert.equal(seamless[0].raw, '今天我们来讲');
+
+  // 3) Pause-separated restart merged into one segment without punctuation.
+  const paused = findRetakes([seg([
+    w(1.0, 1.4, '今天'), w(1.4, 1.8, '我们'), w(1.8, 2.2, '来讲'),
+    w(2.8, 3.2, '今天'), w(3.2, 3.6, '我们'), w(3.6, 4.0, '来讲'), w(4.0, 4.4, '剪辑')
+  ])], { speech: [[1.0, 2.2], [2.8, 4.4]] });
+  assert.equal(paused.length, 1);
+  assert.ok(Math.abs(paused[0].to - 2.68) < 0.02, JSON.stringify(paused[0]));
+
+  // 4) Trailing false-start clause after a comma across two segments keeps opening clause intact.
+  const trailing = findRetakes([
+    seg([w(0.5, 0.9, '大家好，'), w(1.0, 1.4, '今天'), w(1.4, 1.8, '我们'), w(1.8, 2.2, '来讲')]),
+    seg([w(2.8, 3.2, '今天'), w(3.2, 3.6, '我们'), w(3.6, 4.0, '来讲'), w(4.0, 4.4, '剪辑。')])
+  ], { speech: [[0.5, 2.2], [2.8, 4.4]] });
+  assert.equal(trailing.length, 1);
+  assert.equal(trailing[0].raw, '今天我们来讲');
+  assert.ok(trailing[0].from >= 0.94, `does not eat 大家好: ${JSON.stringify(trailing[0])}`);
+
+  // 5) Triple-take merged into one segment peels both false starts.
+  const triple = findRetakes([seg([
+    w(0.2, 0.5, '今天'), w(0.5, 0.8, '我们，'),
+    w(1.0, 1.3, '今天'), w(1.3, 1.6, '我们'), w(1.6, 1.9, '来讲，'),
+    w(2.1, 2.4, '今天'), w(2.4, 2.7, '我们'), w(2.7, 3.0, '来讲'), w(3.0, 3.4, '剪辑。')
+  ])], { speech: [[0.2, 3.4]] });
+  assert.equal(triple.length, 2);
+  assert.deepEqual(triple.map(r => r.raw), ['今天我们，', '今天我们来讲，']);
+
+  // 6) English merged false start.
+  const en = findRetakes([seg([
+    w(0.2, 0.5, 'Today'), w(0.5, 0.7, 'we'), w(0.7, 0.9, 'are'), w(0.9, 1.2, 'going'),
+    w(1.3, 1.6, 'Today'), w(1.6, 1.8, 'we'), w(1.8, 2.0, 'are'), w(2.0, 2.3, 'going'), w(2.3, 2.5, 'to'), w(2.5, 2.9, 'edit.')
+  ])], { speech: [[0.2, 2.9]] });
+  assert.equal(en.length, 1);
+
+  // 7) Normal parallel/rhetorical sentences and short exclamations are never flagged.
+  for (const words of [
+    [w(0.2, 0.6, '不是'), w(0.6, 1.0, '你不行，'), w(1.1, 1.5, '不是'), w(1.5, 1.9, '我不行，'), w(2.0, 2.6, '是时间不行。')],
+    [w(0.2, 0.6, '我要'), w(0.6, 1.0, '努力'), w(1.0, 1.4, '工作，'), w(1.5, 1.9, '我要'), w(1.9, 2.3, '努力'), w(2.3, 2.7, '学习。')],
+    [w(0.2, 0.6, '今天'), w(0.6, 1.0, '我们'), w(1.0, 1.4, '来讲'), w(1.4, 1.9, '第一点，'), w(2.0, 2.4, '今天'), w(2.4, 2.8, '我们'), w(2.8, 3.2, '来讲'), w(3.2, 3.7, '第二点。')],
+    [w(0.2, 0.5, '快跑'), w(0.55, 0.85, '快跑，'), w(0.9, 1.4, '来不及了。')]
+  ]) {
+    assert.deepEqual(findRetakes([seg(words)], { speech: [[0.2, 4.0]] }), [], words.map(x => x.w).join(''));
+  }
+});
+
+test('标准 MCP stdio：Whisper 并成一句的重说可被审片查出并通过 suggestedOps 一次删净', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-merged-retake-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const take = path.join(dir, 'merged.mp4');
+  await makeTake(take, 5, [[0.4, 4.4]]);
+  cacheTranscript(take, [[
+    [0.4, 0.9, '大家好，'],
+    [1.0, 1.4, '今天'], [1.4, 1.8, '我们'], [1.8, 2.2, '来讲，'],
+    [2.3, 2.7, '今天'], [2.7, 3.1, '我们'], [3.1, 3.5, '来讲'], [3.5, 4.2, '剪辑。']
+  ]]);
+  const tlPath = path.join(dir, 'timeline.json');
+  fs.writeFileSync(tlPath, JSON.stringify({ output: { path: 'out.mp4', aspect: '9:16', resolution: '720p' }, clips: [{ src: 'merged.mp4' }] }));
+
+  const child = spawn(process.execPath, ['--no-warnings', BIN, 'mcp'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => child.kill());
+  const pending = new Map();
+  createInterface({ input: child.stdout }).on('line', line => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    pending.get(msg.id)?.(msg);
+    pending.delete(msg.id);
+  });
+  let seq = 0;
+  const req = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => reject(new Error(`${method} 超时`)), 30_000);
+    pending.set(id, msg => { clearTimeout(timer); resolve(msg); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const call = async (name, args) => (await req('tools/call', { name, arguments: args })).result.structuredContent;
+
+  await req('initialize', { protocolVersion: '2025-06-18' });
+  const before = await call('ob_compile', { timelinePath: tlPath });
+  assert.ok(before.issues.some(i => i.code === 'RETAKE' && /今天我们来讲/.test(i.msg)), JSON.stringify(before.issues));
+  assert.ok(before.suggestedOps.length > 0);
+
+  await call('ob_render', { timelinePath: tlPath, ops: before.suggestedOps });
+  const after = await call('ob_compile', { timelinePath: tlPath });
+  assert.equal(after.score, 100, JSON.stringify(after.issues));
+  assert.equal(after.issues.filter(i => i.severity !== 'info').length, 0);
+  const finalText = after.script.map(s => s.text).join('');
+  assert.match(finalText, /大家好/);
+  assert.match(finalText, /今天我们来讲剪辑/);
+  assert.equal(finalText.split('今天我们来讲').length - 1, 1, `重说应只剩一遍：${finalText}`);
 });
