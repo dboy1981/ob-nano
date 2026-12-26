@@ -5,7 +5,8 @@ import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
 import { fft } from './dsp.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
-import { need, resolveSafePath } from './security.js';
+import { planMusicVideo } from './music-video.js';
+import { assertDistinctOutput, atomicWriteFile, need, resolveSafePath } from './security.js';
 
 const SR = 22050;
 const WIN = 1024;
@@ -303,4 +304,36 @@ export async function beatsReport(input) {
     downbeats: a.downbeats.slice(0, 160),
     sections: a.sections.slice(0, 40)
   };
+}
+
+// Write a compile-ready storyboard, not a truncated beat report. Only the small
+// receipt goes through the model. Paths in the edit template are board-relative.
+export async function musicVideoReport(input) {
+  const src = resolveSafePath(input.src, { mustExist: true });
+  const out = resolveSafePath(input.out);
+  assertDistinctOutput(out, [src]);
+  need(path.extname(out).toLowerCase() === '.json', 'music_video 需要 .json 分镜输出');
+  const opts = input.mv ?? {};
+  need(typeof opts === 'object' && !Array.isArray(opts), 'mv 须为对象');
+  const { beatsPerShot = 8, performer = '主唱', style = '' } = opts;
+  need([4, 8, 16].includes(beatsPerShot), 'beatsPerShot 须为 4、8 或 16');
+  need(typeof performer === 'string' && performer.trim() && performer.length <= 80 && typeof style === 'string' && style.length <= 500, '请提供简短的 performer 和 style');
+  const info = await probeMedia(src);
+  need(info.audio, 'music_video 需要音轨');
+  const grid = await analyzeBeats(src);
+  const range = input.range ?? [0, grid.duration];
+  need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) &&
+    range[0] >= 0 && range[1] <= grid.duration && range[1] - range[0] >= 1, 'range 须在已分析音频内，至少 1 秒，最长分析前 600 秒');
+  need(input.range || info.duration <= grid.duration + 0.25, '音频超过 600 秒，请指定前 600 秒内的 range 或先截取选段');
+  const board = planMusicVideo(grid, { range, beatsPerShot, performer: performer.trim(), style });
+  need(board.shots.length <= 200, '超过 200 镜，请缩短 range 或增加 beatsPerShot');
+  const warnings = [];
+  if (grid.confidence < 0.5 || board.shots.some(s => s.danceBeats.length < 2)) warnings.push('节拍不足或置信度低，请试听并校正动作点');
+  board.timeline = {
+    output: { path: 'mv.mp4', aspect: board.aspect, resolution: '1080p', fps: 30 },
+    clips: board.shots.map(s => ({ src: path.join('takes', s.id + '.mp4'), trim: [0, s.duration], audio: { mode: 'mute' } })),
+    audio: { bgm: { src: path.relative(path.dirname(out), src), from: range[0], volume: 1, ducking: false, fadeOut: 0 } }
+  };
+  atomicWriteFile(out, JSON.stringify(board, null, 2) + '\n');
+  return { ok: true, mode: 'music_video', out, shotCount: board.shots.length, bpm: grid.bpm, confidence: grid.confidence, warnings };
 }

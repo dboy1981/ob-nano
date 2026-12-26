@@ -143,6 +143,7 @@ export function expandShotInputs(args) {
         path: file,
         fromShots: true,
         expectedDuration: shot.duration,
+        ...(shot.danceBeats !== undefined ? { danceBeats: shot.danceBeats } : {}),
         ...(line ? { expectedLine: line } : {}),
         ...(hasSmallFace(shot) ? { smallFace: true } : {}),
         ...(Array.isArray(shot.characters) && shot.characters.some(Boolean) ? { hasPerson: true } : {}),

@@ -5,6 +5,7 @@ import { throwIfCancelled } from './cancel.js';
 import { buildContactSheet } from './contact-sheet.js';
 import { mapConcurrent, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
+import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
@@ -278,7 +279,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 }
 
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
-export const REVIEW_CODES = new Set(['LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
+export const REVIEW_CODES = new Set(['DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
   'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
@@ -323,7 +324,7 @@ export function takeTraits(item, info) {
   return {
     titleCard,
     still: Boolean(titleCard || item.still || info.synth || known?.still),
-    silent: Boolean(item.full ? !item.expectedLine : item.silent || known?.silent)
+    silent: Boolean(item.full ? !item.expectedLine && !item.danceBeats : item.silent || known?.silent)
   };
 }
 
@@ -511,10 +512,32 @@ async function inspectOne(item, input) {
     : { identity: null, issues: [] };
   issues.push(...idCheck.issues);
 
-  const lsCheck = usable && info.audio && (item.expectedLine || input.lipSync === true)
+  let dance;
+  if (usable && item.danceBeats) {
+    try {
+      dance = await cachedJson(path.dirname(item.absPath), 'analysis', {
+        kind: 'dance', v: 1, file: fileFingerprint(item.absPath), beats: item.danceBeats
+      }, async () => {
+        const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-i', item.absPath, '-t', '30',
+          '-map', '0:v:0', '-an', '-vf', 'fps=25,scale=48:48,format=gray', '-f', 'rawvideo', '-'], { step: 'dance_motion' });
+        return danceMotion(stdout, item.danceBeats);
+      });
+      if (dance.rhythm === 'review') issues.push({ code: 'DANCE_OFF_BEAT', msg: '明显动作较少落在拍点附近，请结合切镜和切分节奏复核' });
+      if (dance.reviewAt.length) issues.push({ code: 'DANCE_JUMP', msg: '局部动作突变，请逐帧复核手脚、遮挡和切镜', at: dance.reviewAt });
+      if (dance.rhythm === 'uncertain') issues.push({ code: 'CHECK_INCOMPLETE', msg: '有效拍点或动作峰不足，请人工复核节奏' });
+      if (item.danceBeats.at(-1) >= signals.duration) issues.push({ code: 'DURATION_DRIFT', msg: '镜头未覆盖计划拍点' });
+    } catch {
+      throwIfCancelled();
+      issues.push({ code: 'CHECK_INCOMPLETE', msg: '无法分析舞蹈动作，请人工复核' });
+    }
+  }
+  const lsCheck = usable && info.audio && (item.expectedLine || input.lipSync === true || (item.danceBeats && input.lipSync !== false))
     ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace, size: info.video })
     : { lipSync: null, issues: [] };
   issues.push(...lsCheck.issues);
+  if (usable && item.danceBeats && input.lipSync !== false && !lsCheck.lipSync?.speechSpan) {
+    issues.push({ code: 'CHECK_INCOMPLETE', msg: '缺少可用的歌唱口型检测结果，请用带人声的镜头复查' });
+  }
   if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
     suggestedFix = { op: 'audio_shift', audioShift: lsCheck.lipSync.suggestedAudioShift };
   }
@@ -547,6 +570,7 @@ async function inspectOne(item, input) {
     lufs: signals.lufs,
     maxLumaJump: signals.maxLumaJump,
     ...(idCheck.identity ? { identity: idCheck.identity } : {}),
+    ...(dance ? { dance } : {}),
     ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
     ...asrFields(asr),
     ...(lineMatch != null ? { lineMatch } : {}),
@@ -567,7 +591,13 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
   const resolvedInputs = rawInputs.map((entry, idx) => {
     const item = typeof entry === 'string' ? { path: entry } : entry;
     need(item && typeof item.path === 'string', `inputs[${idx}] 须为文件路径或 {"path":"takes/s1.mp4"}`);
+    if (item.danceBeats !== undefined) {
+      const b = item.danceBeats;
+      need(Array.isArray(b) && b.length <= 128 && b.every((t, i) => Number.isFinite(t) &&
+        t >= 0 && t < 30 && (!i || t > b[i - 1])), 'danceBeats 须为镜内递增拍点（0–30 秒，最多 128 拍）');
+    }
     return {
+      danceBeats: item.danceBeats,
       id: String(item.id || `item_${idx + 1}`),
       rawPath: item.path,
       absPath: resolveSafePath(item.path, { mustExist: true }),
@@ -577,7 +607,7 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
       titleCard: item.titleCard === true,
       still: item.still === true,
       silent: item.silent === true,
-      hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine),
+      hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine || item.danceBeats),
       fromShots: item.fromShots === true,
       full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
