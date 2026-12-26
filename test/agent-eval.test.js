@@ -22,6 +22,8 @@ const output = { path: 'final.mp4', aspect: '9:16', resolution: '540p' };
 
 // What a good agent would do.
 const SOLVED = {
+  'focus-export': () => ({ timeline: { output: { ...output, maxMB: 0.25 },
+    clips: [{ src: 'wide.mp4', fit: 'cover', focus: { x: 0.2, y: 0.5 } }] } }),
   'talking-head': ({ spans }) => ({ timeline: { output, clips: [0, 1, 3, 4].map(i => ({ src: 'take.mp4', trim: spans[i], dialogue: `第 ${i} 句` })), subtitles: { mode: 'burn_in' } } }),
   'short-drama': () => ({ timeline: { output, clips: Array.from({ length: 10 }, (_, i) => ({ src: `takes/s${i + 1}.mp4`, trim: [0, 2], dialogue: '' })) } }),
   'bad-takes': () => ({ timeline: { output, clips: [1, 3, 4, 6, 8].map(i => ({ src: `takes/s${i}.mp4`, dialogue: '' })) }, files: { 'retake.json': ['s2', 's5', 's7'] } }),
@@ -36,7 +38,7 @@ test('Agent 任务集：没做时不合格，用工具做完后合格，原素�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 任务 '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const jobs = await prepare(root, { size: 180, speak });
-  assert.equal(jobs.length, 9);
+  assert.equal(jobs.length, 10);
   assert.match(jobs.find(j => j.id === 'resume').prompt, /handoff-/);
   assert.ok((await score(root)).every(r => !r.passed && r.failures.length), '没做的任务不能合格');
 

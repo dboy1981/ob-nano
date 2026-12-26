@@ -94,7 +94,7 @@ test('口播粗剪：语气词、重说、口吃、长停顿一次修干净，�
   assert.deepEqual(r.issues.map(i => i.code).sort(), ['FILLER', 'LONG_PAUSE', 'RETAKE', 'STUTTER']);
   assert.match(r.issues.find(i => i.code === 'RETAKE').msg, /今天我们来讲/);
   assert.equal(r.script.length, 5);
-  assert.deepEqual(r.script[2], { at: 2.8, end: 4.4, clip: 1, text: '今天我们来讲剪辑，' });
+  assert.deepEqual(r.script[2], { id: 3, duration: 1.6, at: 2.8, end: 4.4, clip: 1, text: '今天我们来讲剪辑，' });
   // Filler + false start + the silence between them collapse into a new in-point before the retake.
   assert.deepEqual(r.suggestedOps, [
     { op: 'cut', start: 6.65, end: 8.35 },

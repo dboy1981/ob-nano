@@ -15,6 +15,9 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
     ['./appearance-shift', 'src/appearance-shift.js'],
+    ['./sentence-edit', 'src/sentence-edit.js'],
+    ['./framing', 'src/framing.js'],
+    ['./delivery', 'src/delivery.js'],
     ['./stillness', 'src/stillness.js'],
     ['./pptx', 'src/pptx.js']
   ];
@@ -98,4 +101,16 @@ test('lipsync-core pure helpers support custom fixHint and buffer envelope decod
   const unsure = lipsyncCore.evaluateLipSyncEnvelopes(voice, face, { fixHint: 'localRepair' });
   assert.equal(unsure.lipSync.suggestedAudioShift, undefined);
   assert.match(unsure.issues.find(i => i.code === 'AV_OFFSET').msg, /不确定.*localRepair audioShift/);
+});
+
+test('auto framing holds the crop in its safe area, follows a move and falls back for lost faces', async () => {
+  const { followFace } = await import('../src/framing.js');
+  const a = [0.15, 0.2, 0.1, 0.2];
+  const track = boxes => followFace(boxes, 16 / 9, 9 / 16, x => 3 * x);
+  const { points } = track([a, [0.16, 0.2, 0.1, 0.2], [0.7, 0.2, 0.1, 0.2]]);
+  assert.deepEqual(points.map(p => p.at), [0.5, 1.5, 2.5]);
+  assert.equal(points[0].x, points[1].x);
+  assert.equal(points[2].x, 0.75);
+  assert.deepEqual(track([a, null, a]), { samples: 3, missed: [1.5], points: [] });
+  assert.equal(track([[0, 0, 0.5, 0.3]]).points.length, 0);
 });

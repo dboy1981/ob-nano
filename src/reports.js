@@ -5,7 +5,7 @@ import { hashKey, writeJsonCache } from './cache.js';
 import { detectSecrets, need, readJsonFile, resolveSafePath, samePath } from './security.js';
 
 const SECTIONS = new Set(['compiled', 'waves', 'errors', 'warnings', 'items', 'issues', 'script',
-  'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks', 'delta', 'scenes', 'cuts', 'matches', 'frames', 'panels']);
+  'framing', 'deliveryChecks', 'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks', 'delta', 'scenes', 'cuts', 'matches', 'frames', 'panels']);
 const MAX_BYTES = 32 * 1024 * 1024;
 
 function reportDir(base, create) {
@@ -52,7 +52,7 @@ export function readReport({ reportPath, section, id, offset = 0, limit = 1 }) {
     'offset 须为非负整数，limit 须为 1–24');
   const data = readSnapshot(reportPath);
   need(Array.isArray(data?.[section]), '报告中无此列表');
-  const rows = id === undefined ? data[section] : data[section].filter(row => row?.id === id);
+  const rows = id === undefined ? data[section] : data[section].filter(row => row?.id === id || (section === 'script' && String(row?.id) === id));
   const items = rows.slice(offset, offset + limit);
   return { section, total: rows.length, offset, items, more: offset + items.length < rows.length };
 }
@@ -95,16 +95,17 @@ function summarize(data, tool) {
   }
   if (data.mode === 'cut_review') {
     const { mode, score, duration, clipCount, counts, suggestedOps, transcriptsMissing } = data;
-    return { mode, score, duration, clipCount, counts, suggestedOps: suggestedOps.length, transcriptsMissing: transcriptsMissing?.length || 0 };
+    const { rev, scriptRev, speechCutSeconds, needsChoice, maxSeconds } = data;
+    return { mode, score, duration, clipCount, counts, rev, scriptRev, speechCutSeconds, needsChoice, maxSeconds, suggestedOps: suggestedOps.length, transcriptsMissing: transcriptsMissing?.length || 0 };
   }
   if (data.items) {
     const { contactSheet, summary, items, lineCheck, faceCheck, missing, picked } = data;
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
     return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(faceCheck && { faceCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
   }
-  const { clips, timeline, checks, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
+  const { clips, timeline, checks, deliveryChecks, framing, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
   const blockedClips = (checks || []).filter(check => check.blocked).map(check => check.clip);
-  return { ...rest, ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
+  return { ...rest, ...(framing && { framing: framing.length }), ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
     flaggedChecks: checks.filter(check => check.issues.length > 0).length }), ...(blockedClips.length > 1 && { blockedClips }),
     ...(suggestedOps && { suggestedOps: suggestedOps.length }),
     ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };

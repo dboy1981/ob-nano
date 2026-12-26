@@ -24,6 +24,9 @@
     "./identity-core": "./src/identity-core.js",
     "./lipsync-core": "./src/lipsync-core.js",
     "./appearance-shift": "./src/appearance-shift.js",
+    "./sentence-edit": "./src/sentence-edit.js",
+    "./framing": "./src/framing.js",
+    "./delivery": "./src/delivery.js",
     "./stillness": "./src/stillness.js",
     "./html-motion": "./src/html-motion.js",
     "./pptx": "./src/pptx.js"

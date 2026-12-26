@@ -117,6 +117,7 @@ export function saveHandoff(snapshot, summary) {
 }
 
 function nextStep(stage, summary) {
+  if (summary.needsChoice) return 'review_cut';
   if (summary.phase === 'review') return 'review_blocked_clip';
   if (summary.pending) return stage === 'inspection' ? 'continue_inspection' : 'continue_render';
   if (summary.ok === false) return 'review_errors';

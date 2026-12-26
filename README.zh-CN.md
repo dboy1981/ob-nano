@@ -43,6 +43,24 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
+## 口播选句、竖屏取景与交付验收
+
+标准 stdio MCP 和 `ob-nano call <工具名> -` 共用同一份 JSON。长素材可先调用 `ob_frame`，传入 `{"mode":"strip","src":"talk.mp4","out":"strip.png"}`，用带秒数的全片色带定位变化，再按时间抽帧核对。
+
+将以下内容保存为 `timeline.json`，再给 `ob_render` 传入 `{"timelinePath":"timeline.json"}`。
+
+```json
+{
+  "output": { "path": "short.mp4", "aspect": "9:16", "maxSeconds": 30, "maxMB": 20, "maxTruePeakDb": -1 },
+  "audio": { "loudnorm": -14 },
+  "clips": [{ "src": "talk.mp4", "fit": "cover", "focus": { "x": 0.25, "y": 0.5 } }]
+}
+```
+
+- 焦点相对原图定位。可传关键帧，单人口播也可选 `"auto"`。本地人脸检测不可用或取景不确定时会回退到 `blur`，保留完整画面。
+- 预计超时会停止正式渲染并返回 `needsChoice`。用配置好 Whisper 的 `ob_inspect` 转写，再用 `ob_compile` 复查时间线。将返回的 `rev` 传给 `ob_render` 的 `expect`，单独提交 `ops:[{"op":"keep_sentences","ids":[1,3],"scriptRev":"复查返回的值"}]`。选句只修改时间线，再调用一次渲染即可。
+- 成片限容按十进制 MB 计算，无法满足时保留原输出。用 `delivery.result` 和 `deliveryChecks` 查看规格是否达标。`verified` 仅反映轨道和解码状态。详见[时间线参考](skills/ob-nano-timeline/SKILL.md)。
+
 ## 长视频制作与精简回执
 
 `ob_compile`、`ob_inspect` 和 `ob_render` 支持 `detail:"summary"`。省略或传 `"full"` 得到完整回执；例外是从文件编译的长分镜：省略 `detail` 且结果超过 16 KB 时，`ob_compile` 自动改回摘要，`next` 写明明细怎么读（需要全部时传 `"full"`，设 `OB_AUTO_SUMMARY_BYTES=0` 可关闭）。优先传文件路径。摘要包含计数、异常位置或交付路径，明细保存在项目的 `.ob-cache/reports/`。按以下顺序传入工具参数。

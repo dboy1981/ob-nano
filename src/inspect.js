@@ -104,7 +104,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     '-map', '0:V:0', '-vf', vf, '-f', 'rawvideo', '-'];
   // Quiet pauses, then sound that is really gone; splitSilences tells them apart.
   if (info.audio) {
-    args.push('-map', '0:a:0', '-af', `silencedetect=n=-40dB:d=0.30,silencedetect=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet`, '-f', 'null', '-');
+    args.push('-map', '0:a:0', '-af', `silencedetect=n=-40dB:d=0.30,silencedetect=n=-60dB:d=${SOUND_GAP_SEC},ebur128=framelog=quiet${film ? ':peak=true' : ''}`, '-f', 'null', '-');
   }
   let decodeError = null;
   let stderr = '';
@@ -132,6 +132,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     if (Number.isFinite(val)) lufs = Math.round(val * 10) / 10;
   }
 
+  const peak = film ? /True peak:\s+Peak:\s*(-?[\d.]+)\s*dBFS/i.exec(stderr) : null;
   const luma = lumaChanges(samples);
 
   return {
@@ -145,6 +146,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     silenceIntervals: pauses,
     soundGaps: gaps,
     lufs,
+    ...(peak && { truePeakDb: Number(peak[1]) }),
     maxLumaJump: luma.maxJump,
     lumaJumps: luma.jumps,
     flicker: luma.flicker,

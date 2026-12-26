@@ -207,3 +207,195 @@ test('ob_render（stdio MCP）：视频叠加从 start 播放第一帧，在后�
     [10.05, isRed, 'window 2'], [10.8, isRed, 'first half'], [11.3, isGreen, 'second half'], [13.8, isGreen, 'second half'], [14.4, isBlue, 'ran out']
   ]);
 });
+
+async function overMcp(name, args) {
+  const r = await callOverStdio(name, args);
+  assert.ok(!r.isError, JSON.stringify(r));
+  return r.structuredContent ?? JSON.parse(r.content[0].text);
+}
+
+function fixture(dir, clip) {
+  const timelinePath = path.join(dir, '剪辑 #1.json');
+  const tl = { output: { path: 'out.mp4', aspect: '16:9', resolution: '540p', fps: 24, hwAccel: 'none' },
+    clips: [clip], subtitles: { mode: 'none' } };
+  const save = () => fs.writeFileSync(timelinePath, JSON.stringify(tl));
+  const render = (extra = {}) => {
+    save();
+    return overMcp('ob_render', { timelinePath, finish: true, ...extra });
+  };
+  save();
+  return { tl, timelinePath, save, render };
+}
+
+test('stdio MCP: motion start, original-image focus and same-size overlays invalidate the right pixels', async t => {
+  const dir = workspace(t);
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i',
+    'color=red:s=320x180:r=24:d=2,drawbox=x=160:y=0:w=160:h=180:t=fill:color=blue', '-c:v', 'libx264', path.join(dir, 'take.mp4')]);
+  const clip = { src: 'take.mp4', motion: { from: { zoom: 2, x: 0 }, to: { zoom: 2, x: 0.5 } } };
+  const { tl, render } = fixture(dir, clip);
+  const center = async (x = 480, y = 270, at = 0.5) => rgbAt((await render()).outputPath, at, x, y);
+  assert.ok(isRed(await center()));
+  assert.equal((await render()).segments.reused, 1);
+  clip.motion.from.x = 1;
+  assert.ok(isBlue(await center()));
+  delete clip.motion;
+  tl.output.aspect = '9:16';
+  clip.fit = 'cover';
+  clip.focus = { x: 0.1, y: 0.5 };
+  assert.ok(isRed(await center(420, 480)));
+  clip.focus = [{ at: 0, x: 0.1, y: 0.5 }, { at: 2, x: 0.9, y: 0.5 }];
+  assert.ok(isRed(await center(270, 480, 0.25)));
+  assert.ok(isBlue(await center(270, 480, 1.75)));
+  const logo = path.join(dir, '标志.bmp');
+  clip.overlays = [{ src: path.basename(logo) }];
+  const replace = async color => {
+    await image(logo, color);
+    fs.utimesSync(logo, 1700000000, 1700000000);
+    return fs.statSync(logo).size;
+  };
+  const size = await replace('red');
+  assert.ok(isRed(await center(270, 480)));
+  assert.equal(await replace('blue'), size);
+  assert.ok(isBlue(await center(270, 480)));
+  tl.output.path = 'cold.mp4';
+  assert.ok(isBlue(await center(270, 480)));
+});
+
+test('stdio MCP: delivery measures final audio, pages failures, caps bytes and protects the previous delivery', async t => {
+  const dir = workspace(t);
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=24:d=3',
+    '-f', 'lavfi', '-i', 'sine=f=440:d=3', '-c:v', 'libx264', '-c:a', 'aac', path.join(dir, 'take.mp4')]);
+  const { tl, timelinePath, render, save } = fixture(dir, { src: 'take.mp4' });
+  tl.audio = { loudnorm: -16 };
+  tl.output.maxTruePeakDb = -40;
+  const full = await render();
+  assert.equal(full.verified, true);
+  assert.deepEqual(full.delivery.failed, ['maxTruePeakDb']);
+  assert.equal(full.deliveryChecks.find(c => c.name === 'lufs').result, 'pass');
+  tl.output.maxMB = 0.17;
+  const small = await render({ detail: 'summary' });
+  assert.equal(small.compressed, true);
+  assert.ok(fs.statSync(small.outputPath).size <= 170000);
+  assert.equal(small.delivery.result, 'fail');
+  const page = await overMcp('ob_compile', { reportPath: small.reportPath, section: 'deliveryChecks', limit: 12 });
+  assert.equal(page.items[0].name, 'maxTruePeakDb');
+  assert.equal(page.items.find(c => c.name === 'maxBytes').result, 'pass');
+  const before = fs.readFileSync(small.outputPath);
+  tl.output.maxMB = 0.001;
+  save();
+  const refused = await callOverStdio('ob_render', { timelinePath, finish: true });
+  assert.equal(refused.isError, true);
+  assert.match(JSON.stringify(refused), /SIZE_LIMIT/);
+  assert.deepEqual(fs.readFileSync(small.outputPath), before);
+  assert.equal(fs.readdirSync(dir).some(n => n.includes('.tmp-')), false);
+  tl.output.maxMB = 1;
+  tl.clips[0].audio = { mode: 'mute' };
+  const silent = await render();
+  assert.ok(silent.delivery.unmeasured.includes('lufs'));
+});
+
+test('stdio MCP: numbered speech edit rejects changed words, respects locks and undo, writes nothing over duration', async t => {
+  const { fileFingerprint } = await import('../src/cache.js');
+  const dir = workspace(t);
+  const file = path.join(dir, 'talk.mp4');
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=24:d=5',
+    '-f', 'lavfi', '-i', 'sine=f=440:d=5', '-c:v', 'libx264', '-c:a', 'aac', file]);
+  const { tl, timelinePath, render, save } = fixture(dir, { src: 'talk.mp4' });
+  tl.output.maxSeconds = 2.5;
+  assert.equal((await render()).needsChoice, true);
+  assert.ok(!fs.existsSync(path.join(dir, 'out.mp4')));
+  const folder = path.join(dir, '.ob-cache', 'transcripts');
+  fs.mkdirSync(folder, { recursive: true });
+  const write = word => {
+    const words = [word, '乙。', '丙。'].map((w, i) => ({ w, s: 0.3 + 1.5 * i, e: 1.2 + 1.5 * i, p: 1 }));
+    fs.writeFileSync(path.join(folder, 'talk.mp4-test.json'), JSON.stringify({ file: fileFingerprint(file), v: 3,
+      language: 'zh', segments: [{ text: words.map(w => w.w).join(''), start: 0.3, end: 4.2, words }] }));
+  };
+  write('甲。');
+  const review = () => overMcp('ob_compile', { timelinePath });
+  const choose = r => ({ timelinePath, expect: r.rev, ops: [{ op: 'keep_sentences', scriptRev: r.scriptRev, ids: [1, 3] }] });
+  const first = await review();
+  assert.deepEqual(first.script.map(r => r.id), [1, 2, 3]);
+  assert.equal(first.needsChoice, true);
+  write('新。');
+  assert.equal((await callOverStdio('ob_render', choose(first))).isError, true);
+  tl.clips[0].locked = true;
+  save();
+  assert.equal((await callOverStdio('ob_render', choose(await review()))).isError, true);
+  delete tl.clips[0].locked;
+  save();
+  const before = fs.readFileSync(timelinePath, 'utf8');
+  const edited = await overMcp('ob_render', choose(await review()));
+  assert.equal(edited.keptSentences, 2);
+  assert.deepEqual((await review()).script.map(r => r.text), ['新。', '丙。']);
+  assert.ok((await overMcp('ob_render', { timelinePath, finish: true })).duration <= 2.5);
+  await overMcp('ob_render', { timelinePath, expect: edited.rev, ops: [{ op: 'undo' }] });
+  assert.equal(fs.readFileSync(timelinePath, 'utf8'), before);
+});
+
+test('stdio MCP and CLI: time strip follows source seconds, ambiguous auto framing preserves the picture', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const dir = workspace(t);
+  const src = path.join(dir, 'red blue.mp4');
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i',
+    'color=red:s=320x180:r=24:d=2,drawbox=color=blue:t=fill:enable=gte(t\\,1)', '-c:v', 'libx264', src]);
+  const args = { mode: 'strip', src, out: path.join(dir, '色带.png'), range: [0, 2] };
+  const strip = await overMcp('ob_frame', args);
+  assert.equal(strip.rows, 1);
+  assert.ok(isRed(await rgbAt(strip.out, 0, 200, 42)));
+  assert.ok(isBlue(await rgbAt(strip.out, 0, 900, 42)));
+  const cli = spawnSync(process.execPath, [BIN, 'call', 'ob_frame', '-'], { input: JSON.stringify(args), encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout), strip);
+  const { tl, render } = fixture(dir, { src: path.basename(src), focus: 'auto' });
+  tl.output.aspect = '9:16';
+  const out = await render();
+  assert.equal(out.framing[0].fit, 'blur');
+  assert.match(out.qcWarnings.join(' '), /blur/);
+});
+
+test('stdio MCP: head trim reuses source-aligned windows with no loss of frames', async t => {
+  const dir = workspace(t);
+  const clip = { src: 'long.mp4' };
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=160x90:r=12:d=40',
+    '-c:v', 'libx264', path.join(dir, clip.src)]);
+  const { tl, render } = fixture(dir, clip);
+  tl.output.fps = 12;
+  assert.equal((await render()).segments.total, 4);
+  clip.trim = [1, 40];
+  const out = await render();
+  assert.equal(out.segments.reused, 3);
+  assert.equal(await frameCount(out.outputPath), 39 * 12);
+});
+
+test('stdio MCP: flashes and tones agree across mixed-rate cuts and reveal a two-frame audio slip', async t => {
+  const dir = workspace(t);
+  for (const [i, rate] of [24, 30].entries()) {
+    await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i',
+      `color=gray:s=160x90:r=${rate}:d=2,drawbox=color=white:t=fill:enable=between(t\\,1\\,1.12)`,
+      '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*440*t)*between(t,1,1.12)':s=48000:d=2",
+      '-c:v', 'libx264', '-c:a', 'aac', path.join(dir, `sync${i}.mp4`)]);
+  }
+  const { tl, render } = fixture(dir, { src: 'sync0.mp4' });
+  tl.clips.push({ src: 'sync1.mp4' });
+  tl.audio = { loudnorm: false };
+  const { outputPath } = await render();
+  const capture = async args => (await runFfmpeg(['-v', 'error', '-i', outputPath, ...args, '-'])).stdout;
+  const luma = await capture(['-an', '-vf', 'scale=1:1,format=gray', '-f', 'rawvideo']);
+  const flashes = [...luma].flatMap((v, i) => v > 200 && luma[i - 1] <= 200 ? [i / 24] : []);
+  assert.deepEqual(flashes, [1, 3]);
+  async function offsets(delay) {
+    const audio = await capture(['-vn', '-af', `adelay=${delay}:all=1`, '-ac', '1', '-ar', '48000', '-f', 's16le']);
+    const onsets = [];
+    let last = -48000;
+    for (let i = 0; i < audio.length / 2; i++) {
+      if (Math.abs(audio.readInt16LE(i * 2)) < 2000) continue;
+      if (i - last > 4800) onsets.push(i / 48000);
+      last = i;
+    }
+    assert.equal(onsets.length, flashes.length);
+    return onsets.map((s, i) => Math.round((s - flashes[i]) * 24));
+  }
+  assert.ok((await offsets(0)).every(frames => frames === 0));
+  assert.deepEqual(await offsets(83), [2, 2]);
+});

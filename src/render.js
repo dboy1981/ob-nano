@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { editTimeline, isScriptedSilent } from './timeline-edit.js';
-import { FIT_MODES, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
+import { FIT_MODES, normalizeFocus, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
@@ -13,6 +13,9 @@ import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { captureHtmlBatch } from './html-motion.js';
 import { buildAlertContactSheet } from './contact-sheet.js';
+import { followFace } from './framing.js';
+import { sampleFaceBoxes } from './face.js';
+import { deliveryChecks } from './delivery.js';
 import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
@@ -130,7 +133,7 @@ export function loadTimeline(input) {
 // same arguments resumes. Audio is mixed in one fast audio-only pass, then muxed losslessly.
 // ---------------------------------------------------------------------------
 
-const RENDER_CACHE_VERSION = 4;
+const RENDER_CACHE_VERSION = 5;
 const SOUND_CACHE_VERSION = 5;
 const EPS = 1e-6;
 
@@ -164,7 +167,13 @@ export function planRenderWindows(clips, totalDuration, fps, { targetSec = 10 } 
       if (t >= start + minSec - EPS && t <= start + maxSec + EPS && (pick === null || t > pick)) pick = t;
     }
     if (pick === null) {
-      let f = q(start + targetSec);
+      // For a single normal-speed take, anchoring to the source grid leaves the
+      // following windows reusable after a head trim. Never introduce a fractional-frame shift.
+      const c = clips[0];
+      const offset = clips.length === 1 && c.speed === 1 && !c.ramp && !c.motion &&
+        Math.abs(q(c.trimStart) - c.trimStart * fps) < EPS ? c.trimStart : 0;
+      const nextMark = (Math.floor((offset + start + EPS) / targetSec) + 1) * targetSec;
+      let f = offset ? q(nextMark - offset) : q(start + targetSec);
       for (let guard = 0; guard < forbidden.length + 1; guard++) {
         const hit = forbidden.find(([a, b]) => f / fps > a + EPS && f / fps < b - EPS);
         if (!hit) break;
@@ -396,7 +405,7 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
       // Keep a frame of margin either side; timestamps are relative to the exact sample time, so
       // fps picks the source frame nearest to each output frame.
       parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
-      parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`));
+      parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`, c.focus, p.localFrom));
       const vf = [
         `fps=${fps}:start_time=0`,
         ...motionFilters(c.motion, { W: width, H: height, localFrom: p.localFrom, clipDuration: c.clipDuration }),
@@ -677,6 +686,32 @@ export function assertAssets(tl, cwd) {
   if (missing.length) resolveSafePath(missing[0], { cwd, mustExist: true });
 }
 
+// Only re-encode if the normal mux exceeds the hard byte cap. Retry from the
+// same mux each time, preserve audio, and never replace a previous delivery on failure.
+async function limitSize(file, audioFile, duration, maxMB) {
+  const limit = Math.floor(maxMB * 1e6);
+  if (fs.statSync(file).size <= limit) return false;
+  const audioBytes = fs.statSync(audioFile).size;
+  let bits = Math.floor((limit * 0.95 - audioBytes) * 8 / duration);
+  const candidate = tempOutputSibling(file, '.mp4');
+  try {
+    for (let i = 0; i < 3 && bits >= 20000; i++) {
+      await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', file, '-map', '0:v:0', '-map', '0:a:0',
+        '-c:a', 'copy', '-c:v', 'libx264', '-preset', 'medium', '-b:v', String(bits),
+        '-movflags', '+faststart', candidate], { step: 'ob_render_size', timeoutMs: 10 * 60_000 });
+      const bytes = fs.statSync(candidate).size;
+      if (bytes <= limit) {
+        commitTempOutput(candidate, file);
+        return true;
+      }
+      bits = Math.floor(bits * 0.9 * (limit - audioBytes) / Math.max(1, bytes - audioBytes));
+    }
+    throw new NanoError('SIZE_LIMIT', `无法在保留音轨和分辨率时压到 ${maxMB} MB，请缩短片长或提高上限，原输出未替换`);
+  } finally {
+    removeSafe(candidate);
+  }
+}
+
 export async function renderTimeline(input = {}, { finish = false, startedAt = Date.now() } = {}) {
   // ops: edit timeline.json in place (with undo history) instead of rendering.
   if (input.ops !== undefined) return editTimeline(input);
@@ -699,10 +734,16 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const resolution = preview ? '540p' : (outSpec.resolution || '1080p');
   const fps = Math.max(12, Math.min(60, Number(outSpec.fps) || 24));
   const { width, height } = resolveCanvasSize(aspect, resolution);
+  const { maxMB, maxSeconds, maxTruePeakDb } = outSpec;
+  for (const [key, value] of Object.entries({ maxMB, maxSeconds })) {
+    if (value != null) need(Number.isFinite(value) && value > 0, `output.${key} 须为正数`);
+  }
+  if (maxTruePeakDb != null) need(Number.isFinite(maxTruePeakDb), 'output.maxTruePeakDb 须为数字');
   const wide = aspect === '16:9' || aspect === '21:9';
 
   // Resolve and probe every input asset
   const resolvedClips = [];
+  const framing = [];
   const allInputPaths = input.timelinePath ? [resolveSafePath(input.timelinePath)] : [];
   const warnings = [];
   let cursor = 0;
@@ -733,7 +774,22 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     const trans = c.transitionIn || null;
     assertTransition(trans, `clips[${i}]`);
     const dissolveDur = overlapDuration(trans, clipDuration, i);
-    const fit = c.fit || outSpec.fit || 'contain';
+    let fit = c.fit || outSpec.fit || (c.focus != null ? 'cover' : 'contain');
+    let focus = c.focus;
+    if (focus === 'auto') {
+      need(fit === 'cover' && !normalizeMotion(c.motion), '自动取景需要 cover，不能同时使用推拉运镜');
+      let boxes = [];
+      try { boxes = await sampleFaceBoxes(absSrc, trimStart, trimEnd, projectDir); }
+      catch { throwIfCancelled(); }
+      const { points, samples, missed } = followFace(boxes, info.video.width / info.video.height,
+        width / height, fraction => map.out(trimStart + (trimEnd - trimStart) * fraction));
+      focus = points.length ? points : null;
+      if (!focus) {
+        fit = 'blur';
+        warnings.push(`第 ${i + 1} 段自动取景${samples ? '不能确保单人完整入画' : '未获得本地人脸检测结果'}，已用 blur 保留全画面`);
+      }
+      framing.push({ clip: i + 1, fit, samples, missed: missed.map(s => Number(s.toFixed(3))) });
+    }
     need(FIT_MODES.includes(fit), `clips[${i}].fit 须为 ${FIT_MODES.join(' / ')}`);
     assertLook(c.look, `clips[${i}]`);
     const clipLook = c.look ? { grade: c.look.grade, adjust: c.look.adjust, absLut: c.look.lut ? resolveRel(c.look.lut, true) : null } : null;
@@ -790,6 +846,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       scriptedSilent: isScriptedSilent(c),
       xfade: dissolveDur > 0 ? xfadeName(trans) : null,
       fit,
+      focus: normalizeFocus(focus, fit),
       motion: normalizeMotion(c.motion),
       look: clipLook,
       overlays
@@ -798,6 +855,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
 
   const totalDuration = Number(cursor.toFixed(3));
+  if (!dryRun && !preview && maxSeconds != null && totalDuration > maxSeconds) {
+    return { done: false, pending: false, ok: false, phase: 'review', reason: 'MAX_SECONDS',
+      needsChoice: true, estimatedDuration: totalDuration, maxSeconds,
+      next: '超出时长上限，先用 ob_compile 复查并按句选择，或缩短时间线' };
+  }
   const bgmSpec = tl.audio?.bgm?.src ? {
     absSrc: resolveRel(tl.audio.bgm.src, true),
     volume: Math.max(0.01, Math.min(1.0, Number(tl.audio.bgm.volume ?? 0.14))),
@@ -875,6 +937,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     if (burn && !hasAssFilter) warnings.push('FFmpeg 不含 libass，本机也没有 Chrome，字幕没有烧进画面，只输出 SRT');
   }
   if (dryRun) {
+    if (maxSeconds != null && totalDuration > maxSeconds) {
+      warnings.push(`预计 ${totalDuration}s，超过 ${maxSeconds}s，请先用 ob_compile 审片选句或缩短时间线`);
+    }
     const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview });
     return {
       dryRun: true,
@@ -882,6 +947,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       outputPath: outPath,
       clipCount: resolvedClips.length,
       estimatedDuration: totalDuration,
+      ...(framing.length && { framing }),
       targetRes: `${width}x${height}`,
       fps,
       segments: windows.length,
@@ -936,7 +1002,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
   };
-  const fp = file => fileFingerprint(file);
+  const fingerprints = new Map();
+  const fp = file => {
+    if (!fingerprints.has(file)) fingerprints.set(file, fileFingerprint(file));
+    return fingerprints.get(file);
+  };
   const segmentKey = win => hashKey({
     v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames,
     look: { ...ctx.look, absLut: undefined, lut: ctx.look.absLut ? fp(ctx.look.absLut) : null },
@@ -946,7 +1016,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       return {
         src: fp(c.absSrc), from: Number(src.from.toFixed(6)), frames: p.frames, to: Number(src.to.toFixed(4)),
         speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
-        dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, motion: c.motion ? { ...c.motion, from: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
+        dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, focus: c.focus && [c.focus, c.focus.length > 1 ? p.localFrom : 0],
+        motion: c.motion ? { ...c.motion, localFrom: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
         look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
       };
     }),
@@ -1091,6 +1162,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   // Mux: concat video segments without re-encoding, add the mixed audio. The list is opened by name from
   // its own folder: FFmpeg resolves entries against the list's path and drops everything after a '#' in it.
+  let compressed = false;
   const tmpOut = tempOutputSibling(outPath, '.mp4');
   try {
     const listFile = path.join(renderDir, `.concat-${process.pid}.txt`);
@@ -1109,6 +1181,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     } finally {
       try { removeSafe(listFile); } catch {}
     }
+    if (!preview && maxMB != null) compressed = await limitSize(tmpOut, audioFile, totalDuration, maxMB);
     commitTempOutput(tmpOut, outPath);
   } catch (err) {
     try { removeSafe(tmpOut); } catch {}
@@ -1168,6 +1241,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const finalInfo = await probeMedia(outPath);
   const qcWarnings = [...warnings];
   if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
+  if (nlePath && tl.clips.some(c => c.focus != null)) qcWarnings.push('导出的剪辑工程未包含取景焦点，请在剪辑软件中复核构图');
   if (nlePath && /^(fcpxml|otio)$/i.test(outSpec.exportNle)) {
     // Transitions and audio tracks are included; only warn about visual layers these formats don't carry.
     const left = [
@@ -1181,15 +1255,17 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   let decodeOk = true;
   let filmAlerts = [];
+  let measured;
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
-      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 3, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 4, compressed: compressed ? fileFingerprint(outPath) : false, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
         const seen = await scanFilm(outPath, { timeoutMs: finish ? 15 * 60_000 : 90_000 });
         decodeOk = seen.decodeOk;
         need(decodeOk, seen.decodeError); // never cache a broken file
         return seen;
       });
+      measured = signals;
       const analyzed = analyzeFilm(signals, {
         clips: resolvedClips.map(c => ({
           start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio, ...c.traits,
@@ -1217,6 +1293,15 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
   qcWarnings.push(...unresolvedTakeWarnings(pieces));
+  const checks = deliveryChecks({
+    width, height, fps: Number(outSpec.fps ?? fps), duration: totalDuration,
+    maxSeconds, maxMB: preview ? null : maxMB, maxTruePeakDb,
+    lufs: Number.isFinite(tl.audio?.loudnorm) ? tl.audio.loudnorm : null
+  }, finalInfo, measured);
+  for (const c of checks.deliveryChecks) {
+    if (c.result === 'fail') qcWarnings.push(`交付未达标 ${c.name}：目标 ${c.target}，实测 ${c.actual}`);
+    if (c.result === 'unmeasured') qcWarnings.push(`交付未测得 ${c.name}：目标 ${c.target}`);
+  }
 
   return {
     done: true,
@@ -1230,11 +1315,14 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
     fps: finalInfo.video?.fps ?? fps,
     sizeBytes: finalInfo.sizeBytes,
-    encoder,
+    encoder: compressed ? 'libx264' : encoder,
+    ...(compressed && { compressed }),
+    ...checks,
+    ...(framing.length && { framing }),
     subtitleEngine,
     cueCount: allCues.length,
     segments: { total: segFiles.length, renderedThisCall: rendered, reused: segFiles.length - rendered },
-    verified: Boolean(finalInfo.video && finalInfo.audio && decodeOk),
+    verified: Boolean(finalInfo.video && finalInfo.audio && measured?.decodeOk),
     qcWarnings
   };
 }

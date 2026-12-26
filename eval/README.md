@@ -22,7 +22,7 @@ node eval/qc/run.js --labels labels.json  # 用你自己判断过的真实素材
 
 ## Agent 任务集
 
-量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。9 个任务的素材都是现做的，判分只看交付的文件。
+量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。10 个任务的素材都是现做的，判分只看交付的文件。
 
 ```sh
 node eval/agent/run.js prepare <文件夹> [--only id,id] [--voice Tingting]
@@ -34,6 +34,7 @@ node eval/agent/run.js score <文件夹> [--json]
 3. 答案和调用记录在 `<文件夹>/private`，不要让 Agent 看到，也不要让它读 `eval/agent/tasks.js`。
 4. `score` 给出是否合格、调用次数、失败和重复的调用、回执大小。Token 和总耗时以宿主显示的为准。
 
+- 偏心主体任务对成片做 8 次中心颜色抽样，同时检查竖屏、时长、音轨和实际字节数。
 - 两个口播任务用本机的配音引擎录音，字幕要靠 Whisper；`--voice` 指定音色。片尾标题要有 Chrome。
 - 同一个任务每次结果会有出入，比较改动前后时每种模型至少跑 5 次。
 - 跑任务会真实调用模型、消耗额度，所以不进 CI。CI 只确认任务能用工具做完、判分正确。

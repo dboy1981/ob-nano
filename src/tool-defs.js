@@ -19,9 +19,9 @@ const reply = properties => ({ type: 'object', properties });
 const hints = (destructiveHint, idempotentHint, openWorldHint = false) =>
   ({ readOnlyHint: false, destructiveHint, idempotentHint, openWorldHint });
 
-const budgetPath = str('Usage budget JSON path, e.g. {"run":"ep01","maxCalls":12}; logs call size under .ob-cache');
+const budgetPath = str('Usage budget JSON path; logs call size locally');
 const detail = oneOf(['full', 'summary', 'handoff', 'compact'],
-  'Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)');
+  'full (default), summary + reportPath, compact (byte cap), handoff + handoffPath');
 const maxBytes = int('Reply byte cap for compact, 1024-65536 (default 4096)');
 const brief = { ...str('Goal and open issues to store in a handoff'), maxLength: 480 };
 
@@ -114,7 +114,7 @@ export const TOOLS = Object.freeze([
         budgetPath, detail: { ...detail, description: detail.description.replace('(default)', '(default to 16 KB)') }, maxBytes, brief,
         reportPath: str('Report to read, from an earlier reply'),
         handoffPath: str('Handoff file to resume; pass no other argument'),
-        section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings, scenes, matches...'),
+        section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, deliveryChecks, qcWarnings, scenes, matches...'),
         id: str('Only report rows with this id'),
         offset: int('First report row, from 0'),
         limit: int('Report rows, 1-24 (default 1)'),
@@ -140,7 +140,7 @@ export const TOOLS = Object.freeze([
       score: num('Review: 0-100, higher is cleaner'),
       issues: any('Review: severity, code, clip, time and message'),
       suggestedOps: any('Review: edits to pass to ob_render ops; a count in summary'),
-      script: any('Review: spoken lines with output times'),
+      script: any('Numbered lines in output seconds. Pass rev and scriptRev to keep_sentences'),
       items: any('Report rows'),
       more: bool('More report rows follow'),
       stale: bool('Handoff: inputs changed since it was saved'),
@@ -195,7 +195,7 @@ export const TOOLS = Object.freeze([
       '- seam: short clip across the cut from src to compareSrc with a continuity check, or a window of src alone\n' +
       '- cast_sheet: per-character [ref | episode shot frames] grid from shotsPath (src) + castPath (compareSrc)\n' +
       'Modes that return data:\n' +
-      '- scenes: shot changes (contact sheet if out is set)\n' +
+      '- scenes: shot changes (optional sheet); strip: time bands to out (.jpg/.png)\n' +
       '- similar: shots in compareSrc that look like src (contact sheet if out is set)\n' +
       '- sync: time offset of compareSrc recordings, by sound\n' +
       '- beats: music BPM and bars\n' +
@@ -205,13 +205,13 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
+        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats'], 'What to extract or analyse'),
         src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
         times: list('Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]', 'number'),
         crop: list('tail/times/pair: [x, y, width, height] in source pixels', 'number'),
-        range: list('scenes/extract_audio: [start, end] seconds', 'number'),
+        range: list('strip/scenes/extract_audio: [start, end] seconds', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. "9:16": warn if panels differ)}'),
         compareSrc: str('Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync'),
         window: list('seam without compareSrc: [start, end] seconds of src', 'number'),
@@ -331,7 +331,7 @@ export const TOOLS = Object.freeze([
     description: 'Edit a multi-clip timeline, or render it to a finished video with transitions, titles, subtitles and mixed sound. Pass timelinePath (preferred) or timeline, then:\n' +
       '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
       '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\n' +
-      'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review means the pipeline stopped: checks marks every blocked clip. ' +
+      'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). ' +
       'To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. ' +
       'Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.',
     inputSchema: {
@@ -339,13 +339,13 @@ export const TOOLS = Object.freeze([
       properties: {
         budgetPath,
         timelinePath: str('timeline.json; paths inside are relative to it. Only from_shots can create it'),
-        timeline: obj('Inline timeline {output:{path}, clips:[{src, trim:[in, out]}], ...}; edits to it are returned, not saved'),
+        timeline: obj('Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}; edits are returned, not saved'),
         detail, maxBytes, brief,
         pipeline: list('Check and trim raw clips first; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
         finish: bool('Render to the end in one long call'),
         dryRun: bool('Check only; write no video'),
         preview: bool('Render <name>.preview.mp4 at 540p'),
-        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"from_shots",shotsPath,takes,dubs,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
+        ops: list('Edits in order; clips count from 1, times are output seconds: {op:"cut",start,end}, {op:"split",at}, {op:"move",clip,to}, {op:"copy"|"remove",clip}, {op:"insert",clip:{src},to}, {op:"set",clip,start,end,...clip fields} (source seconds), {op:"set_all",...fields}, {op:"slip",clip,delta}, {op:"retime",factor}, {op:"settings",audio|look|output|subtitles:{}}, {op:"beats",every}, {op:"keep_sentences",ids,scriptRev} alone with expect=rev, {op:"from_shots",shotsPath,takes,dubs,partial,replace} first in the batch; {op:"undo"} or {op:"redo"} alone', 'object'),
         expect: str('rev from the last read; the edit fails if the file has changed since')
       }
     },
@@ -359,6 +359,7 @@ export const TOOLS = Object.freeze([
       srtPath: any('Subtitle file, or null'),
       nlePath: any('Exported editor project, or null'),
       duration: num('Length in seconds'),
+      delivery: obj('Final spec result, failed and unmeasured fields; page deliveryChecks'),
       qcWarnings: any('Problems in the finished video, and takes used with open QC findings; a count in summary'),
       blockedClip: int('Pipeline: first blocked clip, from 1'),
       checks: any('Pipeline: result per clip; blocked says why'),

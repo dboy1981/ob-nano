@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { detectScenes, findSimilar, syncTakes } from './footage.js';
+import { buildTimeStrip } from './contact-sheet.js';
 import { beatsReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
 import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
@@ -83,7 +84,7 @@ const outPath = input => {
 
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'similar', 'sync', 'beats', 'cast_sheet'];
+  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'cast_sheet'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
@@ -93,6 +94,18 @@ export async function extractFrame(input = {}) {
 
   const src = resolveSafePath(input.src, { mustExist: true });
   const info = await probeMedia(src);
+
+  if (mode === 'strip') {
+    const out = outPath(input);
+    assertDistinctOutput(out, [src]);
+    need(/\.(png|jpe?g)$/i.test(out), 'strip 输出应为 PNG 或 JPEG');
+    const duration = info.video?.duration ?? info.duration;
+    need(info.video && duration > 0, 'strip 需要有时长的视频');
+    const range = input.range ?? [0, duration];
+    need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)
+      && range[0] >= 0 && range[1] > range[0] && range[1] <= duration + 0.001, 'strip.range 超出视频范围');
+    return buildTimeStrip(src, out, range[0], range[1], info.video.fps || 24);
+  }
 
   if (mode === 'tail') {
     need(info.video, 'tail 模式需要包含视频轨的输入文件');

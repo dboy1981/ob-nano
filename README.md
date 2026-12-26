@@ -43,6 +43,24 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards & frame-by-frame CDP transparent motion overlays (`.mov` ProRes 4444 / `.webm` VP9 alpha; driven by `__obSeek`, CSS or paused GSAP timelines on `__timelines`, with a warning when nothing moves), 3D/WebGL previs (e.g. a local Three.js scene, no GPU needed), animatic, PPT decks & narrated presentation videos (zero-dep native editable `.pptx`, interactive `.html`, narrated `.mp4`, or `timeline.json` from `deck.json`, `shots.json` + `cast.json`, or existing `.pptx`), TTS (offline Kokoro, edge-tts or macOS `say`; supports per-line timings and `shotsPath` + `castPath` batch character dubbing that names lines longer than their shot), procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, `from_shots` builds the first cut from the storyboard, with its dubs and without dead heads and tails, `beats` snaps cuts to the music, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue, `audio.levelMatch` evens out speech levels between shots (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking with start point and fades, VAD SRT/ASS, FCPXML/OTIO/multi-track Jianying draft packages) + post-flight verification. `dryRun` finds what would spoil the film before anything is encoded (all missing files, black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, open QC findings) and returns `suggestedOps` for whatever has one clear remedy. After a render it watches the finished film once more and lists black gaps, freezes, missing sound, strobing and overload in `qcWarnings`, with times and clip numbers. |
 
+## Deliver a short clip
+
+Use the same JSON over stdio MCP or `ob-nano call <tool> -`. For a long recording, `ob_frame` with `{"mode":"strip","src":"talk.mp4","out":"strip.png"}` draws a time-labelled overview. Inspect the original frames at interesting times.
+
+Save this as `timeline.json`, then call `ob_render` with `{"timelinePath":"timeline.json"}`.
+
+```json
+{
+  "output": { "path": "short.mp4", "aspect": "9:16", "maxSeconds": 30, "maxMB": 20, "maxTruePeakDb": -1 },
+  "audio": { "loudnorm": -14 },
+  "clips": [{ "src": "talk.mp4", "fit": "cover", "focus": { "x": 0.25, "y": 0.5 } }]
+}
+```
+
+- Focus is in the original picture. Use keyframes or `"auto"` with the optional local face detector for a single speaker. Uncertain detection falls back to `blur`.
+- Over the time limit, the final render stops with `needsChoice`. Run `ob_inspect` with Whisper, review the timeline with `ob_compile`, then pass `expect` equal to its `rev` and one op `{"op":"keep_sentences","ids":[1,3],"scriptRev":"<from review>"}` to `ob_render`. This edits the timeline. Render again to export.
+- The final MP4 must fit the decimal MB cap or the previous output is preserved. Look at `delivery.result` and `deliveryChecks` for measured targets, separately from track and decode status (`verified`). See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
+
 ## Long productions and compact replies
 
 Use `detail:"summary"` with `ob_compile`, `ob_inspect` and `ob_render`. Omit it or use `"full"` for the full response. The exception is a long storyboard compiled from a file: without `detail`, an `ob_compile` result over 16 KB comes back as a summary, and `next` says how to read the rows (pass `"full"` for everything, or set `OB_AUTO_SUMMARY_BYTES=0` to turn this off). Prefer file paths. Summaries carry counts, exception positions or deliverable paths. Detailed snapshots live under the project's `.ob-cache/reports/`.
