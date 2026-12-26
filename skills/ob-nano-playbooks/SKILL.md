@@ -1,6 +1,6 @@
 ---
 name: ob-nano-playbooks
-description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves. Use when a user asks for a finished video of one of these kinds.
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds.
 ---
 
 # OB-Nano Playbooks
@@ -173,3 +173,34 @@ const swing = t => Math.sin(Math.PI * dist(t) / STEP); // left hip; the right is
 6. **Hand over.** Give the video model three things: the previs as a *blocking and camera reference*, a first frame in the final look, and the `ob_compile` prompt. Attach the previs yourself; `ob_compile` does not list it in `refs`. Say what to take from each, e.g. "参考视频只用于站位、路线和运镜，不要模仿人偶的步态和姿势；人物外观、材质和光线以首帧为准，不要出现灰色模型". Name which colour is which character. Write push-off, foot contact, landing and lagging cloth in the shot's `action`.
 7. **If the clay look leaks through**, strengthen the first frame and that sentence, or lower the reference strength if the model has one. If the *puppet's gait* leaks through, go back to capsules before trying another model. If the model takes no video reference, use previs frames to compose the first (and last) frame, and describe the move in words.
 8. `ob_inspect` the takes, then `ob_frame({mode:"pair", src:previs, compareSrc:take, times:[t, t]})` at the moments from step 5 to see whether the blocking held. Watch the take at full speed for sliding feet and weightless landings: no check reports these.
+
+## 12. Picture-synced sound effects (按画面配音效)
+
+Spot sound effects to exact picture moments — cuts, title entries, and on-screen impacts or moves — without blind auto-detection.
+
+**When to use / skip:**
+- Worth it on fights, chases, promos, motion titles, beat-synced montages, and silent takes.
+- Keep sparse or skip on talking heads and dialogue scenes (effects easily bury speech). If a video model already generated synced foley, only fill missing hits — doubling an existing hit creates a double-tap echo.
+- Lock the rough cut first. Clip edits (`cut`, `remove`, `insert`, `move`, `copy`, `set`, `set_all`, `retime`, `beats`) move `sfx` and `texts` along with their clip and warn when a deleted or trimmed clip drops them, but spotting near picture lock still saves rework.
+
+**1. Build a spotting list before making any audio**
+- **Cuts and title entries**: already exact in `timeline.json`. Read `clips[].start` from `ob_render({timelinePath, ops:[]})` and `texts[].start` directly; no visual scan needed.
+- **In-shot actions (hits, landings, slams, swipes)**: do a coarse-then-fine frame pull with `ob_frame` and read the contact frame visually:
+  1. Coarse pass: `ob_frame({mode:"contact", src, out:"qc/sfx-coarse.png"})` (or `mode:"times"` every 0.5 s over the action window) to find the rough second `t` in source time.
+  2. Fine pass: `ob_frame({mode:"times", src, times:[t-0.24, t-0.16, t-0.08, t, t+0.08, t+0.16, t+0.24], out:"qc/sfx-fine.png"})` (about 2–3 frames apart at 24–30 fps) and pick the exact contact frame `s` (source seconds).
+  3. Convert `s` to output seconds: for constant speed, `at = clip.start + (s - trimStart) / speed`. For a speed-ramped clip, run `ob_frame({mode:"times"})` on a preview render directly in output seconds.
+- **Less is more**: write down a short cue table (`at`, event, file, `volume`) and accent only key beats. Do not put a whoosh on every cut.
+
+**2. Choose the sound source**
+- Built-in `ob_synth({mode:"sfx", sfxKind, duration, out:"sfx/<name>.wav"})` provides 5 procedural sounds: `impact`, `whoosh`, `chime`, `heartbeat`, `rain`. Good for cuts, title pops, tension pulses and placeholders.
+- For realistic foley (footsteps, glass, blades, doors, cloth, engines), use the user's own sound files in `sfx/` rather than synthetic tones.
+
+**3. Align to the loudest transient, not the start of the file**
+- `impact` and `chime` peak at `t = 0`: place `at` right on the contact frame or title entry.
+- `whoosh` swells in and peaks around 40%–50% of its `duration`: lead the cut or swipe by `~0.45 × duration` (e.g. for a 0.5 s `whoosh` on a cut at `3.00 s`, set `at: 2.78`).
+- External SFX files with a lead-in swell: offset `at` earlier by the file's rise time so the peak lands on the visual hit.
+- Keep accent `volume` around `0.5–0.8` (lower under speech) and `heartbeat`/`rain` beds around `0.25–0.45`.
+
+**4. Write, verify and preview**
+- Apply the list with `ob_render({timelinePath, ops:[{op:"settings", sfx:[...]}], expect:rev})`. Top-level `sfx` also exports to Jianying / FCPXML NLE tracks (`output.exportNle`) if the user wants frame-level tweaking there.
+- Run `dryRun:true`, then render a `preview:true` pass and check at full speed for late hits, masked dialogue, or doubled original sound.
