@@ -36,7 +36,7 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_env',
     title: 'Check local video tools',
-    description: 'Check which local video tools this machine has: FFmpeg/ffprobe, a working hardware encoder, Whisper, Chrome and TTS engines, plus the wiki folders. ' +
+    description: 'Check which local video tools this machine has: FFmpeg/ffprobe, hardware encoder, Whisper, Chrome and TTS, plus the wiki folders. ' +
       'Use it once before the first media job, or after a TOOL_MISSING error. For media files use ob_inspect. ' +
       'It installs nothing; missingHint says how to get FFmpeg.',
     inputSchema: { type: 'object', properties: { budgetPath } },
@@ -47,7 +47,7 @@ export const TOOLS = Object.freeze([
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
       roots: any('Only folders allowed, or null'),
-      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync'),
+      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync, subtitleFont'),
       missingHint: any('How to install FFmpeg, or null')
     }),
     annotations: hints(false, true)
