@@ -43,6 +43,18 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards & frame-by-frame CDP transparent motion overlays (`.mov` ProRes 4444 / `.webm` VP9 alpha; driven by `__obSeek`, CSS or paused GSAP timelines on `__timelines`, with a warning when nothing moves), 3D/WebGL previs (e.g. a local Three.js scene, no GPU needed), animatic, PPT decks & narrated presentation videos (zero-dep native editable `.pptx`, interactive `.html`, narrated `.mp4`, or `timeline.json` from `deck.json`, `shots.json` + `cast.json`, or existing `.pptx`), TTS (offline Kokoro, edge-tts or macOS `say`; supports per-line timings and `shotsPath` + `castPath` batch character dubbing that names lines longer than their shot), procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, `from_shots` builds the first cut from the storyboard, with its dubs and without dead heads and tails, `beats` snaps cuts to the music, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue, `audio.levelMatch` evens out speech levels between shots (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking with start point and fades, VAD SRT/ASS, FCPXML/OTIO/multi-track Jianying draft packages) + post-flight verification. `dryRun` finds what would spoil the film before anything is encoded (all missing files, black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, open QC findings) and returns `suggestedOps` for whatever has one clear remedy. After a render it watches the finished film once more and lists black gaps, freezes, missing sound, strobing and overload in `qcWarnings`, with times and clip numbers. |
 
+## Make a singing and dancing music video
+
+Save these arguments as `plan.json` and run `ob-nano call ob_frame plan.json`, or pass them to `ob_frame` over MCP.
+
+```json
+{"mode":"music_video","src":"song.wav","out":"shots.json","range":[2,18],"mv":{"beatsPerShot":8,"performer":"Lead","style":"Silver stage"}}
+```
+
+Use at least four seconds of audio. Omit `range` for a whole track of up to 600 seconds. The board follows beats and energy changes, with timed movement prompts, absolute song windows (`dubRange`), shot-local seconds (`danceBeats`) and a `timeline` template with a continuous master track. Compile it with `ob_compile` and supply filmed or externally generated takes by shot ID. The host supplies any performance or singing model.
+
+For an external singing lip-sync model, give `ob_fix` the full aligned vocal stem as `dub`, the shot's `dubRange` and `lipSync:true`. Pass `inputs:[{"shotsPath":"shots.json"}]` to `ob_inspect` for identity, lip and motion checks. Local jumps mark frames for manual limb review. Motion peaks cannot establish anatomical correctness. See the [music video workflow](skills/ob-nano-music-video/SKILL.md) or `ob-nano://skills/ob-nano-music-video` for bridge setup, review and rendering.
+
 ## Deliver a short clip
 
 Use the same JSON over stdio MCP or `ob-nano call <tool> -`. For a long recording, `ob_frame` with `{"mode":"strip","src":"talk.mp4","out":"strip.png"}` draws a time-labelled overview. Inspect the original frames at interesting times.

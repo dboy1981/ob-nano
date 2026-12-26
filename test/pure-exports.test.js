@@ -12,6 +12,7 @@ test('pure export modules have zero relative imports for standalone lock-version
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const pureExports = [
     ['./jianying-draft', 'src/jianying-draft.js'],
+    ['./music-video', 'src/music-video.js'],
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
     ['./appearance-shift', 'src/appearance-shift.js'],

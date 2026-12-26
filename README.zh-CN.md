@@ -43,6 +43,18 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
+## 从歌曲制作唱跳 MV
+
+把下面参数存为 `plan.json`，运行 `ob-nano call ob_frame plan.json`，或把相同参数传给 MCP 的 `ob_frame`。
+
+```json
+{"mode":"music_video","src":"song.wav","out":"shots.json","range":[2,18],"mv":{"beatsPerShot":8,"performer":"主唱","style":"银蓝舞台"}}
+```
+
+歌曲至少 4 秒。可省略 `range` 处理全曲，最长分析前 600 秒。输出按节拍与能量段落切镜，包含镜内动作提示、歌曲绝对秒数 `dubRange`、镜内秒数 `danceBeats` 和母带连续的 `timeline` 模板。用 `ob_compile` 编译分镜，按镜号准备实拍或外部生成的视频。人物表演与演唱模型由宿主提供。
+
+用 `ob_fix` 的 `lipSync:true`、`dub`（完整人声轨）与该镜的 `dubRange` 驱动已配置的外部歌唱口型模型。用 `ob_inspect` 的 `inputs:[{"shotsPath":"shots.json"}]` 联查人物、口型、动作峰与节拍。局部突变时间供人工复查手脚，无法自动判断解剖是否正确。打开 [唱跳 MV 流程](skills/ob-nano-music-video/SKILL.md) 或 `ob-nano://skills/ob-nano-music-video` 查看模型接入、复核与渲染步骤。
+
 ## 口播选句、竖屏取景与交付验收
 
 标准 stdio MCP 和 `ob-nano call <工具名> -` 共用同一份 JSON。长素材可先调用 `ob_frame`，传入 `{"mode":"strip","src":"talk.mp4","out":"strip.png"}`，用带秒数的全片色带定位变化，再按时间抽帧核对。

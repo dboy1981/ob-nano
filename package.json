@@ -21,6 +21,7 @@
     "./wiki": "./src/wiki.js",
     "./nle-export": "./src/nle-export.js",
     "./jianying-draft": "./src/jianying-draft.js",
+    "./music-video": "./src/music-video.js",
     "./identity-core": "./src/identity-core.js",
     "./lipsync-core": "./src/lipsync-core.js",
     "./appearance-shift": "./src/appearance-shift.js",

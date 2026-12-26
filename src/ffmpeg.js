@@ -123,7 +123,10 @@ export function findLipSyncBridge({ env = process.env, platform = process.platfo
   const rawCmd = String(env.OB_NANO_LIPSYNC_CMD || '').trim();
   if (rawCmd) {
     try {
-      if (fs.statSync(rawCmd).isFile()) return { kind: 'cmd', bin: path.resolve(rawCmd), args: [] };
+      if (fs.statSync(rawCmd).isFile()) {
+        if (/\.[cm]?js$/i.test(rawCmd)) return { kind: 'node', bin: process.execPath, args: [path.resolve(rawCmd)] };
+        return { kind: 'cmd', bin: path.resolve(rawCmd), args: [] };
+      }
     } catch {}
   }
   const root = path.join(homeDir, '.ob-nano', 'lipsync');
