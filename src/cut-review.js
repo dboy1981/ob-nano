@@ -56,6 +56,153 @@ async function speechRangesOf(it, cacheBase) {
 }
 
 const BREATH = 0.12;         // room kept before speech when a cut skips a fragment
+const SENTENCE_END_RE = /[。！？!?；;…]+$/u;
+const CLAUSE_END_RE = /[，,。！？!?；;、：:…]+$/u;
+const RETAKE_GAP_SEC = 0.35;
+
+function maxPrefixSimilarity(a, b) {
+  const ca = [...a];
+  const cb = [...b];
+  if (ca.length < 2 || cb.length < 2) return 0;
+  let best = 0;
+  const minL = Math.max(2, ca.length - 1);
+  const maxL = Math.min(cb.length, ca.length + 2);
+  for (let len = minL; len <= maxL; len++) {
+    const score = similarity(a, cb.slice(0, len).join(''));
+    if (score > best) best = score;
+  }
+  return best;
+}
+
+function splitSegmentUnits(segments, keepFrom, keepTo) {
+  const units = [];
+  for (const seg of segments || []) {
+    const ws = (seg.words || []).filter(w => w.e > keepFrom + EDGE && w.s < keepTo - EDGE && !FILLERS.has(norm(w.w)));
+    let cur = [];
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
+      if (cur.length && w.s - cur.at(-1).e >= RETAKE_GAP_SEC) {
+        units.push(cur);
+        cur = [];
+      }
+      cur.push(w);
+      if (SENTENCE_END_RE.test(w.w)) {
+        units.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length) units.push(cur);
+  }
+  return units.map(ws => ({
+    s: ws[0].s,
+    e: ws.at(-1).e,
+    words: ws,
+    text: norm(ws.map(w => w.w).join('')),
+    raw: ws.map(w => w.w).join('')
+  }));
+}
+
+function retakeCutBounds(firstWords, nextStart, speech, prevWordEnd = -Infinity) {
+  const firstStart = firstWords[0].s;
+  const firstEnd = firstWords.at(-1).e;
+  const snapped = nearestSpeechStart(speech, firstStart);
+  const from = (snapped >= prevWordEnd - EDGE ? snapped : firstStart) - PAD;
+  // When sound resumes after a pause, snap to the audio start; whisper's own word time may drift.
+  const starts = speech.map(([a]) => a).filter(a => a > firstStart + 0.3 && a >= firstEnd - 0.15 && a <= nextStart + 0.8);
+  const resume = starts.length
+    ? starts.reduce((x, y) => (Math.abs(y - nextStart) < Math.abs(x - nextStart) ? y : x))
+    : null;
+  const to = resume != null ? resume - BREATH : Math.max(firstEnd, nextStart - 0.02);
+  return { from, to };
+}
+
+// Find restarted sentences both across Whisper segments and when Whisper merges both attempts into one segment.
+export function findRetakes(segments, { keepFrom = 0, keepTo = Infinity, speech = [] } = {}) {
+  const units = splitSegmentUnits(segments, keepFrom, keepTo);
+  const found = [];
+  const flaggedUnits = new Set();
+
+  // 1) Cross-unit retakes (across segments, sentence breaks, or >=0.35 s pauses).
+  for (let k = 0; k + 1 < units.length; k++) {
+    const A = units[k];
+    const B = units[k + 1];
+    const following = units.slice(k + 1).map(x => x.text).join('');
+    if ([...A.text].length >= 4) {
+      const head = [...following].slice(0, [...A.text].length + 2).join('');
+      if (similarity(A.text, head) >= 0.6 || similarity(A.text, B.text) >= 0.75) {
+        const { from, to } = retakeCutBounds(A.words, B.s, speech);
+        if (to - from > 0.3) {
+          found.push({ from, to, raw: A.raw });
+          flaggedUnits.add(k);
+          continue;
+        }
+      }
+    }
+    // Trailing false-start clause after a comma before the next unit restarts it.
+    let clauseStart = -1;
+    for (let i = A.words.length - 2; i >= 0; i--) {
+      if (CLAUSE_END_RE.test(A.words[i].w)) {
+        clauseStart = i + 1;
+        break;
+      }
+    }
+    if (clauseStart > 0 && clauseStart < A.words.length) {
+      const tailWords = A.words.slice(clauseStart);
+      const tailText = norm(tailWords.map(w => w.w).join(''));
+      if ([...tailText].length >= 4 && maxPrefixSimilarity(tailText, following) >= 0.72) {
+        const { from, to } = retakeCutBounds(tailWords, B.s, speech, A.words[clauseStart - 1].e);
+        if (to - from > 0.3) {
+          found.push({ from, to, raw: tailWords.map(w => w.w).join('') });
+          flaggedUnits.add(k);
+        }
+      }
+    }
+  }
+
+  // 2) Intra-unit merged retakes (Whisper merged false start + retake into one sentence with a comma or no pause).
+  for (let k = 0; k < units.length; k++) {
+    if (flaggedUnits.has(k)) continue;
+    const ws = units[k].words;
+    if (ws.length < 2) continue;
+    const normWords = ws.map(w => norm(w.w));
+    const followingText = units.slice(k + 1).map(x => x.text).join('');
+    for (let a = 0; a < ws.length - 1; a++) {
+      const atBoundary = a === 0 || CLAUSE_END_RE.test(ws[a - 1].w) || ws[a].s - ws[a - 1].e >= 0.2;
+      let match = null;
+      let textA = '';
+      for (let b = a + 1; b < ws.length; b++) {
+        textA += normWords[b - 1];
+        const charsA = [...textA];
+        if (charsA.length < 4) continue;
+        const textRest = normWords.slice(b).join('') + followingText;
+        const charsRest = [...textRest];
+        if (charsRest.length < 4) break;
+        const hasBreak = CLAUSE_END_RE.test(ws[b - 1].w) || ws[b].s - ws[b - 1].e >= 0.15;
+        const sameOpening = charsA[0] === charsRest[0] && charsA[1] === charsRest[1];
+        if (!atBoundary && !sameOpening) continue;
+        const sim = maxPrefixSimilarity(textA, textRest);
+        const minSim = hasBreak ? 0.72 : 0.75;
+        if (sim >= minSim && (hasBreak || sameOpening)) {
+          if (!match || sim > match.sim) {
+            match = { b, sim, raw: ws.slice(a, b).map(w => w.w).join('') };
+          }
+          if (sim >= 0.95) break;
+        }
+      }
+      if (match) {
+        const falseWords = ws.slice(a, match.b);
+        const prevEnd = a > 0 ? ws[a - 1].e : -Infinity;
+        const { from, to } = retakeCutBounds(falseWords, ws[match.b].s, speech, prevEnd);
+        if (to - from > 0.3) {
+          found.push({ from, to, raw: match.raw });
+          a = match.b - 1;
+        }
+      }
+    }
+  }
+
+  return found;
+}
 
 function nearestSpeechStart(speech, t) {
   let best = t;
@@ -198,26 +345,9 @@ export async function reviewCut(input = {}) {
       }
     }
 
-    // A sentence restarted right away: keep the last attempt.
-    // Fillers are ignored when comparing, and the following text may span several whisper segments.
-    const sentences = (tr ? tr.segments : [])
-      .map(seg => (seg.words || []).filter(w => w.e > keepFrom + EDGE && w.s < keepTo - EDGE && !FILLERS.has(norm(w.w))))
-      .filter(ws => ws.length)
-      .map(ws => ({ s: ws[0].s, text: norm(ws.map(w => w.w).join('')), raw: ws.map(w => w.w).join('') }));
-    for (let k = 0; k + 1 < sentences.length; k++) {
-      const A = sentences[k];
-      if ([...A.text].length < 4) continue;
-      const B = sentences[k + 1];
-      const following = sentences.slice(k + 1).map(x => x.text).join('');
-      const head = following.slice(0, A.text.length + 2);
-      if (similarity(A.text, head) >= 0.6 || similarity(A.text, B.text) >= 0.75) {
-        const from = nearestSpeechStart(speech, A.s) - PAD;
-        // The retake starts where sound resumes after a pause; whisper's own time for it may drift.
-        const starts = speech.map(([a]) => a).filter(a => a > A.s + 0.3 && a <= B.s + 0.8);
-        const resume = starts.length ? starts.reduce((x, y) => (Math.abs(y - B.s) < Math.abs(x - B.s) ? y : x)) : B.s;
-        const to = resume - BREATH;
-        if (to - from > 0.3) flag('warn', 'RETAKE', from, to, `「${A.raw}」随后重说了一遍，保留后一遍`);
-      }
+    // A sentence restarted right away (across or within one Whisper segment): keep the last attempt.
+    for (const retake of findRetakes(tr ? tr.segments : [], { keepFrom, keepTo, speech })) {
+      flag('warn', 'RETAKE', retake.from, retake.to, `「${retake.raw}」随后重说了一遍，保留后一遍`);
     }
 
     // Merge overlapping removals. What would be left between two removals, or between a removal
