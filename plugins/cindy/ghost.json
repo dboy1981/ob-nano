@@ -152,7 +152,7 @@
     },
     {
       "name": "ob_compile",
-      "description": "Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no video model and never changes its inputs. Pass one of these:\n- shots or shotsPath: checks them and returns prompts, warnings and waves (shots to generate in parallel). Use before generating footage.\n- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect of the clips with Whisper.\n- reportPath + section: reads rows from a report saved by any tool.\n- handoffPath alone resumes earlier work; budgetPath alone returns usage totals.\nTo check raw clips use ob_inspect; to edit or export use ob_render. Reports and caches go to .ob-cache.",
+      "description": "Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no model, never changes inputs. Pass one of these:\n- shots or shotsPath: checks them and returns prompts, warnings and waves (shots to generate in parallel). Use before generating footage.\n- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect with Whisper.\n- reportPath + section: reads rows from a saved report. Long results from files return counts + reportPath.\n- handoffPath alone resumes earlier work; budgetPath alone returns usage totals.\nRaw clips: ob_inspect. Edit or export: ob_render. Reports and caches go to .ob-cache.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -167,7 +167,7 @@
               "handoff",
               "compact"
             ],
-            "description": "Reply: full (default), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
+            "description": "Reply: full (default to 16 KB), summary (counts + reportPath), compact (size-capped rows), handoff (summary + handoffPath)"
           },
           "maxBytes": {
             "type": "integer",

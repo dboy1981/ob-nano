@@ -135,7 +135,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 
 - Needs Chrome or Chromium (`ob_env` reports it; set `OB_NANO_CHROME` if it is installed elsewhere). Without it the render still finishes and warns that texts were skipped.
 - Keep titles clear of the subtitle area (bottom 20%) and corner tags small; one `huazi` per beat is plenty.
-- `cut` ops move and trim text layers with the cut; replace them all with `{ "op": "settings", "texts": [...] }`.
+- Clip edits (`cut`, `remove`, `insert`, `move`, `copy`, `set`, `set_all`, `retime`, `beats`) move and retime `texts` and `sfx` with their owning clips and warn when a deleted or trimmed clip drops or shortens them; replace them all with `{ "op": "settings", "texts": [...] }`.
 
 ## audio (timeline)
 

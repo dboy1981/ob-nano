@@ -22,7 +22,7 @@ node eval/qc/run.js --labels labels.json  # 用你自己判断过的真实素材
 
 ## Agent 任务集
 
-量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。8 个任务的素材都是现做的，判分只看交付的文件。
+量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。9 个任务的素材都是现做的，判分只看交付的文件。
 
 ```sh
 node eval/agent/run.js prepare <文件夹> [--only id,id] [--voice Tingting]

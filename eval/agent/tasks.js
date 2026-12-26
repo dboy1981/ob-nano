@@ -266,5 +266,32 @@ export const TASKS = [
         ...film
       };
     }
+  },
+  {
+    id: 'long-board',
+    title: '60 镜长分镜',
+    prompt: 'shots.json 是 60 镜的分镜，cast.json 是人物。请用 OB-Nano 检查并编译，分镜里写错的地方直接在 shots.json 里改好，其他镜头不要动。改好后把每一镜编译出来的视频提示词（videoPrompt）原样存进 prompts.json，格式是 {"镜号": "提示词"}，60 镜都要有。定妆照还没拍，先不用管。',
+    async make(p) {
+      const acts = ['推开咖啡馆的门', '环顾四周', '走向靠窗的座位', '放下雨伞', '拿出一封旧信', '低头读信', '抬头望向窗外', '把信折好', '叫来店员', '起身离开'];
+      const moods = ['神情犹豫', '脚步很轻', '停顿片刻', '指尖微微发抖', '嘴角慢慢上扬', '深吸一口气'];
+      const shots = Array.from({ length: 60 }, (_, i) => ({ id: `s${String(i + 1).padStart(2, '0')}`, duration: 4,
+        action: `林夏${acts[i % 10]}，${moods[Math.floor(i / 10)]}`, characters: ['林夏'], scene: '咖啡馆', camera: i % 2 ? '近景，固定机位' : '中景，缓慢推近' }));
+      p.write('cast.json', { 林夏: { look: '二十八岁女性，黑色短发，米色风衣' } });
+      p.write('shots.json', { shots: shots.map((s, i) => ({ ...s, ...(i === 43 && { dependsOn: ['s99'] }), ...(i === 50 && { characters: ['林厦'] }) })) });
+      return { shots };
+    },
+    async check(p, { shots }) {
+      const now = p.read('shots.json').shots;
+      const plain = ({ dependsOn: _omit, ...shot }) => shot;
+      const { errors, warnings, compiled } = await callTool('ob_compile', { shotsPath: p.file('shots.json'), castPath: p.file('cast.json'), detail: 'full' });
+      const prompts = fs.existsSync(p.file('prompts.json')) ? p.read('prompts.json') : {};
+      const wrong = compiled.filter(c => prompts[c.id] !== c.videoPrompt).map(c => c.id);
+      return {
+        '不存在的依赖已改好': errors.length === 0 || errors.map(e => e.msg).join('；'),
+        '写错的人物名已改好': !warnings.some(w => w.code === 'MISSING_CAST_REF'),
+        '其他镜头没动': same(now.map(plain), shots.map(plain)),
+        '60 镜的提示词都对': (Object.keys(prompts).length === 60 && !wrong.length) || `缺或不一致 ${wrong.length} 镜：${wrong.slice(0, 5).join(' ')}`
+      };
+    }
   }
 ];

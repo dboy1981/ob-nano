@@ -36,8 +36,9 @@ test('60 镜头双帧 MCP：兼容完整回执，摘要、分页、跨进程回�
   const { dir, write, rpc, options } = project(t);
   const shots = Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, duration: 4, action: '陈默翻开泛黄卷宗，抬头望向窗外', line: '这份记录被人改过。' }));
   const shotsPath = write('分镜.json', shots);
-  const full = rpc('ob_compile', { shotsPath });
-  assert.deepEqual(full, rpc('ob_compile', { shotsPath, detail: 'full' }));
+  const full = rpc('ob_compile', { shotsPath, detail: 'full' });
+  const few = write('短分镜.json', shots.slice(0, 20));
+  assert.deepEqual(rpc('ob_compile', { shotsPath: few }), rpc('ob_compile', { shotsPath: few, detail: 'full' }), '短分镜默认仍给全部');
   assert.ok(!fs.existsSync(path.join(dir, '.ob-cache')));
   const summary = rpc('ob_compile', { shotsPath, detail: 'summary' }, true);
   assert.equal(summary.shotCount, 60);
@@ -367,7 +368,7 @@ test('compact 列式分镜可还原，重复引用去重，CLI 与标准双帧�
   fs.mkdirSync(path.join(dir, 'assets'));
   for (const file of [cast.甲.ref, cast.甲.voice, cast.乙.ref]) write(file, 'x');
   const args = { shotsPath: write('分镜.json', shots), castPath: write('角色.json', cast) };
-  const full = rpc('ob_compile', args);
+  const full = rpc('ob_compile', { ...args, detail: 'full' });
   const request = { ...args, detail: 'compact' };
   const result = rpc('ob_compile', request, true);
   assert.ok(result.compiled.dict.refs.length === 2);
@@ -378,7 +379,9 @@ test('compact 列式分镜可还原，重复引用去重，CLI 与标准双帧�
   assert.ok(Buffer.byteLength(JSON.stringify(result)) < Buffer.byteLength(JSON.stringify(full)) * 0.25);
   const cli = execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('args.json', request)], options);
   assert.deepEqual(JSON.parse(cli), result);
-  assert.deepEqual(rpc('ob_compile', { ...args, detail: 'full' }), full);
+  const auto = rpc('ob_compile', args);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('auto.json', args)], options)), auto, '自动摘要在命令行与 MCP 一致');
+  assert.ok(auto.next && !auto.compiled);
   const tiny = rpc('ob_compile', { shots: [shots[0]], cast, detail: 'compact' });
   assert.ok(Array.isArray(tiny.compiled));
 });
@@ -634,4 +637,56 @@ test('标准 MCP：自动发现项目 .ob-budget.json、默认摘要、波次交
   const explicitFull = rpc('ob_compile', { shotsPath, castPath, detail: 'full' });
   assert.equal(explicitFull.compiled.length, 2, '显式 detail:full 仍保留全量');
   delete options.env.OB_AUTO_SUMMARY_BYTES;
+
+  // 6) Without any setting only a long storyboard does this, and says where the rows are
+  const many = Array.from({ length: 60 }, (_, i) => ({ id: `n${i + 1}`, duration: 4, action: `林夏慢慢走向靠窗的座位，停顿片刻，第 ${i + 1} 次回头`, characters: ['林夏'], ...(i === 40 && { dependsOn: ['n99'] }) }));
+  const longPath = write('long.json', { shots: many });
+  const long = rpc('ob_compile', { shotsPath: longPath });
+  assert.equal(long.compiled, undefined);
+  assert.deepEqual([long.shotCount, long.errors], [60, 1]);
+  assert.match(long.next, /errors 1, .*compiled 60/);
+  assert.ok(Buffer.byteLength(JSON.stringify(long)) < 1500);
+  assert.equal(rpc('ob_compile', { reportPath: long.reportPath, section: 'errors' }).items[0].id, 'n41');
+  assert.equal(rpc('ob_compile', { reportPath: long.reportPath, section: 'compiled', offset: 48, limit: 24 }).items.length, 12);
+  assert.equal(rpc('ob_compile', { shotsPath: longPath, detail: 'full' }).compiled.length, 60);
+  assert.equal(rpc('ob_compile', { shots: many }).compiled.length, 60, '直接传入的分镜没有可放报告的项目文件夹，保留全量');
+  options.env.OB_AUTO_SUMMARY_BYTES = '0';
+  assert.equal(rpc('ob_compile', { shotsPath: longPath }).compiled.length, 60, '0 关闭自动摘要');
+  delete options.env.OB_AUTO_SUMMARY_BYTES;
+  // No report can be saved: the rows must not be lost.
+  fs.rmSync(path.join(dir, '.ob-cache'), { recursive: true, force: true });
+  fs.rmSync(path.join(path.dirname(longPath), '.ob-cache'), { recursive: true, force: true });
+  fs.writeFileSync(path.join(path.dirname(longPath), '.ob-cache'), 'not a folder');
+  assert.equal(rpc('ob_compile', { shotsPath: longPath }).compiled.length, 60);
+});
+
+test('标准 MCP 与 CLI：角色、说话人、服装与场景拼写相近时给出候选提示，不误报自由场景', t => {
+  const { write, rpc, options } = project(t);
+  const castPath = write('cast.json', {
+    characters: {
+      林夏: { look: '黑色短发，米色风衣', ref: 'lin.png', outfits: { 职场: { look: '白衬衫' } } },
+      周野: { look: '深灰夹克', ref: 'zhou.png' }
+    },
+    scenes: {
+      咖啡馆: { desc: '靠窗卡座暖光', ref: 'cafe.png' }
+    }
+  });
+  write('lin.png', 'x');
+  write('zhou.png', 'x');
+  write('cafe.png', 'x');
+  const shotsPath = write('shots.json', [
+    { id: 's01', duration: 4, characters: ['林厦'], scene: '咖啡管', action: '推门进来' },
+    { id: 's02', duration: 4, characters: ['林夏'], speaker: '林厦', wear: { 林夏: '职常' }, scene: '雨夜街头', action: '回头', line: '别走。' }
+  ]);
+  const req = { shotsPath, castPath, detail: 'full' };
+  const mcpRes = rpc('ob_compile', req);
+  const cliRes = JSON.parse(execFileSync(process.execPath, [bin, 'call', 'ob_compile', write('req.json', req)], options));
+  assert.deepEqual(cliRes, mcpRes);
+
+  const by = (id, code) => mcpRes.warnings.find(w => w.id === id && w.code === code);
+  assert.match(by('s01', 'MISSING_CAST_REF').msg, /是不是「林夏」？.*不会带入外貌与参考图/);
+  assert.match(by('s01', 'MISSING_SCENE_REF').msg, /是不是「咖啡馆」？/);
+  assert.match(by('s02', 'SPEAKER_NOT_IN_SHOT').msg, /是不是「林夏」？/);
+  assert.match(by('s02', 'OUTFIT_UNKNOWN').msg, /是不是「职场」？可选：职场/);
+  assert.equal(by('s02', 'MISSING_SCENE_REF'), undefined, '非相近自由场景名不误报');
 });

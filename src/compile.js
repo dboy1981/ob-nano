@@ -251,7 +251,61 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
 
 const MISSING_FILES_SHOWN = 8;
 const SHOTS_SHOWN = 8;
+const CAST_LIST_SHOWN = 6;
 const listShots = ids => `${ids.slice(0, SHOTS_SHOWN).join('、')}${ids.length > SHOTS_SHOWN ? ' 等' : ''}`;
+const formatNames = names => names.map(name => `「${name}」`).join('、');
+const normalizeName = value => String(value || '').trim().toLowerCase().replace(/[\s·•・._-]+/g, '');
+
+function damerauDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        best = Math.min(best, dp[i - 2][j - 2] + 1);
+      }
+      dp[i][j] = best;
+    }
+  }
+  return dp[m][n];
+}
+
+// Suggest close character, outfit, or scene names on a likely typo without flagging unrelated entries.
+export function suggestCloseNames(raw, candidates, maxSuggestions = 3) {
+  const target = normalizeName(raw);
+  if (!target || !Array.isArray(candidates) || !candidates.length) return [];
+  const a = [...target];
+  const scored = [];
+  const seen = new Set();
+  for (const cand of candidates) {
+    const text = String(cand || '');
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const norm = normalizeName(text);
+    if (!norm) continue;
+    if (norm === target) {
+      scored.push({ name: text, rank: 0, dist: 0 });
+      continue;
+    }
+    const b = [...norm];
+    const maxLen = Math.max(a.length, b.length);
+    const minLen = Math.min(a.length, b.length);
+    const dist = damerauDistance(a, b);
+    const maxDist = maxLen <= 1 ? 0 : (maxLen >= 6 ? 2 : 1);
+    if (dist <= maxDist) {
+      scored.push({ name: text, rank: 1, dist });
+    } else if (minLen >= 2 && (norm.includes(target) || target.includes(norm))) {
+      scored.push({ name: text, rank: 2, dist });
+    }
+  }
+  scored.sort((x, y) => x.rank - y.rank || x.dist - y.dist || x.name.length - y.name.length);
+  return scored.slice(0, maxSuggestions).map(item => item.name);
+}
 
 // Pictures and voices named in cast.json / scenes.json that are not on disk. Paths are relative to that
 // file; the working directory also counts. Links and platform asset ids (no extension) are not files.
@@ -324,6 +378,8 @@ export function compileStoryboard(input = {}) {
 
   const castDict = rawCast.characters && typeof rawCast.characters === 'object' ? rawCast.characters : rawCast;
   const sceneDict = Object.keys(rawScenes).length ? rawScenes : (rawCast.scenes && typeof rawCast.scenes === 'object' ? rawCast.scenes : {});
+  const castNames = Object.keys(castDict).filter(k => !(castDict === rawCast && k === 'scenes' && sceneDict === rawCast.scenes));
+  const sceneNames = Object.keys(sceneDict);
 
   // Only files are checked: inline cast and scenes have no folder to resolve paths against.
   const folderOf = (inline, file) => (inline == null && file ? path.dirname(resolveSafePath(file)) : null);
@@ -352,15 +408,24 @@ export function compileStoryboard(input = {}) {
     if (speaker?.ambiguous) {
       warnings.push({ id: shot.id, code: 'SPEAKER_AMBIGUOUS', msg: `镜头 ${shot.id} 有多个角色和台词但没写 speaker，视频模型可能让错的人开口，请用 speaker 指定说话人` });
     } else if (speaker?.notInShot) {
-      warnings.push({ id: shot.id, code: 'SPEAKER_NOT_IN_SHOT', msg: `说话人「${speaker.name}」不在镜头 ${shot.id} 的 characters 中，已按画外音处理；若应出镜请加入 characters` });
+      const inShotGuesses = suggestCloseNames(speaker.name, chars);
+      const castGuesses = !Object.hasOwn(castDict, speaker.name) ? suggestCloseNames(speaker.name, castNames) : [];
+      const hint = inShotGuesses.length
+        ? `（是不是${formatNames(inShotGuesses)}？）`
+        : (castGuesses.length ? `（cast 中相近角色：${formatNames(castGuesses)}）` : '');
+      warnings.push({ id: shot.id, code: 'SPEAKER_NOT_IN_SHOT', msg: `说话人「${speaker.name}」不在镜头 ${shot.id} 的 characters 中${hint}，已按画外音处理；若应出镜请加入 characters` });
     }
-    const voiceRef = (speaker?.name && castDict[speaker.name]?.voice) || null;
+    const voiceRef = (speaker?.name && Object.hasOwn(castDict, speaker.name) && castDict[speaker.name]?.voice) || null;
     checkFile(voiceRef, castDir, `「${speaker?.name}」音色`, shot.id);
 
     for (const name of chars) {
-      const info = castDict[name];
-      if (!info) {
-        warnings.push({ id: shot.id, code: 'MISSING_CAST_REF', msg: `角色「${name}」未在 cast 中定义` });
+      const info = Object.hasOwn(castDict, name) ? castDict[name] : null;
+      if (!info || typeof info !== 'object') {
+        const guesses = suggestCloseNames(name, castNames);
+        const hint = guesses.length
+          ? `（是不是${formatNames(guesses)}？）`
+          : (castNames.length > 0 && castNames.length <= CAST_LIST_SHOWN ? `（cast 已定义：${castNames.join('、')}）` : '');
+        warnings.push({ id: shot.id, code: 'MISSING_CAST_REF', msg: `角色「${name}」未在 cast 中定义${hint}，该镜不会带入外貌与参考图` });
         castEntries.push([name, { look: name }]);
         continue;
       }
@@ -372,7 +437,12 @@ export function compileStoryboard(input = {}) {
         checkFile(ref, castDir, `「${name}」参考图`, shot.id);
       }
       if (dressed.unknown) {
-        warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 里「${name}」的服装「${wanted}」不在 cast 的 outfits 中${dressed.names.length ? `（可选：${dressed.names.join('、')}）` : ''}，已按基础造型编译` });
+        const guesses = suggestCloseNames(wanted, dressed.names);
+        const choices = dressed.names.length ? `可选：${dressed.names.join('、')}` : '';
+        const hint = guesses.length
+          ? `（是不是${formatNames(guesses)}？${choices}）`
+          : (choices ? `（${choices}）` : '');
+        warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 里「${name}」的服装「${wanted}」不在 cast 的 outfits 中${hint}，已按基础造型编译` });
       }
       const use = usage.get(name) || { shots: new Set(), speaks: false, noLook: null, noRef: null };
       usage.set(name, use);
@@ -382,12 +452,23 @@ export function compileStoryboard(input = {}) {
       if (!dressed.refs.length) use.noRef ??= { id: shot.id, outfits: wanted ? [] : dressed.names };
     }
     for (const name of Object.keys(wear)) {
-      if (!chars.includes(name)) warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 的 wear 写了「${name}」，但该角色不在 characters 中` });
+      if (!chars.includes(name)) {
+        const guesses = suggestCloseNames(name, chars);
+        const hint = guesses.length ? `（是不是${formatNames(guesses)}？）` : '';
+        warnings.push({ id: shot.id, code: 'OUTFIT_UNKNOWN', msg: `镜头 ${shot.id} 的 wear 写了「${name}」，但该角色不在 characters 中${hint}` });
+      }
     }
 
-    const sceneEntry = shot.scene ? sceneDict[shot.scene] : null;
-    addRef(sceneEntry?.ref, `场景「${shot.scene}」`);
-    checkFile(sceneEntry?.ref, sceneDir, `场景「${shot.scene}」`, shot.id);
+    const sceneRaw = typeof shot.scene === 'string' ? shot.scene : '';
+    const sceneEntry = sceneRaw && Object.hasOwn(sceneDict, sceneRaw) ? sceneDict[sceneRaw] : null;
+    if (sceneRaw && !sceneEntry && sceneNames.length) {
+      const guesses = suggestCloseNames(sceneRaw, sceneNames);
+      if (guesses.length) {
+        warnings.push({ id: shot.id, code: 'MISSING_SCENE_REF', msg: `场景「${sceneRaw}」未在 scenes 中定义（是不是${formatNames(guesses)}？），该镜不会带入场景描述与参考图` });
+      }
+    }
+    addRef(sceneEntry?.ref, `场景「${sceneRaw}」`);
+    checkFile(sceneEntry?.ref, sceneDir, `场景「${sceneRaw}」`, shot.id);
     const uniqueRefs = [...refOwners.keys()];
     const deps = depsMap.get(shot.id) || [];
 

@@ -18,6 +18,7 @@ const EPS = 1e-3;
 const MAX_OPS = 100;
 const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'note', 'fit', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'fit', 'motion', 'look']);
+const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
 const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
@@ -128,6 +129,198 @@ function splitOverlays(overlays, from, to) {
 
 function withTrim(clip, a, b) {
   return { ...clip, trim: [round(a, 4), round(b, 4)] };
+}
+
+const hasLayers = tl => (Array.isArray(tl.sfx) && tl.sfx.length > 0) || (Array.isArray(tl.texts) && tl.texts.length > 0);
+const clipTag = (item, idx) => `第 ${idx + 1} 段${item.clip.id ? `（${item.clip.id}）` : ''}`;
+const sfxTag = s => `${String(s?.src || 'sfx').split(/[/\\]/).pop()} @ ${round(Number(s?.at) || 0)}s`;
+const textTag = t => {
+  const raw = String(t?.text || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return `HTML文字 @ ${round(Number(t?.start ?? 0))}s`;
+  return `「${raw.length > 12 ? `${raw.slice(0, 12)}…` : raw}」`;
+};
+
+function ownerStart(items, t) {
+  const k = items.findLastIndex(it => t >= it.start - EPS);
+  return k < 0 ? 0 : k;
+}
+
+function ownerEnd(items, ts, te) {
+  const sk = ownerStart(items, ts);
+  if (te <= ts + EPS) return sk;
+  const k = items.findLastIndex(it => te > it.start + EPS);
+  return k < sk ? sk : k;
+}
+
+// Map an output timestamp inside oldItem to its corresponding moment on newItem.
+// Preserves exact source-frame timing across trim, speed and ramp changes.
+function mapInClip(oldItem, newItem, t, { keepEntry = false } = {}) {
+  const local = t - oldItem.start;
+  if (oldItem.clip.src !== newItem.clip.src) {
+    const clamped = Math.max(0, Math.min(newItem.dur, local));
+    return { time: newItem.start + clamped, srcChanged: true, outOfTrim: local > newItem.dur + EPS };
+  }
+  if (
+    Math.abs(oldItem.a - newItem.a) <= EPS &&
+    Math.abs(oldItem.b - newItem.b) <= EPS &&
+    oldItem.speed === newItem.speed &&
+    !oldItem.ramp && !newItem.ramp
+  ) {
+    return { time: newItem.start + Math.max(0, Math.min(newItem.dur, local)), outOfTrim: false };
+  }
+  const clampedLocal = Math.max(0, Math.min(oldItem.dur, local));
+  const srcSec = oldItem.map.src(clampedLocal);
+  if (keepEntry && local <= EPS) return { time: newItem.start, outOfTrim: false };
+  if (srcSec < newItem.a - EPS) return { time: newItem.start, outOfTrim: true };
+  if (srcSec > newItem.b + EPS) return { time: newItem.end, outOfTrim: true };
+  const s = Math.max(newItem.a, Math.min(newItem.b, srcSec));
+  return { time: newItem.start + newItem.map.out(s), outOfTrim: false };
+}
+
+function groupByClip(entries) {
+  const map = new Map();
+  for (const e of entries) {
+    if (!map.has(e.clip)) map.set(e.clip, []);
+    map.get(e.clip).push(e.label);
+  }
+  return map;
+}
+
+// Keep top-level sfx and texts attached to their owning clips across clip edits.
+// oldToNew maps each index in before.items to its new index in after.items (or -1 if removed).
+function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 } = {}) {
+  if (!hasLayers(tl) || !before.items.length || !after.items.length) return;
+  const droppedSfx = [];
+  const trimmedOutSfx = [];
+  const srcChangedClips = new Set();
+
+  if (Array.isArray(tl.sfx) && tl.sfx.length) {
+    const nextSfx = [];
+    for (const s of tl.sfx) {
+      const at = Number(s.at) || 0;
+      const k = ownerStart(before.items, at);
+      const nk = oldToNew[k];
+      if (nk < 0) {
+        droppedSfx.push(sfxTag(s));
+        continue;
+      }
+      const m = mapInClip(before.items[k], after.items[nk], at, { keepEntry: true });
+      if (m.srcChanged) srcChangedClips.add(k);
+      if (m.outOfTrim && !m.srcChanged) {
+        trimmedOutSfx.push({ clip: k, label: sfxTag(s) });
+        continue;
+      }
+      nextSfx.push({ ...s, at: Math.max(0, round(m.time)) });
+    }
+    tl.sfx = nextSfx;
+  }
+
+  const droppedTexts = [];
+  const trimmedTexts = [];
+  const trimDroppedTexts = [];
+  const trimShortenedTexts = [];
+  const reorderedTexts = [];
+
+  if (Array.isArray(tl.texts) && tl.texts.length) {
+    const nextTexts = [];
+    for (const t of tl.texts) {
+      const ts = Number(t.start ?? 0);
+      const hasEnd = t.end != null;
+      const te = hasEnd ? Number(t.end) : ts + 3;
+      const fullTail = hasEnd && te > before.total + EPS;
+      const sk = ownerStart(before.items, ts);
+      const ek = ownerEnd(before.items, ts, te);
+      const nsk = oldToNew[sk];
+      const nek = oldToNew[ek];
+
+      if (nsk < 0 && nek < 0) {
+        droppedTexts.push(textTag(t));
+        continue;
+      }
+
+      let newStart;
+      let newEnd;
+      let touchedByRemove = false;
+      let touchedByTrim = false;
+      let trimClip = sk;
+      let reordered = false;
+
+      if (nsk < 0) {
+        const firstSurv = oldToNew.slice(sk + 1, ek + 1).find(x => x >= 0);
+        newStart = after.items[firstSurv].start;
+        const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
+        newEnd = me.time;
+        touchedByRemove = true;
+      } else if (nek < 0) {
+        const ms = mapInClip(before.items[sk], after.items[nsk], ts);
+        newStart = ms.time;
+        let lastSurv = nsk;
+        for (let idx = ek - 1; idx >= sk; idx--) {
+          if (oldToNew[idx] >= 0) { lastSurv = oldToNew[idx]; break; }
+        }
+        newEnd = after.items[lastSurv].end;
+        touchedByRemove = true;
+      } else {
+        const ms = mapInClip(before.items[sk], after.items[nsk], ts);
+        const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
+        if (ms.srcChanged) srcChangedClips.add(sk);
+        if (me.srcChanged) srcChangedClips.add(ek);
+        newStart = ms.time;
+        newEnd = me.time;
+        if ((ms.outOfTrim && !ms.srcChanged) || (me.outOfTrim && !me.srcChanged)) {
+          touchedByTrim = true;
+          trimClip = me.outOfTrim && !me.srcChanged ? ek : sk;
+        }
+        if (sk < ek && (nsk > nek || newEnd <= newStart + 0.04)) {
+          const dur = Math.max(0.1, te - ts);
+          newEnd = Math.min(after.total, newStart + dur);
+          if (newEnd - newStart <= 0.04) {
+            newStart = Math.max(0, after.total - dur);
+            newEnd = after.total;
+          }
+          reordered = true;
+        }
+      }
+
+      if (newEnd - newStart <= 0.04) {
+        if (touchedByRemove) droppedTexts.push(textTag(t));
+        else if (touchedByTrim) trimDroppedTexts.push({ clip: trimClip, label: textTag(t) });
+        continue;
+      }
+
+      if (touchedByRemove) trimmedTexts.push(textTag(t));
+      else if (touchedByTrim) trimShortenedTexts.push({ clip: trimClip, label: textTag(t) });
+      if (reordered) reorderedTexts.push(textTag(t));
+
+      const outStart = Math.max(0, round(newStart));
+      const outEnd = round(newEnd);
+      const keepImplicitEnd = !hasEnd && !touchedByRemove && !touchedByTrim && !reordered && Math.abs((newEnd - newStart) - (te - ts)) <= EPS;
+      nextTexts.push(keepImplicitEnd ? { ...t, start: outStart } : { ...t, start: outStart, end: Math.max(outStart + 0.05, outEnd) });
+    }
+    tl.texts = nextTexts;
+  }
+
+  if (removedIndex >= 0) {
+    const tag = clipTag(before.items[removedIndex], removedIndex);
+    if (droppedSfx.length) warnings.push(`${tag}已删除，随该段移除 ${droppedSfx.length} 条音效：${droppedSfx.join('、')}`);
+    if (droppedTexts.length) warnings.push(`${tag}已删除，随该段移除 ${droppedTexts.length} 条文字：${droppedTexts.join('、')}`);
+    if (trimmedTexts.length) warnings.push(`${tag}已删除，跨段文字已截短，请核对：${trimmedTexts.join('、')}`);
+  }
+  for (const [k, labels] of groupByClip(trimmedOutSfx)) {
+    warnings.push(`${clipTag(before.items[k], k)}裁剪后，移除落在裁掉区间内的音效：${labels.join('、')}`);
+  }
+  for (const [k, labels] of groupByClip(trimDroppedTexts)) {
+    warnings.push(`${clipTag(before.items[k], k)}裁剪后，移除落在裁掉区间内的文字：${labels.join('、')}`);
+  }
+  for (const [k, labels] of groupByClip(trimShortenedTexts)) {
+    warnings.push(`${clipTag(before.items[k], k)}裁剪后，文字已截短，请核对：${labels.join('、')}`);
+  }
+  for (const k of srcChangedClips) {
+    warnings.push(`${clipTag(before.items[k], k)}已更换素材，请核对落在其中的音效或文字位置`);
+  }
+  if (reorderedTexts.length) {
+    warnings.push(`跨片段文字所跨片段顺序已变，已保留原时长，请核对位置：${reorderedTexts.join('、')}`);
+  }
 }
 
 // Remove clip-local output range [ls, le) from item; returns replacement clips.
@@ -356,9 +549,19 @@ async function applyOp(tl, op, ctx) {
   if (kind === 'move') {
     const i = clipAt(tl, op.clip);
     assertUnlocked(tl.clips[i], op.clip);
+    const to = Math.max(1, Math.min(tl.clips.length, Number(op.to) || 1));
+    const toIdx = to - 1;
+    const before = hasLayers(tl) && toIdx !== i ? await layout(tl, sourceInfo) : null;
     const [c] = tl.clips.splice(i, 1);
-    const to = Math.max(1, Math.min(tl.clips.length + 1, Number(op.to) || 1));
-    tl.clips.splice(to - 1, 0, c);
+    tl.clips.splice(toIdx, 0, c);
+    if (before) {
+      const order = before.items.map((_, idx) => idx);
+      const [m] = order.splice(i, 1);
+      order.splice(toIdx, 0, m);
+      const oldToNew = Array(before.items.length).fill(-1);
+      order.forEach((oldIdx, newIdx) => { oldToNew[oldIdx] = newIdx; });
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
+    }
     return;
   }
 
@@ -380,7 +583,12 @@ async function applyOp(tl, op, ctx) {
       next.trim = [round(op.start ?? n.a, 4), round(op.end ?? n.b, 4)];
     }
     await normalizeClip(next, sourceInfo);
+    const before = hasLayers(tl) && fields.some(k => TIMING_FIELDS.has(k)) ? await layout(tl, sourceInfo) : null;
     tl.clips[i] = next;
+    if (before) {
+      const oldToNew = before.items.map((_, idx) => idx);
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
+    }
     return;
   }
 
@@ -388,6 +596,7 @@ async function applyOp(tl, op, ctx) {
     const fields = Object.keys(op).filter(k => k !== 'op' && k !== 'src');
     need(fields.length > 0, 'set_all 至少要改一个字段');
     for (const k of fields) need(BULK_FIELDS.has(k), `set_all 不支持字段：${k}（可用：${[...BULK_FIELDS].join(', ')}）`);
+    const before = hasLayers(tl) && fields.some(k => TIMING_FIELDS.has(k)) ? await layout(tl, sourceInfo) : null;
     let changed = 0;
     for (let i = 0; i < tl.clips.length; i++) {
       const c = tl.clips[i];
@@ -402,6 +611,10 @@ async function applyOp(tl, op, ctx) {
       changed++;
     }
     if (!changed) warnings.push('set_all 没有命中任何未锁定片段');
+    else if (before) {
+      const oldToNew = before.items.map((_, idx) => idx);
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
+    }
     return;
   }
 
@@ -421,22 +634,34 @@ async function applyOp(tl, op, ctx) {
   if (kind === 'retime') {
     const f = Number(op.factor);
     need(Number.isFinite(f) && f > 0, 'retime 需要正数 factor');
+    const before = hasLayers(tl) && Math.abs(f - 1) > EPS ? await layout(tl, sourceInfo) : null;
+    let changed = 0;
     for (let i = 0; i < tl.clips.length; i++) {
       const c = tl.clips[i];
       if (c.locked) continue;
       const s = (c.speed != null ? Number(c.speed) : 1) * f;
       need(s >= 0.25 && s <= 4, `第 ${i + 1} 段变速后为 ${round(s)}，超出 0.25–4`);
       tl.clips[i] = { ...c, speed: round(s, 4) };
+      changed++;
+    }
+    if (before && changed > 0) {
+      const oldToNew = before.items.map((_, idx) => idx);
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
     }
     return;
   }
 
   if (kind === 'copy') {
     const i = clipAt(tl, op.clip);
+    const before = hasLayers(tl) ? await layout(tl, sourceInfo) : null;
     const c = clone(tl.clips[i]);
     c.id = `${c.id || `c${i + 1}`}-copy`;
     delete c.locked;
     tl.clips.splice(i + 1, 0, c);
+    if (before) {
+      const oldToNew = before.items.map((_, idx) => (idx <= i ? idx : idx + 1));
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
+    }
     return;
   }
 
@@ -444,7 +669,12 @@ async function applyOp(tl, op, ctx) {
     const i = clipAt(tl, op.clip);
     assertUnlocked(tl.clips[i], op.clip);
     need(tl.clips.length > 1, '不能删除最后一段');
+    const before = hasLayers(tl) ? await layout(tl, sourceInfo) : null;
     tl.clips.splice(i, 1);
+    if (before) {
+      const oldToNew = before.items.map((_, idx) => (idx < i ? idx : idx === i ? -1 : idx - 1));
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings, { removedIndex: i });
+    }
     return;
   }
 
@@ -453,7 +683,13 @@ async function applyOp(tl, op, ctx) {
     for (const k of Object.keys(op.clip)) need(CLIP_FIELDS.has(k), `insert 不支持字段：${k}`);
     await normalizeClip(op.clip, sourceInfo);
     const to = op.to == null ? tl.clips.length + 1 : Math.max(1, Math.min(tl.clips.length + 1, Number(op.to)));
-    tl.clips.splice(to - 1, 0, clone(op.clip));
+    const toIdx = to - 1;
+    const before = hasLayers(tl) ? await layout(tl, sourceInfo) : null;
+    tl.clips.splice(toIdx, 0, clone(op.clip));
+    if (before) {
+      const oldToNew = before.items.map((_, idx) => (idx < toIdx ? idx : idx + 1));
+      syncLayers(tl, before, await layout(tl, sourceInfo), oldToNew, warnings);
+    }
     return;
   }
 
