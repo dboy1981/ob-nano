@@ -45,7 +45,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 
 ## 长视频制作与精简回执
 
-`ob_compile`、`ob_inspect` 和 `ob_render` 支持 `detail:"summary"`。省略或传 `"full"` 保留原回执。优先传文件路径。摘要包含计数、异常位置或交付路径，明细保存在项目的 `.ob-cache/reports/`。按以下顺序传入工具参数。
+`ob_compile`、`ob_inspect` 和 `ob_render` 支持 `detail:"summary"`。省略或传 `"full"` 得到完整回执；例外是从文件编译的长分镜：省略 `detail` 且结果超过 16 KB 时，`ob_compile` 自动改回摘要，`next` 写明明细怎么读（需要全部时传 `"full"`，设 `OB_AUTO_SUMMARY_BYTES=0` 可关闭）。优先传文件路径。摘要包含计数、异常位置或交付路径，明细保存在项目的 `.ob-cache/reports/`。按以下顺序传入工具参数。
 
 1. 给 `ob_compile` 传 `{"shotsPath":"shots.json","detail":"summary"}`。
 2. 继续用 `ob_compile` 读取任一工具的报告。将 `reportPath` 换成上一步返回值，例如 `{"reportPath":"…","section":"compiled","id":"s17"}`。批量质检的 `flagged` 是从 0 开始的异常位置，用 `section:"items"` 和 `offset` 定位。每页默认 1 条，`limit` 最多 24 条。可选列表见 [工作流](skills/ob-nano/SKILL.md)。
@@ -79,7 +79,7 @@ node bin/ob-nano.js help ob_render
 
 ### 需要明细时使用 compact
 
-`ob_compile`、`ob_inspect`、`ob_frame`、`ob_render` 可选 `detail:"compact"`。例如给 ob_compile 传 `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`。只需要计数时继续用 summary。省略 detail 时保留原有行为。
+`ob_compile`、`ob_inspect`、`ob_frame`、`ob_render` 可选 `detail:"compact"`。例如给 ob_compile 传 `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`。只需要计数时继续用 summary。
 
 - 列表较短时仍是对象数组。若列式编码更小，则以 `cols` 对齐 `rows`，每行合并共享的 `defaults` 和 `extras[行号]`。若某列有 `dict[列名]`，行中的数字是字典下标。字典和行号从 0 开始。省略的空错误、告警和建议列表按空数组处理。
 - 质检保留计数和异常素材。省略正常项时，剩余 items 的 offset 对应原始位置，完整报告可按需读取。时间线修改使用 timelinePath，返回 rev 和实际 delta。clip、from 从 1 开始，set 和 unset 表示更新与删除字段，from/remove/insert 表示替换区间。时间线全局变化见 settings。不要执行返回的 delta。
@@ -103,7 +103,7 @@ node bin/ob-nano.js help ob_render
 
 ### 自动判断交接时机
 
-在项目根目录保存 `.ob-budget.json`（或通过 `budgetPath` 传任意预算文件），例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。文件型调用会在 `OB_ROOTS` 范围内向上最多 3 层自动发现 `.ob-budget.json`（设 `OB_AUTO_BUDGET=0` 可关闭），无需每步手传 `budgetPath`。未放预算文件时沿用原行为（也可设 `OB_AUTO_SUMMARY_BYTES` 在回执超阈值时自动降级为摘要）。
+在项目根目录保存 `.ob-budget.json`（或通过 `budgetPath` 传任意预算文件），例如 `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`。每个新上下文使用不同的 run。文件型调用会在 `OB_ROOTS` 范围内向上最多 3 层自动发现 `.ob-budget.json`（设 `OB_AUTO_BUDGET=0` 可关闭），无需每步手传 `budgetPath`。未放预算文件时不计量（可设 `OB_AUTO_SUMMARY_BYTES` 字节数，让分镜、质检和渲染的回执都在超过时自动改回摘要）。
 
 - 显式传 `budgetPath` 或自动发现 `.ob-budget.json` 时，文件型分镜、质检和渲染默认返回摘要。达到任一上限，当次符合条件的 summary 或 compact 调用会一并生成交接。收到 `budget.action:"use_handoff"` 时，在新上下文读取 handoffPath。若为 `handoff_at_boundary`，在下一次合适的制作操作交接，不要重放刚才的操作。显式 full 保留完整结果。当全部参考文件齐备且存在 2 个及以上 `i2v` 镜头时，`ob_compile` 摘要还会返回 `nextHint:"ready_for_wave_handoff"` 提醒切入独立 Sub Agent/新会话执行波次。也可用 `OB_BUDGET_PATH` 指向预算文件，此时要显式选 summary 或 compact 才会自动交接。
 - 用 `ob_compile({"budgetPath":"budget.json"})` 或 `node bin/ob-nano.js budget budget.json` 只读查询。默认阈值为 12 次调用或 32 KiB 参数与回执合计，按紧凑 JSON 的 UTF-8 字节数计，回执只计一份。门槛是交接提醒，不中断制作。并发调用可能在下一次检查才触发提醒。

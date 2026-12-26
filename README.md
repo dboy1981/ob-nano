@@ -45,7 +45,7 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 
 ## Long productions and compact replies
 
-Use `detail:"summary"` with `ob_compile`, `ob_inspect` and `ob_render`. Omit it or use `"full"` for the original response. Prefer file paths. Summaries carry counts, exception positions or deliverable paths. Detailed snapshots live under the project's `.ob-cache/reports/`.
+Use `detail:"summary"` with `ob_compile`, `ob_inspect` and `ob_render`. Omit it or use `"full"` for the full response. The exception is a long storyboard compiled from a file: without `detail`, an `ob_compile` result over 16 KB comes back as a summary, and `next` says how to read the rows (pass `"full"` for everything, or set `OB_AUTO_SUMMARY_BYTES=0` to turn this off). Prefer file paths. Summaries carry counts, exception positions or deliverable paths. Detailed snapshots live under the project's `.ob-cache/reports/`.
 
 1. Call `ob_compile` with `{"shotsPath":"shots.json","detail":"summary"}`.
 2. Use `ob_compile` to read a report from any of these tools. Substitute the returned path in `{"reportPath":"…","section":"compiled","id":"s17"}`. QC returns zero-based `flagged` offsets for `section:"items"`. Pages default to one item, with a maximum `limit` of 24. See the [workflow](skills/ob-nano/SKILL.md) for sections.
@@ -79,7 +79,7 @@ Resume only on `pending:true`, which `ob_inspect` and `ob_render` return after a
 
 ### Compact details
 
-Use `detail:"compact"` with `ob_compile`, `ob_inspect`, `ob_frame` or `ob_render`. For example, call ob_compile with `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`. Prefer summary for counts alone. Omitting detail preserves previous behavior.
+Use `detail:"compact"` with `ob_compile`, `ob_inspect`, `ob_frame` or `ob_render`. For example, call ob_compile with `{"shotsPath":"shots.json","detail":"compact","maxBytes":4096}`. Prefer summary for counts alone.
 
 - Short lists remain object arrays. When a table saves bytes, pair `cols` with each row in `rows`, merge shared `defaults` and `extras[rowIndex]`, and look up coded cells in `dict[columnName]` if present. Row and dictionary indexes start at zero. Absent empty error, warning, issue and suggestion lists mean no entries.
 - QC retains counts and exceptions. When normal items are omitted, use the remaining items' original offsets with the saved report. Edits require timelinePath and return rev and actual delta. One-based clip changes have set/unset fields. One-based from/remove/insert replaces a range. Global changes appear under settings. Never execute the returned delta.
@@ -103,7 +103,7 @@ The original operation still runs and returns a separate `handoffPath`. Use the 
 
 ### Automatic handoff recommendations
 
-Save `.ob-budget.json` in the project root (or pass any budget file via `budgetPath`), for example `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`. Give each fresh context a different run. File-backed calls automatically discover `.ob-budget.json` up to 3 parent folders within `OB_ROOTS` (disable with `OB_AUTO_BUDGET=0`), so you do not have to repeat `budgetPath` on every call. Without a budget file, behavior is unchanged (or set `OB_AUTO_SUMMARY_BYTES` to spill oversized replies to summary automatically).
+Save `.ob-budget.json` in the project root (or pass any budget file via `budgetPath`), for example `{"run":"ep01-a","maxCalls":12,"maxToolBytes":32768}`. Give each fresh context a different run. File-backed calls automatically discover `.ob-budget.json` up to 3 parent folders within `OB_ROOTS` (disable with `OB_AUTO_BUDGET=0`), so you do not have to repeat `budgetPath` on every call. Without a budget file nothing is metered (set `OB_AUTO_SUMMARY_BYTES` to a byte count to turn oversized compile, inspect and render replies into summaries).
 
 - An explicit `budgetPath` or auto-discovered `.ob-budget.json` defaults file-backed production calls to summary. At any threshold, eligible summary or compact calls create a handoff in the same operation. On `budget.action:"use_handoff"`, open handoffPath in a fresh context. On `handoff_at_boundary`, use the next appropriate production call. Never repeat a committed edit. Explicit full keeps details. When all refs are ready for ≥2 `i2v` shots, `ob_compile` summary also emits `nextHint:"ready_for_wave_handoff"` to signal a clean subagent/session boundary. To meter through `OB_BUDGET_PATH`, select summary or compact explicitly for automatic handoff.
 - Read counters via `ob_compile({"budgetPath":"budget.json"})` or `node bin/ob-nano.js budget budget.json`. Defaults are 12 calls or 32 KiB of combined compact UTF-8 argument and reply JSON, counting one copy. Thresholds are advisory. Concurrent calls may cross a threshold before the next check.
