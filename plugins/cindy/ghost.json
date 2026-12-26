@@ -406,7 +406,7 @@
           },
           "mv": {
             "type": "object",
-            "description": "music_video: {beatsPerShot:4|8|16, performer, style}"
+            "description": "music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] absolute song seconds for singing}"
           },
           "range": {
             "type": "array",

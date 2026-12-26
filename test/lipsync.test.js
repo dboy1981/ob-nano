@@ -173,11 +173,21 @@ test('lipsync: ob_inspect 检出静态闭嘴出声，ob_fix 支持 audioShift、
   assert.ok(dubRes.dubFit && dubRes.dubFit.tempo >= 0.88 && dubRes.dubFit.tempo <= 1.15);
   assert.ok((await probeMedia(dubbedOut)).audio);
 
-  // lipSync=true without bridge returns clear TOOL_MISSING error
-  await assert.rejects(
-    fixClip({ src: staticTalk, dub: dubWav, lipSync: true, out: path.join(dir, 'no_bridge.mp4') }),
-    err => err.code === 'TOOL_MISSING' && /OB_NANO_LIPSYNC_CMD/.test(err.message)
-  );
+  // Exercise the missing-bridge path even on a workstation with a real model.
+  const keys = ['OB_NANO_LIPSYNC_CMD', 'OB_NANO_LIPSYNC_PYTHON'];
+  const previous = keys.map(key => process.env[key]);
+  try {
+    for (const key of keys) process.env[key] = path.join(dir, 'not-installed');
+    await assert.rejects(
+      fixClip({ src: staticTalk, dub: dubWav, lipSync: true, out: path.join(dir, 'no_bridge.mp4') }),
+      err => err.code === 'TOOL_MISSING' && /OB_NANO_LIPSYNC_CMD/.test(err.message)
+    );
+  } finally {
+    keys.forEach((key, i) => {
+      if (previous[i] === undefined) delete process.env[key];
+      else process.env[key] = previous[i];
+    });
+  }
 
   // Mock external lipSync bridge works cross-platform via process.execPath
   const mockBridge = path.join(dir, 'mock-ls.mjs');

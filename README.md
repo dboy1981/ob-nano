@@ -61,7 +61,7 @@ For background music or timed layers, pass the following to `ob_render`. Add top
 
 Both tools select the encoder by output extension. MP3, WAV, FLAC, M4A and AAC exports are re-encoded at 48 kHz stereo. Source files are protected. A verified export replaces an existing destination. See the [audio timeline reference](skills/ob-nano-timeline/SKILL.md).
 
-## Make a singing and dancing music video
+## Make a vocal performance or dance video
 
 Save these arguments as `plan.json` and run `ob-nano call ob_frame plan.json`, or pass them to `ob_frame` over MCP.
 
@@ -71,7 +71,9 @@ Save these arguments as `plan.json` and run `ob-nano call ob_frame plan.json`, o
 
 Use at least four seconds of audio. Omit `range` for a whole track of up to 600 seconds. The board follows beats and energy changes, with timed movement prompts, absolute song windows (`dubRange`), shot-local seconds (`danceBeats`) and a `timeline` template with a continuous master track. Compile it with `ob_compile` and supply filmed or externally generated takes by shot ID. The host supplies any performance or singing model.
 
-For an external singing lip-sync model, give `ob_fix` the full aligned vocal stem as `dub`, the shot's `dubRange` and `lipSync:true`. Pass `inputs:[{"shotsPath":"shots.json"}]` to `ob_inspect` for identity, lip and motion checks. Local jumps mark frames for manual limb review. Motion peaks cannot establish anatomical correctness. See the [music video workflow](skills/ob-nano-music-video/SKILL.md) or `ob-nano://skills/ob-nano-music-video` for bridge setup, review and rendering.
+For a singer, set `mv` to `{"performance":"singing","aspect":"16:9","vocalRange":[3,15]}`. The optional vocal window uses absolute song seconds within `range` and defaults to the whole selection. Allow at least 0.5 s for the vocal and each nonempty intro or outro. The defaults remain `dance` and `9:16`. Other supported shapes are `16:9`, `21:9`, `1:1` and `4:5`.
+
+When supported, give the authorized external model the actual audio reference. Keep native lip motion. Each shot has a `songRange` in singing mode. Only sung shots have a `dubRange` and automatic lip checks. Pass `inputs:[{"shotsPath":"shots.json"}]` to `ob_inspect` to review by shot. Singing boards prefer `takes` over `fixed` unless explicitly overridden. Test an external `ob_fix` lip repair on a short problem shot before replacing any take. See the [music video workflow](skills/ob-nano-music-video/SKILL.md) or `ob-nano://skills/ob-nano-music-video`.
 
 ## Deliver a short clip
 

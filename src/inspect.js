@@ -324,7 +324,7 @@ export function takeTraits(item, info) {
   return {
     titleCard,
     still: Boolean(titleCard || item.still || info.synth || known?.still),
-    silent: Boolean(item.full ? !item.expectedLine && !item.danceBeats : item.silent || known?.silent)
+    silent: Boolean(item.full ? !item.expectedLine && !item.danceBeats && !item.singing : item.silent || known?.silent)
   };
 }
 
@@ -531,11 +531,12 @@ async function inspectOne(item, input) {
       issues.push({ code: 'CHECK_INCOMPLETE', msg: '无法分析舞蹈动作，请人工复核' });
     }
   }
-  const lsCheck = usable && info.audio && (item.expectedLine || input.lipSync === true || (item.danceBeats && input.lipSync !== false))
+  const checkSong = (item.singing || item.danceBeats) && input.lipSync !== false;
+  const lsCheck = usable && info.audio && item.singing !== false && (item.expectedLine || input.lipSync === true || checkSong)
     ? await analyzeLipSync(item.absPath, { hasAudio: true, smallFace: item.smallFace, size: info.video })
     : { lipSync: null, issues: [] };
   issues.push(...lsCheck.issues);
-  if (usable && item.danceBeats && input.lipSync !== false && !lsCheck.lipSync?.speechSpan) {
+  if (usable && checkSong && !lsCheck.lipSync?.speechSpan) {
     issues.push({ code: 'CHECK_INCOMPLETE', msg: '缺少可用的歌唱口型检测结果，请用带人声的镜头复查' });
   }
   if (!suggestedFix && lsCheck.lipSync?.suggestedAudioShift != null) {
@@ -598,6 +599,7 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
     }
     return {
       danceBeats: item.danceBeats,
+      singing: item.fromShots ? item.singing : undefined,
       id: String(item.id || `item_${idx + 1}`),
       rawPath: item.path,
       absPath: resolveSafePath(item.path, { mustExist: true }),

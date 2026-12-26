@@ -315,7 +315,9 @@ export async function musicVideoReport(input) {
   need(path.extname(out).toLowerCase() === '.json', 'music_video 需要 .json 分镜输出');
   const opts = input.mv ?? {};
   need(typeof opts === 'object' && !Array.isArray(opts), 'mv 须为对象');
-  const { beatsPerShot = 8, performer = '主唱', style = '' } = opts;
+  const { beatsPerShot = 8, performer = '主唱', style = '', performance = 'dance', aspect = '9:16' } = opts;
+  need(['dance', 'singing'].includes(performance), 'mv.performance 须为 dance 或 singing');
+  need(['9:16', '16:9', '21:9', '1:1', '4:5'].includes(aspect), 'mv.aspect 须为 9:16、16:9、21:9、1:1 或 4:5');
   need([4, 8, 16].includes(beatsPerShot), 'beatsPerShot 须为 4、8 或 16');
   need(typeof performer === 'string' && performer.trim() && performer.length <= 80 && typeof style === 'string' && style.length <= 500, '请提供简短的 performer 和 style');
   const info = await probeMedia(src);
@@ -325,10 +327,18 @@ export async function musicVideoReport(input) {
   need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) &&
     range[0] >= 0 && range[1] <= grid.duration && range[1] - range[0] >= 1, 'range 须在已分析音频内，至少 1 秒，最长分析前 600 秒');
   need(input.range || info.duration <= grid.duration + 0.25, '音频超过 600 秒，请指定前 600 秒内的 range 或先截取选段');
-  const board = planMusicVideo(grid, { range, beatsPerShot, performer: performer.trim(), style });
+  const { vocalRange = range } = opts;
+  if (opts.vocalRange !== undefined) {
+    need(performance === 'singing' && Array.isArray(vocalRange) && vocalRange.length === 2 &&
+      vocalRange.every(Number.isFinite) && vocalRange[0] >= range[0] && vocalRange[1] <= range[1] &&
+      vocalRange[1] - vocalRange[0] >= 0.5 &&
+      vocalRange.every((t, i) => t === range[i] || Math.abs(t - range[i]) >= 0.5),
+      'mv.vocalRange 仅用于 singing，须为选段内歌曲绝对秒数 [起, 止]，演唱及非空前后奏各至少 0.5 秒');
+  }
+  const board = planMusicVideo(grid, { range, beatsPerShot, performer: performer.trim(), style, performance, aspect, vocalRange });
   need(board.shots.length <= 200, '超过 200 镜，请缩短 range 或增加 beatsPerShot');
   const warnings = [];
-  if (grid.confidence < 0.5 || board.shots.some(s => s.danceBeats.length < 2)) warnings.push('节拍不足或置信度低，请试听并校正动作点');
+  if (grid.confidence < 0.5 || board.shots.some(s => s.danceBeats?.length < 2)) warnings.push('节拍不足或置信度低，请试听并校正动作点');
   board.timeline = {
     output: { path: 'mv.mp4', aspect: board.aspect, resolution: '1080p', fps: 30 },
     clips: board.shots.map(s => ({ src: path.join('takes', s.id + '.mp4'), trim: [0, s.duration], audio: { mode: 'mute' } })),

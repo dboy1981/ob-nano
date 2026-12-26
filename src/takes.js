@@ -79,7 +79,8 @@ export function findTakes({ dir, shots }, takes) {
       else missing.push(shot.id);
       continue;
     }
-    const versions = folders.flatMap(found => found.get(fold(shot.id)) || [])
+    const priority = takes === undefined && typeof shot.singing === 'boolean' ? [...folders].reverse() : folders;
+    const versions = priority.flatMap(found => found.get(fold(shot.id)) || [])
       .map(file => resolveSafePath(file, { mustExist: true }));
     if (!versions.length) {
       missing.push(shot.id);
@@ -143,6 +144,7 @@ export function expandShotInputs(args) {
         path: file,
         fromShots: true,
         expectedDuration: shot.duration,
+        ...(typeof shot.singing === 'boolean' ? { singing: shot.singing } : {}),
         ...(shot.danceBeats !== undefined ? { danceBeats: shot.danceBeats } : {}),
         ...(line ? { expectedLine: line } : {}),
         ...(hasSmallFace(shot) ? { smallFace: true } : {}),
