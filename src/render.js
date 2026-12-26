@@ -1132,24 +1132,19 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   let nlePath = null;
   if (outSpec.exportNle && !preview) {
     const isJianying = String(outSpec.exportNle).toLowerCase() === 'jianying';
-    let nleClips = resolvedClips;
-    let nleBgm = bgmSpec;
-    let nleSfx = sfxList;
+    const probeDur = async file => {
+      try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
+    };
+    const nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
+    const nleBgm = bgmSpec?.absSrc ? { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) } : bgmSpec;
+    const nleSfx = sfxList.length
+      ? await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })))
+      : sfxList;
     let nleTexts = texts;
-    if (isJianying) {
-      const probeDur = async file => {
-        try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
-      };
-      nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
-      if (bgmSpec?.absSrc) nleBgm = { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) };
-      if (sfxList.length) {
-        nleSfx = await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })));
-      }
-      if (texts.some(t => t.text == null && t.html != null)) {
-        nleTexts = await Promise.all(texts.map(async t => (
-          t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
-        )));
-      }
+    if (isJianying && texts.some(t => t.text == null && t.html != null)) {
+      nleTexts = await Promise.all(texts.map(async t => (
+        t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
+      )));
     }
     nlePath = exportNle({
       format: outSpec.exportNle,
@@ -1173,14 +1168,12 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const qcWarnings = [...warnings];
   if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
   if (nlePath && /^(fcpxml|otio)$/i.test(outSpec.exportNle)) {
-    // These two carry the cut only. Say so, or the film and the project differ without a word.
+    // Transitions and audio tracks are included; only warn about visual layers these formats don't carry.
     const left = [
-      resolvedClips.some(c => c.transitionIn && c.transitionIn.type !== 'cut') && '转场',
-      (bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub)) && '配乐、音效和配音',
       (texts.length || (allCues.length && subMode !== 'none')) && '文字和字幕',
       resolvedClips.some(c => c.overlays?.length) && '叠加画面'
     ].filter(Boolean);
-    if (left.length) qcWarnings.push(`${outSpec.exportNle} 工程只有镜头和剪切点，没有带上${left.join('、')}，需要在剪辑软件里补；要带图层请用 exportNle: "jianying"`);
+    if (left.length) qcWarnings.push(`${outSpec.exportNle} 工程已包含镜头、转场和音轨，未带上${left.join('、')}，需要在剪辑软件里补；要带图层请用 exportNle: "jianying"`);
   }
   if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);

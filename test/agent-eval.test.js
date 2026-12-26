@@ -68,7 +68,13 @@ test('Agent 任务集：没做时不合格，用工具做完后合格，原素�
     if (ops) await callTool('ob_render', { timelinePath, ops });
     const film = await callTool('ob_render', { timelinePath, finish: true });
     assert.equal(film.done, true, id);
-    if (id === 'export') assert.match(film.qcWarnings.join('\n'), /otio 工程只有镜头和剪切点，没有带上转场、配乐/);
+    if (id === 'export') {
+      const doc = JSON.parse(fs.readFileSync(film.nlePath, 'utf8'));
+      const videoItems = doc.tracks.children[0].children;
+      assert.equal(videoItems.filter(x => x.OTIO_SCHEMA === 'Transition.1').length, 2, 'OTIO 应包含 2 个叠化转场');
+      assert.ok(doc.tracks.children.some(tr => tr.kind === 'Audio' && tr.name === 'BGM'), 'OTIO 应包含 BGM 音轨');
+      assert.ok(!film.qcWarnings.some(w => /没有带上转场|没有带上.*配乐/.test(w)), film.qcWarnings.join('\n'));
+    }
   }
   const rows = await score(root);
   assert.deepEqual(rows.filter(r => !r.passed).map(r => r.id), ['resume'], JSON.stringify(rows.flatMap(r => r.failures)));
