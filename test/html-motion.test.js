@@ -15,6 +15,7 @@ import {
   hasHtmlTimelines,
   needsCdpPage,
   pageErrorText,
+  planHtmlMotionWorkers,
   renderHtmlMotion,
   resolvePageScript,
   shouldAnimateHtml
@@ -488,4 +489,52 @@ test('标准 MCP：window.__timelines 时间线逐帧生效，.clip 按时间显
   assert.match(res.missing.warnings[0], /__timelines.*gsap is not defined/);
   assert.equal(res.media.warnings.length, 1);
   assert.match(res.media.warnings[0], /<audio>/);
+});
+
+test('planHtmlMotionWorkers 与多 Tab 并发抓帧：有序写出到 FFmpeg 且保持透明与单调帧序', async t => {
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 48, seekable: false, cpus: 10, explicit: '' }), 1);
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 12, seekable: true, cpus: 10, explicit: '' }), 1);
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 48, seekable: true, cpus: 10, explicit: '' }), 4);
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 24, seekable: true, cpus: 10, explicit: '' }), 3);
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 24, seekable: true, cpus: 10, explicit: '2' }), 2);
+  assert.equal(planHtmlMotionWorkers({ totalFrames: 24, seekable: true, cpus: 10, explicit: '1' }), 1);
+
+  if (!locateTools().chrome) {
+    t.skip('No local Chrome/Chromium installed');
+    return;
+  }
+  const dir = mkTmp(t);
+  const out = path.join(dir, 'multi_tab.mp4');
+  // Green channel ramps linearly with frame index (20 -> 250); any out-of-order frame breaks monotonicity.
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+    html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
+    #panel{width:100%;height:100%;}
+  </style></head><body><div id="panel"></div><script>
+    window.__obSeek = (t, f, total) => {
+      const g = Math.round(20 + (f / Math.max(1, total - 1)) * 230);
+      document.getElementById('panel').style.background = 'rgb(0,' + g + ',0)';
+    };
+  </script></body></html>`;
+  const res = await renderHtmlMotion({
+    htmlContent: html,
+    outPath: out,
+    width: 320,
+    height: 320,
+    fps: 12,
+    duration: 2,
+    transparent: false,
+    concurrency: 3
+  });
+  assert.equal(res.frames, 24);
+  assert.equal(res.workers, 3);
+  assert.equal(res.warnings.length, 0, JSON.stringify(res.warnings));
+
+  const sampled = [];
+  for (const f of [0, 6, 12, 18, 23]) {
+    const [, g] = await meanRgb(out, f, '160:160:80:80', dir);
+    sampled.push(g);
+  }
+  for (let i = 1; i < sampled.length; i++) {
+    assert.ok(sampled[i] > sampled[i - 1] + 25, `frames must increase monotonically: ${JSON.stringify(sampled)}`);
+  }
 });

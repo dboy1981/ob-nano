@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { probeMedia, runFfmpeg, runFfprobe } from '../src/ffmpeg.js';
-import { planRenderWindows, renderTimeline } from '../src/render.js';
+import { planRenderWindows, planSegmentConcurrency, renderTimeline, runAdaptiveSegmentQueue } from '../src/render.js';
 
 async function makeClip(file, { duration, freq, pattern = 'testsrc2' }) {
   await runFfmpeg([
@@ -127,4 +127,86 @@ test('ob_render 分段可续接：小预算多次调用续渲、帧数精确、�
   assert.ok(preview.outputPath.endsWith('final cut.preview.mp4'));
   assert.equal(preview.res, '540x960');
   assert.ok(fs.existsSync(out), 'preview never touches the final output');
+});
+
+test('planSegmentConcurrency：按编码器、CPU 核数、时间预算与显式环境变量决定并发度', () => {
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 1, cpus: 16, explicit: '' }), 1);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 6, budgetMs: 0, cpus: 16, explicit: '' }), 1);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 6, budgetMs: 5_000, cpus: 16, explicit: '' }), 1);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 6, budgetMs: 80_000, cpus: 8, explicit: '' }), 4);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 2, budgetMs: 80_000, cpus: 8, explicit: '' }), 2);
+  assert.equal(planSegmentConcurrency({ encoder: 'h264_videotoolbox', pendingCount: 6, budgetMs: 80_000, cpus: 10, explicit: '' }), 3);
+  assert.equal(planSegmentConcurrency({ encoder: 'h264_nvenc', pendingCount: 6, budgetMs: 80_000, cpus: 10, explicit: '' }), 2);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 6, budgetMs: 80_000, cpus: 16, explicit: '6' }), 6);
+  assert.equal(planSegmentConcurrency({ encoder: 'libx264', pendingCount: 6, budgetMs: 80_000, cpus: 16, explicit: '1' }), 1);
+});
+
+test('runAdaptiveSegmentQueue：并发调度、硬编会话满自适应降并发重试、单路失败回退与取消传播', async () => {
+  // 1) Normal parallel execution
+  const done = [];
+  const r1 = await runAdaptiveSegmentQueue({
+    indices: [0, 1, 2, 3],
+    concurrency: 3,
+    isHardware: false,
+    encodeOne: async i => {
+      await new Promise(r => setTimeout(r, 15));
+      done.push(i);
+    }
+  });
+  assert.equal(r1.rendered, 4);
+  assert.equal(r1.budgetHit, false);
+  assert.equal(r1.fallbackToCpu, false);
+  assert.equal(r1.maxConcurrencyUsed, 3);
+  assert.deepEqual(done.sort(), [0, 1, 2, 3]);
+
+  // 2) Hardware session concurrency limit: fails when >1 concurrent, succeeds after adaptive backoff to 1
+  const ok = new Set();
+  const r2 = await runAdaptiveSegmentQueue({
+    indices: [0, 1, 2],
+    concurrency: 3,
+    isHardware: true,
+    retryDelayMs: 5,
+    encodeOne: async (i, { concurrentAtLaunch }) => {
+      await new Promise(r => setTimeout(r, 10));
+      if (concurrentAtLaunch > 1) throw new Error('session limit reached');
+      ok.add(i);
+    }
+  });
+  assert.equal(r2.fallbackToCpu, false);
+  assert.equal(r2.finalLimit, 1);
+  assert.equal(r2.rendered, 3);
+  assert.deepEqual([...ok].sort(), [0, 1, 2]);
+
+  // 3) Persistent hardware failure even at concurrency 1 -> triggers CPU fallback
+  const r3 = await runAdaptiveSegmentQueue({
+    indices: [0, 1],
+    concurrency: 2,
+    isHardware: true,
+    retryDelayMs: 5,
+    encodeOne: async () => { throw new Error('broken hw encoder'); }
+  });
+  assert.equal(r3.fallbackToCpu, true);
+
+  // 4) Cancellation propagates immediately without falling back to CPU
+  const cancelErr = Object.assign(new Error('cancelled'), { code: 'CANCELLED' });
+  await assert.rejects(() => runAdaptiveSegmentQueue({
+    indices: [0, 1],
+    concurrency: 2,
+    isHardware: true,
+    encodeOne: async () => { throw cancelErr; }
+  }), /cancelled/);
+
+  // 5) Tight budget pauses after first segment
+  let clock = 1000;
+  const r5 = await runAdaptiveSegmentQueue({
+    indices: [0, 1, 2],
+    concurrency: 1,
+    isHardware: false,
+    budgetMs: 100,
+    startedAt: 1000,
+    now: () => clock,
+    encodeOne: async () => { clock += 90; }
+  });
+  assert.equal(r5.rendered, 1);
+  assert.equal(r5.budgetHit, true);
 });

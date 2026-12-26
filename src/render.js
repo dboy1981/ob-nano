@@ -1,16 +1,17 @@
 // ob_render: Declarative timeline.json -> resumable segmented hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { editTimeline, isScriptedSilent } from './timeline-edit.js';
 import { FIT_MODES, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
-import { normalizeTexts, textHtml, textPng } from './text-layers.js';
+import { normalizeTexts, prewarmTextPngs, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
-import { pathToFileURL } from 'node:url';
 import { throwIfCancelled } from './cancel.js';
-import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runBinary, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
+import { captureHtmlBatch } from './html-motion.js';
 import { filmFindings, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
@@ -26,36 +27,69 @@ function htmlEscape(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-async function renderSubtitlePngsWithChrome(cues, workDir, { width, height, fontSize, fontName, avoidEdgePunctuation, maxChars }) {
-  const { chrome } = locateTools();
-  if (!chrome) return null;
+function subtitlePngHtml(cueText, { width, height, fontSize, fontName, avoidEdgePunctuation, maxChars }) {
   const cleanFont = String(fontName || '').replace(/[\r\n;{}]+/g, ' ').trim();
   const cssFont = cleanFont ? `${JSON.stringify(cleanFont)},` : '';
-  const overlays = [];
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
-    const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, maxChars) : c.text)
-      .split(/\r?\n/)
-      .map(htmlEscape)
-      .join('<br>');
-    const htmlPath = path.join(workDir, `sub_${i}.html`);
-    const pngPath = path.join(workDir, `sub_${i}.png`);
-    const marginBottom = Math.round(height * 0.11);
-    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+  const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(cueText, maxChars) : cueText)
+    .split(/\r?\n/)
+    .map(htmlEscape)
+    .join('<br>');
+  const marginBottom = Math.round(height * 0.11);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
       html,body{margin:0;padding:0;width:${width}px;height:${height}px;background:transparent;overflow:hidden;}
       .wrap{position:absolute;left:36px;right:36px;bottom:${marginBottom}px;text-align:center;}
       .txt{display:inline-block;padding:8px 18px;border-radius:10px;background:rgba(0,0,0,0.42);
         color:#fff;font:700 ${fontSize}px/1.35 ${cssFont}"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
         text-shadow:0 2px 6px rgba(0,0,0,0.9);}
     </style></head><body><div class="wrap"><span class="txt">${text}</span></div></body></html>`;
-    fs.writeFileSync(htmlPath, html, 'utf8');
-    await runBinary(chrome, [
-      '--headless=new', '--disable-gpu', '--hide-scrollbars',
-      `--window-size=${width},${height}`,
-      '--default-background-color=00000000',
-      `--screenshot=${pngPath}`,
-      pathToFileURL(htmlPath).href
-    ], { step: 'chrome_sub_png', timeoutMs: 30_000 });
+}
+
+function subtitlePngPath(html, width, height, dir) {
+  return path.join(dir, `sub-${hashKey({ v: 1, html, width, height }, 16)}.png`);
+}
+
+// Render all uncached subtitle cue PNGs in one headless Chrome CDP session.
+async function prewarmSubtitlePngs(cues, dir, opts) {
+  if (!Array.isArray(cues) || cues.length === 0) return 0;
+  const { chrome } = locateTools();
+  if (!chrome) return 0;
+  const { width, height } = opts;
+  const pending = new Map();
+  for (const c of cues) {
+    const html = subtitlePngHtml(c.text, opts);
+    const png = subtitlePngPath(html, width, height, dir);
+    if (!fs.existsSync(png) && !pending.has(png)) pending.set(png, html);
+  }
+  if (pending.size === 0) return 0;
+  fs.mkdirSync(dir, { recursive: true });
+  const items = [...pending.entries()].map(([png, html]) => ({ png, html }));
+  await captureHtmlBatch(items, {
+    width,
+    height,
+    transparent: true,
+    chromeBin: chrome,
+    onCapture: (buf, i, item) => {
+      const tmp = `${item.png}.${process.pid}.${i}.tmp.png`;
+      try {
+        fs.writeFileSync(tmp, buf);
+        renameSafe(tmp, item.png);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+  });
+  return items.length;
+}
+
+async function renderSubtitlePngsWithChrome(cues, workDir, opts, cacheSubDir = null) {
+  const { chrome } = locateTools();
+  if (!chrome) return null;
+  const targetDir = cacheSubDir || workDir;
+  await prewarmSubtitlePngs(cues, targetDir, opts);
+  const overlays = [];
+  for (const c of cues) {
+    const html = subtitlePngHtml(c.text, opts);
+    const pngPath = subtitlePngPath(html, opts.width, opts.height, targetDir);
     if (fs.existsSync(pngPath)) {
       overlays.push({ pngPath, start: c.start, end: c.end });
     }
@@ -192,13 +226,141 @@ function windowCues(cues, win) {
 // otherwise a window that starts on a BT.601-tagged source grades and concatenates differently.
 const BT709 = `${bt709Filter()},setsar=1`;
 
-function segmentCodecArgs(encoder, preview) {
-  return [...(preview
+function segmentCodecArgs(encoder, preview, { threads = 0 } = {}) {
+  const codec = preview
     ? videoCodecArgs(encoder, { crf: 26, preset: 'veryfast', bitrate: '2500k' })
-    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' })), ...BT709_TAGS];
+    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' });
+  const threadArgs = encoder === 'libx264' && threads > 0 ? ['-threads', String(threads)] : [];
+  return [...codec, ...threadArgs, ...BT709_TAGS];
 }
 
-async function encodeWindow(win, ctx, encoder, outFile) {
+// Decide how many video segments to encode concurrently.
+export function planSegmentConcurrency({
+  encoder = 'libx264',
+  pendingCount = 1,
+  budgetMs = Infinity,
+  cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length,
+  explicit = process.env.OB_RENDER_CONCURRENCY
+} = {}) {
+  const todo = Math.max(0, Math.floor(Number(pendingCount) || 0));
+  if (todo <= 1) return 1;
+  // Tight call budgets (e.g. OB_RENDER_BUDGET_SEC=0 or short host timeouts) render one
+  // segment at a time so the call returns pending promptly.
+  if (Number.isFinite(budgetMs) && budgetMs <= 5_000) return 1;
+  if (explicit != null && String(explicit).trim() !== '') {
+    const n = Math.floor(Number(explicit));
+    if (Number.isFinite(n) && n >= 1) return Math.min(todo, 8, n);
+  }
+  const cores = Math.max(1, Math.floor(Number(cpus) || 1));
+  if (encoder === 'libx264') {
+    return Math.max(1, Math.min(todo, 4, Math.floor(cores / 2)));
+  }
+  // Hardware encoders share system-wide session limits (VideoToolbox ~32, consumer NVENC 2-5).
+  const hwCap = encoder === 'h264_videotoolbox' ? 3 : 2;
+  return Math.max(1, Math.min(todo, hwCap, cores));
+}
+
+// Bounded concurrent segment queue with budget pacing and adaptive hardware-session backoff:
+// if a hardware encode fails while other segments are open, lower the active concurrency limit
+// and retry once after a short pause before giving up on hardware acceleration.
+export async function runAdaptiveSegmentQueue({
+  indices,
+  concurrency = 1,
+  isHardware = false,
+  budgetMs = Infinity,
+  startedAt = Date.now(),
+  encodeOne,
+  retryDelayMs = 150,
+  now = () => Date.now()
+}) {
+  const queue = [...indices];
+  const retried = new Set();
+  let activeLimit = Math.max(1, Math.floor(concurrency));
+  let active = 0;
+  let rendered = 0;
+  let totalSegMs = 0;
+  let budgetHit = false;
+  let fallbackToCpu = false;
+  let fatalError = null;
+  let maxConcurrencyUsed = 0;
+
+  if (queue.length === 0) {
+    return { rendered: 0, budgetHit: false, fallbackToCpu: false, maxConcurrencyUsed: 0, finalLimit: activeLimit };
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let retryTimer = null;
+
+    const finishIfIdle = () => {
+      if (settled) return;
+      if (active === 0 && (fatalError || fallbackToCpu || budgetHit || (queue.length === 0 && !retryTimer))) {
+        settled = true;
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        if (fatalError) reject(fatalError);
+        else resolve({ rendered, budgetHit, fallbackToCpu, maxConcurrencyUsed, finalLimit: activeLimit });
+      }
+    };
+
+    const pump = () => {
+      if (settled || fatalError || fallbackToCpu || budgetHit) {
+        finishIfIdle();
+        return;
+      }
+      while (!retryTimer && active < activeLimit && queue.length > 0) {
+        if (rendered > 0) {
+          const avgMs = totalSegMs / rendered;
+          if ((now() - startedAt) + avgMs * 1.2 > budgetMs) {
+            budgetHit = true;
+            break;
+          }
+        }
+        const idx = queue.shift();
+        const concurrentAtLaunch = active + 1;
+        active++;
+        if (active > maxConcurrencyUsed) maxConcurrencyUsed = active;
+        const t0 = now();
+        Promise.resolve().then(() => encodeOne(idx, { activeLimit, concurrentAtLaunch })).then(
+          () => {
+            active--;
+            rendered++;
+            totalSegMs += Math.max(1, now() - t0);
+            pump();
+          },
+          err => {
+            active--;
+            if (err?.code === 'CANCELLED') {
+              fatalError ||= err;
+            } else if (!isHardware) {
+              fatalError ||= err;
+            } else if ((concurrentAtLaunch > 1 || activeLimit > 1) && !retried.has(idx)) {
+              retried.add(idx);
+              activeLimit = Math.max(1, Math.min(activeLimit - 1, Math.max(1, concurrentAtLaunch - 1)));
+              queue.unshift(idx);
+              if (retryDelayMs > 0) {
+                if (!retryTimer) {
+                  retryTimer = setTimeout(() => {
+                    retryTimer = null;
+                    pump();
+                  }, retryDelayMs);
+                }
+                return;
+              }
+            } else {
+              fallbackToCpu = true;
+            }
+            pump();
+          }
+        );
+      }
+      finishIfIdle();
+    };
+
+    pump();
+  });
+}
+
+async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
   const { clips, width, height, fps, look, subtitle, cues, hasAssFilter } = ctx;
   const pieces = piecesForWindow(win, clips, fps);
   const winLen = win.end - win.start;
@@ -342,7 +504,7 @@ async function encodeWindow(win, ctx, encoder, outFile) {
         fs.writeFileSync(path.join(workDir, 'sub.ass'), formatAss(localCues, subtitle.assOptions), 'utf8');
         post.push('ass=filename=sub.ass');
       } else {
-        const pngs = await renderSubtitlePngsWithChrome(localCues, workDir, subtitle.pngOptions);
+        const pngs = await renderSubtitlePngsWithChrome(localCues, workDir, subtitle.pngOptions, ctx.subDir);
         if (pngs && pngs.length) {
           if (post.length) {
             parts.push(`[${cur}]${post.join(',')}[vlook]`);
@@ -366,7 +528,7 @@ async function encodeWindow(win, ctx, encoder, outFile) {
     args.push(
       '-filter_complex', parts.join(';'),
       '-map', '[vout]', '-an',
-      ...segmentCodecArgs(encoder, ctx.preview),
+      ...segmentCodecArgs(encoder, ctx.preview, { threads }),
       '-frames:v', String(win.frames),
       outFile
     );
@@ -770,7 +932,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     voiceChain,
     clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
-    texts, textDir: path.join(renderDir, 'text')
+    texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
   };
   const fp = file => fileFingerprint(file);
   const segmentKey = win => hashKey({
@@ -794,7 +956,6 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const budgetMs = callBudgetMs({ finish });
   const segFiles = windows.map(w => path.join(renderDir, `v-${segmentKey(w)}.mp4`));
   let rendered = 0;
-  let lastSegMs = 0;
   const subtitleEngine = !subtitle.burn ? subMode
     : (hasAssFilter ? 'libass' : (locateTools().chrome ? 'chrome_png_overlay' : 'soft_srt_fallback'));
   const pending = phase => ({
@@ -811,59 +972,117 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     next: 'Call ob_render again with the same arguments to continue; finished segments are reused.'
   });
 
+  const missingIndices = [];
   for (let i = 0; i < windows.length; i++) {
-    if (fs.existsSync(segFiles[i])) continue;
-    const elapsed = Date.now() - startedAt;
-    if (rendered > 0 && elapsed + lastSegMs * 1.2 > budgetMs) return pending('video');
-    const t0 = Date.now();
-    const tmp = path.join(renderDir, `.tmp-${process.pid}-${i}-${hashKey([Date.now(), Math.random()], 8)}.mp4`);
-    try {
-      try {
-        await encodeWindow(windows[i], ctx, encoder, tmp);
-      } catch (err) {
-        if (encoder === 'libx264') throw err;
-        throwIfCancelled();
-        // Hardware encoder failed: switch the whole render to libx264 so every segment matches.
-        encoder = 'libx264';
-        saveManifest();
-        return renderTimeline(input, { finish, startedAt });
+    if (!fs.existsSync(segFiles[i])) missingIndices.push(i);
+  }
+
+  // Batch-render any uncached Chrome overlays (text layers & non-libass subtitles) in a single
+  // headless Chrome session before parallel segment encoding starts, avoiding N cold starts.
+  if (missingIndices.length > 0) {
+    const neededTexts = new Set();
+    const neededCues = [];
+    for (const i of missingIndices) {
+      for (const t of windowTexts(texts, windows[i])) neededTexts.add(t);
+      if (subtitle.burn && !hasAssFilter) {
+        neededCues.push(...windowCues(allCues, windows[i]));
       }
-      renameSafe(tmp, segFiles[i]);
-    } finally {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
     }
-    rendered++;
-    lastSegMs = Date.now() - t0;
+    if (neededTexts.size > 0) {
+      await prewarmTextPngs([...neededTexts], width, height, ctx.textDir);
+    }
+    if (neededCues.length > 0) {
+      await prewarmSubtitlePngs(neededCues, ctx.subDir, subtitle.pngOptions);
+    }
+  }
+
+  const prepareAudio = async ({ checkBudget }) => {
+    const { gains, warnings: levelWarnings } = await levelClips(resolvedClips, { match: tl.audio?.levelMatch, projectDir });
+    const audioKey = hashKey({
+      v: SOUND_CACHE_VERSION, total: totalDuration,
+      clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.lead, l: c.tail, x: c.dissolveDur })),
+      audio: tl.audio || null,
+      ...(gains.some(Boolean) ? { gains } : {}),
+      bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
+        from: bgmSpec.from, fadeIn: bgmSpec.fadeIn, fadeOut: bgmSpec.fadeOut } : null,
+      sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
+    });
+    const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);
+    if (!fs.existsSync(audioFile)) {
+      if (checkBudget && rendered > 0 && Date.now() - startedAt > budgetMs) {
+        return { pending: true, gains, levelWarnings, audioFile };
+      }
+      const tmpA = path.join(renderDir, `.tmp-${process.pid}-audio-${hashKey([Date.now(), Math.random()], 6)}.m4a`);
+      try {
+        await mixAudio({ ...ctx, gains }, tmpA);
+        renameSafe(tmpA, audioFile);
+      } finally {
+        try { fs.rmSync(tmpA, { force: true }); } catch {}
+      }
+    }
+    return { pending: false, gains, levelWarnings, audioFile };
+  };
+
+  // Overlap audio loudness + mix with video segment encoding when the call budget is ample.
+  const parallelAudioPromise = (missingIndices.length > 0 && (!Number.isFinite(budgetMs) || budgetMs >= 20_000))
+    ? prepareAudio({ checkBudget: false })
+    : null;
+  if (parallelAudioPromise) parallelAudioPromise.catch(() => {});
+
+  const concurrency = planSegmentConcurrency({
+    encoder,
+    pendingCount: missingIndices.length,
+    budgetMs
+  });
+  const x264Threads = encoder === 'libx264' && concurrency > 1 ? 2 : 0;
+
+  let segResult;
+  try {
+    segResult = await runAdaptiveSegmentQueue({
+      indices: missingIndices,
+      concurrency,
+      isHardware: encoder !== 'libx264',
+      budgetMs,
+      startedAt,
+      encodeOne: async i => {
+        const tmp = path.join(renderDir, `.tmp-${process.pid}-${i}-${hashKey([Date.now(), Math.random()], 8)}.mp4`);
+        try {
+          await encodeWindow(windows[i], ctx, encoder, tmp, { threads: x264Threads });
+          renameSafe(tmp, segFiles[i]);
+        } finally {
+          try { fs.rmSync(tmp, { force: true }); } catch {}
+        }
+      }
+    });
+  } catch (err) {
+    if (parallelAudioPromise) await parallelAudioPromise.catch(() => {});
+    throw err;
+  }
+  rendered = segResult.rendered;
+
+  if (segResult.fallbackToCpu) {
+    if (parallelAudioPromise) await parallelAudioPromise.catch(() => {});
+    throwIfCancelled();
+    // Hardware encoder failed even after lowering concurrency: switch the whole render to libx264 so every segment matches.
+    encoder = 'libx264';
+    saveManifest();
+    return renderTimeline(input, { finish, startedAt });
+  }
+  if (segResult.budgetHit) {
+    if (parallelAudioPromise) await parallelAudioPromise.catch(() => {});
+    return pending('video');
   }
   if (subtitle.burn && subtitleEngine === 'soft_srt_fallback') {
     warnings.push('当前 FFmpeg 未编译 libass 且本机无 Chrome，字幕已回退为外挂 SRT（.srt）');
   }
 
-  const { gains, warnings: levelWarnings } = await levelClips(resolvedClips, { match: tl.audio?.levelMatch, projectDir });
-  warnings.push(...levelWarnings);
-  ctx.gains = gains;
-
-  // Audio: one fast audio-only pass, cached by everything that affects the mix.
-  const audioKey = hashKey({
-    v: SOUND_CACHE_VERSION, total: totalDuration,
-    clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.lead, l: c.tail, x: c.dissolveDur })),
-    audio: tl.audio || null,
-    ...(gains.some(Boolean) ? { gains } : {}),
-    bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
-      from: bgmSpec.from, fadeIn: bgmSpec.fadeIn, fadeOut: bgmSpec.fadeOut } : null,
-    sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
-  });
-  const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);
-  if (!fs.existsSync(audioFile)) {
-    if (rendered > 0 && Date.now() - startedAt > budgetMs) return pending('audio');
-    const tmpA = path.join(renderDir, `.tmp-${process.pid}-audio.m4a`);
-    try {
-      await mixAudio(ctx, tmpA);
-      renameSafe(tmpA, audioFile);
-    } finally {
-      try { fs.rmSync(tmpA, { force: true }); } catch {}
-    }
-  }
+  const audioResult = parallelAudioPromise
+    ? await parallelAudioPromise
+    : await prepareAudio({ checkBudget: true });
+  warnings.push(...audioResult.levelWarnings);
+  ctx.gains = audioResult.gains;
+  const audioFile = audioResult.audioFile;
+  if (audioResult.pending) return pending('audio');
 
   // Leave time to watch the result: about 1/10 of its length for 1080p.
   if (rendered > 0 && Date.now() - startedAt + totalDuration * 100 > budgetMs) return pending('check');
@@ -895,7 +1114,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
 
   // Keep only what the current timeline uses, so the cache stays bounded per output.
-  const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)));
+  const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
   for (const name of fs.readdirSync(renderDir)) {
     if (!keep.has(name)) {
       try { fs.rmSync(path.join(renderDir, name), { force: true }); } catch {}

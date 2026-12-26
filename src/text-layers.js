@@ -5,6 +5,7 @@ import path from 'node:path';
 import { hashKey } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { locateTools, runBinary } from './ffmpeg.js';
+import { captureHtmlBatch } from './html-motion.js';
 import { need, renameSafe } from './security.js';
 
 export const TEXT_STYLES = ['title', 'subtitle', 'lower_third', 'tag', 'huazi', 'plain'];
@@ -103,12 +104,48 @@ html,body{margin:0;padding:0;width:${W}px;height:${H}px;background:transparent;o
 </style></head><body><div class="t">${body}</div></body></html>`;
 }
 
+function textPngPath(html, W, H, dir) {
+  return path.join(dir, `text-${hashKey({ v: 1, html, W, H }, 16)}.png`);
+}
+
+// Render all uncached text layers in one headless Chrome CDP session so N layers never cold-start Chrome N times.
+export async function prewarmTextPngs(texts, W, H, dir) {
+  if (!Array.isArray(texts) || texts.length === 0) return 0;
+  const { chrome } = locateTools();
+  if (!chrome) return 0;
+  const pending = new Map();
+  for (const t of texts) {
+    const html = textHtml(t, W, H);
+    const png = textPngPath(html, W, H, dir);
+    if (!fs.existsSync(png) && !pending.has(png)) pending.set(png, html);
+  }
+  if (pending.size === 0) return 0;
+  fs.mkdirSync(dir, { recursive: true });
+  const items = [...pending.entries()].map(([png, html]) => ({ png, html }));
+  await captureHtmlBatch(items, {
+    width: W,
+    height: H,
+    transparent: true,
+    chromeBin: chrome,
+    onCapture: (buf, i, item) => {
+      const tmp = `${item.png}.${process.pid}.${i}.tmp.png`;
+      try {
+        fs.writeFileSync(tmp, buf);
+        renameSafe(tmp, item.png);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    }
+  });
+  return items.length;
+}
+
 // Cached transparent PNG for a text layer, or null when no Chrome is available.
 export async function textPng(t, W, H, dir) {
   const { chrome } = locateTools();
   if (!chrome) return null;
   const html = textHtml(t, W, H);
-  const png = path.join(dir, `text-${hashKey({ v: 1, html, W, H }, 16)}.png`);
+  const png = textPngPath(html, W, H, dir);
   if (fs.existsSync(png)) return png;
   fs.mkdirSync(dir, { recursive: true });
   const htmlPath = `${png}.${process.pid}.html`;

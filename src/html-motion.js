@@ -4,11 +4,30 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
 import { NanoError, need, withTempDir } from './security.js';
+
+// Decide how many tabs inside one headless Chrome process capture frames in parallel.
+// Only deterministic seekable pages (__obSeek / __timelines) can split frames across tabs.
+export function planHtmlMotionWorkers({
+  totalFrames,
+  seekable = false,
+  cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length,
+  explicit = process.env.OB_HTML_MOTION_CONCURRENCY
+} = {}) {
+  const frames = Math.max(1, Math.floor(Number(totalFrames) || 1));
+  if (explicit != null && String(explicit).trim() !== '') {
+    const n = Math.floor(Number(explicit));
+    if (Number.isFinite(n) && n >= 1) return Math.min(8, frames, n);
+  }
+  if (!seekable || frames < 16) return 1;
+  const cores = Math.max(1, Math.floor(Number(cpus) || 1));
+  return Math.max(1, Math.min(4, Math.floor(cores / 2), Math.floor(frames / 8)));
+}
 
 // Detect whether an HTML document defines an explicit seek hook (window.__obSeek or window.__seek).
 export function hasHtmlSeekHook(htmlContent) {
@@ -392,10 +411,8 @@ async function waitTargetLoaded(cdp, targetId, initialSessionId, { timeoutMs = 1
   throw new NanoError('EXEC_ERROR', '等待 HTML 动效页面加载完成超时');
 }
 
-// Open one HTML page in headless Chrome and hand it to run({ cdp, opts }).
-// htmlFile is loaded in place, so relative images, scripts and ES modules next to it work;
-// htmlContent goes through a temp file and has no folder of its own.
-async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, loadTimeoutMs = 15_000 }, run) {
+// Launch one headless Chrome process with a disposable profile and an attached CDP client.
+async function withChromeBrowser({ width, height, chromeBin, chromeArgs = [], deadline }, run) {
   const chrome = chromeBin || locateTools().chrome;
   if (!chrome) {
     throw new NanoError('TOOL_MISSING', 'html 动效模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
@@ -403,12 +420,6 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
   return withTempDir('html-cdp', async dir => {
     const profileDir = path.join(dir, 'chrome-profile');
     fs.mkdirSync(profileDir, { recursive: true });
-    let pageFile = htmlFile;
-    if (!pageFile) {
-      pageFile = path.join(dir, 'motion.html');
-      fs.writeFileSync(pageFile, htmlContent, 'utf8');
-    }
-    const source = htmlContent ?? fs.readFileSync(pageFile, 'utf8');
     throwIfCancelled();
     const chromeChild = killOnCancel(spawn(chrome, buildChromeCdpArgs({ profileDir, width, height, chromeArgs }), {
       stdio: ['ignore', 'ignore', 'pipe']
@@ -422,110 +433,13 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
 
     let cdp = null;
     try {
-      const browserWsUrl = await waitForDevToolsWsUrl(chromeChild, profileDir, { timeoutMs: Math.min(25_000, deadline - Date.now()) });
-      cdp = await CdpClient.connect(browserWsUrl);
-
-      const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
-      const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-      let sessionId = attached.sessionId;
-      await cdp.send('Page.enable', {}, { sessionId });
-      await cdp.send('Runtime.enable', {}, { sessionId });
-
-      const pageErrors = new Set();
-      cdp.listeners.add(msg => {
-        const errorText = pageErrorText(msg);
-        if (errorText) {
-          if (pageErrors.size < MAX_PAGE_ERRORS) pageErrors.add(errorText);
-        } else if (msg.method === 'Fetch.requestPaused') {
-          const { requestId, request } = msg.params;
-          const file = resolvePageScript(request.url, path.dirname(pageFile));
-          const reply = file
-            ? cdp.send('Fetch.fulfillRequest', {
-              requestId,
-              responseCode: 200,
-              responseHeaders: [
-                { name: 'Content-Type', value: 'text/javascript; charset=utf-8' },
-                { name: 'Access-Control-Allow-Origin', value: '*' }
-              ],
-              body: fs.readFileSync(file).toString('base64')
-            }, { sessionId: msg.sessionId })
-            : cdp.send('Fetch.continueRequest', { requestId }, { sessionId: msg.sessionId });
-          reply.catch(() => {});
-        }
+      const browserWsUrl = await waitForDevToolsWsUrl(chromeChild, profileDir, {
+        timeoutMs: Math.min(25_000, Math.max(2_000, deadline - Date.now()))
       });
-      if (htmlFile) {
-        await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'file://*', resourceType: 'Script' }] }, { sessionId });
-      }
-      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: WEBGL_WATCH }, { sessionId });
-      // Size the page before it loads: 3D scenes read innerWidth/innerHeight once, at start-up.
-      await cdp.send('Emulation.setDeviceMetricsOverride', {
-        width,
-        height,
-        deviceScaleFactor: 1,
-        mobile: false
-      }, { sessionId });
-      if (transparent) {
-        await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
-          color: { r: 0, g: 0, b: 0, a: 0 }
-        }, { sessionId });
-      }
-      await cdp.send('Page.navigate', { url: pathToFileURL(pageFile).href }, { sessionId });
-
-      sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(loadTimeoutMs, deadline - Date.now()) });
-      const opts = { sessionId };
-
-      // Wait briefly for web fonts (never block offline runs for more than 1.5 s).
-      await cdp.send('Runtime.evaluate', {
-        expression: 'Promise.race([document.fonts ? document.fonts.ready : Promise.resolve(), new Promise(r => setTimeout(r, 1500))])',
-        awaitPromise: true,
-        returnByValue: true
-      }, opts);
-
-      // A module may define the seek hook or timelines a moment after load. If it never does, its script failed.
-      const warnings = [];
-      const wantsHook = hasHtmlSeekHook(source);
-      if (wantsHook || hasHtmlTimelines(source)) {
-        const hook = await cdp.send('Runtime.evaluate', {
-          expression: `(async () => {
-            const ready = () => typeof window.__obSeek === 'function' || typeof window.__seek === 'function'
-              || (${!wantsHook} && Object.keys(window.__timelines || {}).length > 0);
-            for (let i = 0; i < 30 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
-            return ready();
-          })()`,
-          awaitPromise: true,
-          returnByValue: true
-        }, opts);
-        if (hook?.result?.value !== true) {
-          const [pageError] = pageErrors;
-          pageErrors.delete(pageError);
-          warnings.push(`页面没有成功${wantsHook ? '定义 window.__obSeek' : '在 window.__timelines 注册动画时间线'}，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
-        }
-      }
-
-      const { frozen, ...result } = await run({ cdp, opts });
-      if (pageErrors.size) warnings.push(`页面脚本报错，画面可能不完整：${[...pageErrors].join('；')}`);
-      const gl = await cdp.send('Runtime.evaluate', {
-        expression: 'Boolean(window.__obWebgl && window.__obWebgl.failed && !window.__obWebgl.ok)',
-        returnByValue: true
-      }, opts);
-      if (gl?.result?.value === true) {
-        warnings.push('页面需要 WebGL，但本机 Chrome 无法提供，3D 画面没有渲染；请更新 Chrome 后重试');
-      }
-      if (!wantsHook && hasHtmlTimelines(source)) {
-        const media = await cdp.send('Runtime.evaluate', {
-          expression: "Boolean(document.querySelector('video, audio, [data-composition-src]'))",
-          returnByValue: true
-        }, opts);
-        if (media?.result?.value === true) {
-          warnings.push('页面里的 <video>、<audio> 和 data-composition-src 子页面不会随时间线播放；请把视频和声音放进 timeline.json，子页面分别渲染');
-        }
-      }
-      // Any warning above already explains a still picture.
-      if (frozen && !warnings.length) {
-        warnings.push('整段画面没有变化，动画可能没有生效；请用 window.__obSeek(t)、CSS @keyframes 或注册到 window.__timelines 的 GSAP 时间线驱动画面');
-      }
+      cdp = await CdpClient.connect(browserWsUrl);
+      const result = await run({ cdp, dir });
       try { await cdp.send('Browser.close', {}, { timeoutMs: 2_000 }); } catch {}
-      return { ...result, warnings };
+      return result;
     } finally {
       if (cdp) cdp.close();
       if (chromeChild.exitCode == null && chromeChild.signalCode == null) {
@@ -537,6 +451,205 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       chromeChild.stderr.destroy(); // a helper that is still there must not keep this process alive
     }
   });
+}
+
+async function openPreparedTab(cdp, { pageFile, interceptScripts, width, height, transparent, loadTimeoutMs, deadline, wantsHook, wantsTimelines }) {
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  let sessionId = attached.sessionId;
+  await cdp.send('Page.enable', {}, { sessionId });
+  await cdp.send('Runtime.enable', {}, { sessionId });
+  if (interceptScripts) {
+    await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'file://*', resourceType: 'Script' }] }, { sessionId });
+  }
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: WEBGL_WATCH }, { sessionId });
+  // Size the page before it loads: 3D scenes read innerWidth/innerHeight once, at start-up.
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false
+  }, { sessionId });
+  if (transparent) {
+    await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
+      color: { r: 0, g: 0, b: 0, a: 0 }
+    }, { sessionId });
+  }
+  await cdp.send('Page.navigate', { url: pathToFileURL(pageFile).href }, { sessionId });
+  sessionId = await waitTargetLoaded(cdp, targetId, sessionId, { timeoutMs: Math.min(loadTimeoutMs, Math.max(2_000, deadline - Date.now())) });
+  const opts = { sessionId };
+
+  // Wait briefly for web fonts (never block offline runs for more than 1.5 s).
+  await cdp.send('Runtime.evaluate', {
+    expression: 'Promise.race([document.fonts ? document.fonts.ready : Promise.resolve(), new Promise(r => setTimeout(r, 1500))])',
+    awaitPromise: true,
+    returnByValue: true
+  }, opts);
+
+  let hookReady = true;
+  if (wantsHook || wantsTimelines) {
+    const hook = await cdp.send('Runtime.evaluate', {
+      expression: `(async () => {
+        const ready = () => typeof window.__obSeek === 'function' || typeof window.__seek === 'function'
+          || (${!wantsHook} && Object.keys(window.__timelines || {}).length > 0);
+        for (let i = 0; i < 30 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+        return ready();
+      })()`,
+      awaitPromise: true,
+      returnByValue: true
+    }, opts);
+    hookReady = hook?.result?.value === true;
+  }
+  return { cdp, opts, targetId, sessionId, hookReady };
+}
+
+// Open one (or several parallel) HTML tab(s) in a single headless Chrome process and hand them to run({ cdp, opts, pages }).
+// htmlFile is loaded in place, so relative images, scripts and ES modules next to it work;
+// htmlContent goes through a temp file and has no folder of its own.
+async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, loadTimeoutMs = 15_000, tabCount = 1 }, run) {
+  return withChromeBrowser({ width, height, chromeBin, chromeArgs, deadline }, async ({ cdp, dir }) => {
+    let pageFile = htmlFile;
+    if (!pageFile) {
+      pageFile = path.join(dir, 'motion.html');
+      fs.writeFileSync(pageFile, htmlContent, 'utf8');
+    }
+    const source = htmlContent ?? fs.readFileSync(pageFile, 'utf8');
+    const pageErrors = new Set();
+    cdp.listeners.add(msg => {
+      const errorText = pageErrorText(msg);
+      if (errorText) {
+        if (pageErrors.size < MAX_PAGE_ERRORS) pageErrors.add(errorText);
+      } else if (msg.method === 'Fetch.requestPaused') {
+        const { requestId, request } = msg.params;
+        const file = resolvePageScript(request.url, path.dirname(pageFile));
+        const reply = file
+          ? cdp.send('Fetch.fulfillRequest', {
+            requestId,
+            responseCode: 200,
+            responseHeaders: [
+              { name: 'Content-Type', value: 'text/javascript; charset=utf-8' },
+              { name: 'Access-Control-Allow-Origin', value: '*' }
+            ],
+            body: fs.readFileSync(file).toString('base64')
+          }, { sessionId: msg.sessionId })
+          : cdp.send('Fetch.continueRequest', { requestId }, { sessionId: msg.sessionId });
+        reply.catch(() => {});
+      }
+    });
+
+    const wantsHook = hasHtmlSeekHook(source);
+    const wantsTimelines = hasHtmlTimelines(source);
+    const count = Math.max(1, Math.floor(Number(tabCount) || 1));
+    const tabOpts = {
+      pageFile,
+      interceptScripts: Boolean(htmlFile),
+      width,
+      height,
+      transparent,
+      loadTimeoutMs,
+      deadline,
+      wantsHook,
+      wantsTimelines
+    };
+    const pages = await Promise.all(Array.from({ length: count }, () => openPreparedTab(cdp, tabOpts)));
+    const primary = pages[0];
+    const opts = primary.opts;
+
+    const warnings = [];
+    if ((wantsHook || wantsTimelines) && !primary.hookReady) {
+      const [pageError] = pageErrors;
+      pageErrors.delete(pageError);
+      warnings.push(`页面没有成功${wantsHook ? '定义 window.__obSeek' : '在 window.__timelines 注册动画时间线'}，画面可能空白或静止${pageError ? `：${pageError}` : '；请检查脚本路径，本地模块须放在网页所在文件夹内并用 htmlPath 传入'}`);
+    }
+
+    const { frozen, ...result } = await run({ cdp, opts, pages, source });
+    if (pageErrors.size) warnings.push(`页面脚本报错，画面可能不完整：${[...pageErrors].join('；')}`);
+    const gl = await cdp.send('Runtime.evaluate', {
+      expression: 'Boolean(window.__obWebgl && window.__obWebgl.failed && !window.__obWebgl.ok)',
+      returnByValue: true
+    }, opts);
+    if (gl?.result?.value === true) {
+      warnings.push('页面需要 WebGL，但本机 Chrome 无法提供，3D 画面没有渲染；请更新 Chrome 后重试');
+    }
+    if (!wantsHook && wantsTimelines) {
+      const media = await cdp.send('Runtime.evaluate', {
+        expression: "Boolean(document.querySelector('video, audio, [data-composition-src]'))",
+        returnByValue: true
+      }, opts);
+      if (media?.result?.value === true) {
+        warnings.push('页面里的 <video>、<audio> 和 data-composition-src 子页面不会随时间线播放；请把视频和声音放进 timeline.json，子页面分别渲染');
+      }
+    }
+    // Any warning above already explains a still picture.
+    if (frozen && !warnings.length) {
+      warnings.push('整段画面没有变化，动画可能没有生效；请用 window.__obSeek(t)、CSS @keyframes 或注册到 window.__timelines 的 GSAP 时间线驱动画面');
+    }
+    return { ...result, warnings };
+  });
+}
+
+// Render multiple self-contained HTML cards/subtitles into PNGs inside a single headless Chrome instance.
+export async function captureHtmlBatch(items, {
+  width,
+  height,
+  transparent = true,
+  chromeBin = null,
+  chromeArgs = [],
+  timeoutMs = 120_000,
+  onCapture = null
+} = {}) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const deadline = Date.now() + timeoutMs;
+  const buffers = onCapture ? null : new Array(items.length);
+  await withChromeBrowser({ width, height, chromeBin, chromeArgs, deadline }, async ({ cdp }) => {
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    const opts = { sessionId };
+    await cdp.send('Page.enable', {}, opts);
+    await cdp.send('Runtime.enable', {}, opts);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false
+    }, opts);
+    if (transparent) {
+      await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
+        color: { r: 0, g: 0, b: 0, a: 0 }
+      }, opts);
+    }
+    const { frameTree } = await cdp.send('Page.getFrameTree', {}, opts);
+    const frameId = frameTree?.frame?.id;
+    need(frameId, '无法获取 Chrome 主 Frame ID');
+
+    for (let i = 0; i < items.length; i++) {
+      throwIfCancelled();
+      if (Date.now() > deadline) {
+        throw new NanoError('EXEC_ERROR', `批量 HTML 截图超时（已完成 ${i}/${items.length} 张）`);
+      }
+      const item = items[i];
+      const html = typeof item === 'string' ? item : item.html;
+      await cdp.send('Page.setDocumentContent', { frameId, html }, opts);
+      await cdp.send('Runtime.evaluate', {
+        expression: `Promise.race([document.fonts ? document.fonts.ready : Promise.resolve(), new Promise(r => setTimeout(r, 1500))])
+          .then(() => { if (document.body) void document.body.offsetHeight; })
+          .then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))`,
+        awaitPromise: true,
+        returnByValue: true
+      }, opts);
+      const shot = await cdp.send('Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true,
+        omitBackground: transparent,
+        optimizeForSpeed: true
+      }, opts);
+      need(shot?.data, `批量截图第 ${i + 1} 张为空`);
+      const buf = Buffer.from(shot.data, 'base64');
+      if (onCapture) await onCapture(buf, i, item);
+      else buffers[i] = buf;
+    }
+  });
+  return buffers || [];
 }
 
 async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transparent }) {
@@ -552,7 +665,8 @@ async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transpar
   const shot = await cdp.send('Page.captureScreenshot', {
     format: 'png',
     fromSurface: true,
-    omitBackground: transparent
+    omitBackground: transparent,
+    optimizeForSpeed: true
   }, opts);
   need(shot?.data, `第 ${frame} 帧截图为空`);
   return Buffer.from(shot.data, 'base64');
@@ -566,7 +680,12 @@ export async function captureHtmlStill({
   return withHtmlPage({
     htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs, loadTimeoutMs: timeoutMs
   }, async ({ cdp, opts }) => {
-    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, omitBackground: transparent }, opts);
+    const shot = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+      fromSurface: true,
+      omitBackground: transparent,
+      optimizeForSpeed: true
+    }, opts);
     need(shot?.data, 'Chrome 未生成截图');
     fs.writeFileSync(pngPath, Buffer.from(shot.data, 'base64'));
     return {};
@@ -587,7 +706,8 @@ export async function renderHtmlMotion({
   chromeArgs = [],
   ffmpegBin = null,
   ext = null,
-  timeoutMs = 180_000
+  timeoutMs = 180_000,
+  concurrency = undefined
 }) {
   const ffmpeg = ffmpegBin || locateTools().ffmpeg;
   if (!ffmpeg) {
@@ -596,10 +716,17 @@ export async function renderHtmlMotion({
 
   const totalFrames = Math.max(1, Math.min(1800, Math.round(duration * fps)));
   const deadline = Date.now() + timeoutMs;
+  const source = htmlContent ?? (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : '');
+  const seekable = hasHtmlSeekHook(source) || hasHtmlTimelines(source);
+  const tabCount = planHtmlMotionWorkers({
+    totalFrames,
+    seekable,
+    explicit: concurrency ?? process.env.OB_HTML_MOTION_CONCURRENCY
+  });
 
   const { warnings } = await withHtmlPage({
-    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline
-  }, async page => {
+    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, tabCount
+  }, async ({ pages }) => {
     const ffArgs = buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath });
     const ff = killOnCancel(spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] }));
     try {
@@ -620,15 +747,94 @@ export async function renderHtmlMotion({
 
       let first = null;
       let frozen = totalFrames > 1;
-      for (let f = 0; f < totalFrames; f++) {
-        if (ffFailed) throw ffFailed;
-        if (Date.now() > deadline) throw new NanoError('EXEC_ERROR', `HTML 动效逐帧渲染超时（已完成 ${f}/${totalFrames} 帧）`);
-        const pngBuf = await capturePagePng(page, { frame: f, totalFrames, fps, transparent });
+      const writeFrame = async pngBuf => {
         first ??= pngBuf;
-        if (frozen && f > 0) frozen = pngBuf.equals(first);
+        if (frozen && first !== pngBuf) frozen = pngBuf.equals(first);
         if (!ff.stdin.write(pngBuf)) {
           await once(ff.stdin, 'drain', { signal: cancelSignal() });
         }
+      };
+
+      if (pages.length === 1) {
+        const page = pages[0];
+        for (let f = 0; f < totalFrames; f++) {
+          if (ffFailed) throw ffFailed;
+          if (Date.now() > deadline) throw new NanoError('EXEC_ERROR', `HTML 动效逐帧渲染超时（已完成 ${f}/${totalFrames} 帧）`);
+          const pngBuf = await capturePagePng(page, { frame: f, totalFrames, fps, transparent });
+          await writeFrame(pngBuf);
+        }
+      } else {
+        // Bounded out-of-order multi-tab capture with strictly ordered writes into FFmpeg stdin.
+        const maxInFlight = pages.length * 2;
+        const ready = new Map();
+        let nextDispatch = 0;
+        let nextWrite = 0;
+        let fatal = null;
+        let wakeWriter = null;
+        const wakeWorkers = [];
+
+        const notifyWriter = () => {
+          const fn = wakeWriter;
+          wakeWriter = null;
+          if (fn) fn();
+        };
+        const notifyWorkers = () => {
+          while (wakeWorkers.length) wakeWorkers.shift()();
+        };
+
+        const workerPromises = pages.map(page => (async () => {
+          while (!fatal && !ffFailed) {
+            while (!fatal && !ffFailed && nextDispatch < totalFrames && nextDispatch - nextWrite >= maxInFlight) {
+              await new Promise(resolve => wakeWorkers.push(resolve));
+            }
+            if (fatal || ffFailed || nextDispatch >= totalFrames) return;
+            if (Date.now() > deadline) {
+              fatal = new NanoError('EXEC_ERROR', `HTML 动效逐帧渲染超时（已完成 ${nextWrite}/${totalFrames} 帧）`);
+              notifyWriter();
+              notifyWorkers();
+              return;
+            }
+            const f = nextDispatch++;
+            try {
+              const pngBuf = await capturePagePng(page, { frame: f, totalFrames, fps, transparent });
+              ready.set(f, pngBuf);
+              notifyWriter();
+            } catch (err) {
+              if (!fatal) fatal = err;
+              notifyWriter();
+              notifyWorkers();
+              return;
+            }
+          }
+        })());
+
+        const writerPromise = (async () => {
+          while (nextWrite < totalFrames) {
+            if (fatal) throw fatal;
+            if (ffFailed) throw ffFailed;
+            if (!ready.has(nextWrite)) {
+              await new Promise(resolve => { wakeWriter = resolve; });
+              continue;
+            }
+            const pngBuf = ready.get(nextWrite);
+            ready.delete(nextWrite);
+            nextWrite++;
+            notifyWorkers();
+            await writeFrame(pngBuf);
+          }
+        })();
+
+        try {
+          await writerPromise;
+          await Promise.all(workerPromises);
+        } catch (err) {
+          if (!fatal) fatal = err;
+          notifyWorkers();
+          await Promise.allSettled(workerPromises);
+          throw err;
+        }
+        if (fatal) throw fatal;
+        if (ffFailed) throw ffFailed;
       }
 
       ff.stdin.end();
@@ -642,5 +848,5 @@ export async function renderHtmlMotion({
     }
   });
 
-  return { frames: totalFrames, fps, duration, transparent, width, height, warnings };
+  return { frames: totalFrames, fps, duration, transparent, width, height, workers: tabCount, warnings };
 }
