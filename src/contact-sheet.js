@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { mapConcurrent, runFfmpeg } from './ffmpeg.js';
-import { commitTempOutput, tempOutputSibling } from './security.js';
+import { commitTempOutput, removeSafe, tempOutputSibling } from './security.js';
 
 const MAX_EDGE = 2560;
 const MAX_AREA = 4_000_000;
@@ -129,7 +129,7 @@ export async function buildContactSheet(items, outPath, { framesPerClip = 4, til
     commitTempOutput(tmpOut, outPath);
     return outPath;
   } catch (err) {
-    fs.rmSync(tmpOut, { force: true });
+    try { removeSafe(tmpOut); } catch {}
     throw err;
   }
 }
@@ -183,7 +183,7 @@ export async function buildAlertContactSheet(videoPath, alerts, outPath, { width
     commitTempOutput(tmpOut, outPath);
     return outPath;
   } catch (err) {
-    fs.rmSync(tmpOut, { force: true });
+    try { removeSafe(tmpOut); } catch {}
     throw err;
   }
 }

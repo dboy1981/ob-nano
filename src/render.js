@@ -17,7 +17,7 @@ import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
-import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
 import { preflight } from './preflight.js';
@@ -75,7 +75,7 @@ async function prewarmSubtitlePngs(cues, dir, opts) {
         fs.writeFileSync(tmp, buf);
         renameSafe(tmp, item.png);
       } finally {
-        fs.rmSync(tmp, { force: true });
+        try { removeSafe(tmp); } catch {}
       }
     }
   });
@@ -548,7 +548,7 @@ async function mixAudio(ctx, outFile) {
     }
     await mixAudioGraph({ ...ctx, rampWavs }, outFile);
   } finally {
-    for (const f of Object.values(rampWavs)) fs.rmSync(f, { force: true });
+    for (const f of Object.values(rampWavs)) { try { removeSafe(f); } catch {} }
   }
 }
 
@@ -1018,7 +1018,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         await mixAudio({ ...ctx, gains }, tmpA);
         renameSafe(tmpA, audioFile);
       } finally {
-        try { fs.rmSync(tmpA, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
+        try { removeSafe(tmpA); } catch {}
       }
     }
     return { pending: false, gains, levelWarnings, audioFile };
@@ -1051,7 +1051,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           await encodeWindow(windows[i], ctx, encoder, tmp, { threads: x264Threads });
           renameSafe(tmp, segFiles[i]);
         } finally {
-          try { fs.rmSync(tmp, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
+          try { removeSafe(tmp); } catch {}
         }
       }
     });
@@ -1106,11 +1106,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         tmpOut
       ], { step: 'ob_render_mux', timeoutMs: 10 * 60_000, cwd: renderDir });
     } finally {
-      fs.rmSync(listFile, { force: true });
+      try { removeSafe(listFile); } catch {}
     }
     commitTempOutput(tmpOut, outPath);
   } catch (err) {
-    try { fs.rmSync(tmpOut, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
+    try { removeSafe(tmpOut); } catch {}
     throw err;
   }
 
@@ -1118,7 +1118,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
   for (const name of fs.readdirSync(renderDir)) {
     if (!keep.has(name)) {
-      try { fs.rmSync(path.join(renderDir, name), { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
+      try { removeSafe(path.join(renderDir, name)); } catch {}
     }
   }
 

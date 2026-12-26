@@ -5,7 +5,7 @@ import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
 import { fft } from './dsp.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
-import { assertDistinctOutput, commitTempOutput, need, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 const MEDIA_EXT = new Set([...VIDEO_EXT, '.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg']);
@@ -42,7 +42,7 @@ async function writeSheet(items, out, tileWidth = 240) {
         '-vf', `tile=${cols}x${rows}:padding=4:color=black`, '-frames:v', '1', tmp], { step: 'sheet_tile', timeoutMs: 30_000 });
       commitTempOutput(tmp, outAbs);
     } finally {
-      fs.rmSync(tmp, { force: true });
+      try { removeSafe(tmp); } catch {}
     }
   });
   return outAbs;

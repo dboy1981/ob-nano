@@ -6,7 +6,7 @@ import { hashKey } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { locateTools, runBinary } from './ffmpeg.js';
 import { captureHtmlBatch } from './html-motion.js';
-import { need, renameSafe } from './security.js';
+import { need, removeSafe, renameSafe } from './security.js';
 
 export const TEXT_STYLES = ['title', 'subtitle', 'lower_third', 'tag', 'huazi', 'plain'];
 export const TEXT_POSITIONS = ['center', 'top', 'bottom', 'top_left', 'top_right', 'bottom_left', 'bottom_right'];
@@ -133,7 +133,7 @@ export async function prewarmTextPngs(texts, W, H, dir) {
         fs.writeFileSync(tmp, buf);
         renameSafe(tmp, item.png);
       } finally {
-        fs.rmSync(tmp, { force: true });
+        try { removeSafe(tmp); } catch {}
       }
     }
   });
@@ -160,7 +160,7 @@ export async function textPng(t, W, H, dir) {
     renameSafe(tmpPng, png);
     return png;
   } finally {
-    fs.rmSync(htmlPath, { force: true });
-    fs.rmSync(tmpPng, { force: true });
+    try { removeSafe(htmlPath); } catch {}
+    try { removeSafe(tmpPng); } catch {}
   }
 }

@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { findChrome, probeMedia, runFfmpeg, writeConcatList } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
 import { exportNle } from '../src/nle-export.js';
-import { assertDistinctOutput, isWithin, readJsonFile, renameSafe, samePath, stripBom } from '../src/security.js';
+import { assertDistinctOutput, isWithin, readJsonFile, removeSafe, renameSafe, samePath, stripBom } from '../src/security.js';
 import { writeZip } from '../distribution/zip-writer.mjs';
 
 const tmp = t => {
@@ -97,6 +97,62 @@ test('renameSafe：跨盘 EXDEV 时改为复制再删除', t => {
   t.mock.restoreAll();
   assert.equal(fs.readFileSync(to, 'utf8'), 'payload');
   assert.equal(fs.existsSync(from), false);
+});
+
+test('removeSafe：Windows 遇短暂占用自动退避重试，非 Windows 或非占用错误立即抛出', t => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'temp.mp4');
+  fs.writeFileSync(file, 'x');
+  removeSafe(file);
+  assert.equal(fs.existsSync(file), false);
+  removeSafe(file); // force: true ignores already-deleted path
+
+  // Windows transient locks (EBUSY / EPERM / EACCES / ENOTEMPTY) retry until unlocked.
+  const codes = ['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'];
+  const waits = [];
+  let seenOpts = null;
+  removeSafe('C:\\tmp\\seg.mp4', {
+    recursive: true,
+    platform: 'win32',
+    sleep: ms => waits.push(ms),
+    rm: (_p, opts) => {
+      seenOpts = opts;
+      const code = codes.shift();
+      if (code) throw Object.assign(new Error(code), { code });
+    }
+  });
+  assert.deepEqual(seenOpts, { recursive: true, force: true });
+  assert.deepEqual(waits, [50, 100, 150, 200]);
+
+  // Windows gives up after 10 retries (11 attempts total).
+  let attempts = 0;
+  const maxWaits = [];
+  assert.throws(() => removeSafe('C:\\tmp\\stuck.mp4', {
+    platform: 'win32',
+    sleep: ms => maxWaits.push(ms),
+    rm: () => {
+      attempts++;
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    }
+  }), { code: 'EBUSY' });
+  assert.equal(attempts, 11);
+  assert.equal(maxWaits.length, 10);
+
+  // Non-lock error on Windows and any error on Linux fail immediately without sleeping.
+  for (const [platform, code] of [['win32', 'EINVAL'], ['linux', 'EBUSY']]) {
+    let calls = 0;
+    const slept = [];
+    assert.throws(() => removeSafe('/tmp/a', {
+      platform,
+      sleep: ms => slept.push(ms),
+      rm: () => {
+        calls++;
+        throw Object.assign(new Error(code), { code });
+      }
+    }), { code });
+    assert.equal(calls, 1);
+    assert.deepEqual(slept, []);
+  }
 });
 
 test('findChrome：Windows 查 32 位 Program Files 与 PATH 里的 Edge，Linux 查 PATH 里的 microsoft-edge 并优先 Chrome', t => {

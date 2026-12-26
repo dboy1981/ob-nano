@@ -102,6 +102,9 @@ export function assertDistinctOutput(outPath, inputPaths = []) {
   }
 }
 
+const WIN_LOCK_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOTEMPTY']);
+const sleepSync = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
 // rename that also works across drives (EXDEV: temp folder on another volume) and survives the
 // short-lived locks antivirus / indexers put on fresh files on Windows (EPERM / EBUSY / EACCES).
 export function renameSafe(from, to) {
@@ -112,11 +115,32 @@ export function renameSafe(from, to) {
     } catch (err) {
       if (err.code === 'EXDEV') {
         fs.copyFileSync(from, to);
-        fs.rmSync(from, { force: true });
+        removeSafe(from);
         return;
       }
-      if (process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(err.code) && attempt < 10) {
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+      if (process.platform === 'win32' && WIN_LOCK_CODES.has(err.code) && attempt < 10) {
+        sleepSync(50 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+// Removes a file or folder, retrying short-lived Windows locks after a process exits or AV scans it.
+export function removeSafe(targetPath, {
+  recursive = false,
+  platform = process.platform,
+  rm = fs.rmSync,
+  sleep = sleepSync
+} = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rm(targetPath, { recursive, force: true });
+      return;
+    } catch (err) {
+      if (platform === 'win32' && WIN_LOCK_CODES.has(err?.code) && attempt < 10) {
+        sleep(50 * (attempt + 1));
         continue;
       }
       throw err;
@@ -148,7 +172,7 @@ export function atomicWriteFile(targetPath, data) {
     fs.writeFileSync(tmp, data);
     renameSafe(tmp, resolved);
   } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    try { removeSafe(tmp); } catch {}
     throw err;
   }
   return resolved;
@@ -160,7 +184,7 @@ export async function withTempDir(prefix, fn) {
     return await fn(dir);
   } finally {
     // Windows may keep files of a process that has just ended locked for a moment.
-    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+    try { removeSafe(dir, { recursive: true }); } catch {}
   }
 }
 

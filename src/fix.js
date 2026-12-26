@@ -4,7 +4,7 @@ import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
-import { NanoError, assertDistinctOutput, commitTempOutput, need, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, commitTempOutput, need, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildAtempoChain(speed) {
   const filters = [];
@@ -126,7 +126,7 @@ export async function fixClip(input = {}) {
         verified: Boolean(outInfo.video && outInfo.duration > 0)
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -169,7 +169,7 @@ export async function fixClip(input = {}) {
         verified: Boolean(outInfo.video && outInfo.duration > 0)
       };
     } catch (err) {
-      try { fs.rmSync(tmp, { force: true }); } catch {}
+      try { removeSafe(tmp); } catch {}
       throw err;
     }
   }
@@ -348,7 +348,7 @@ export async function fixClip(input = {}) {
       verified: Boolean(outInfo.video && outInfo.duration > 0)
     };
   } catch (err) {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    try { removeSafe(tmp); } catch {}
     throw err;
   }
 }
