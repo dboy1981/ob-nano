@@ -11,15 +11,15 @@ const visibleCount = arr => arr.filter(ch => !NO_LINE_START.has(ch) && !NO_LINE_
 export function splitDialogueClauses(text, maxChars = 16) {
   const clean = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean) return [];
-  // Keep sentence-ending punctuation attached to its own clause; never spill across sentence boundaries.
-  const rawSentences = clean.split(/(?<=[。！？!?；;…])/u).map(s => s.trim()).filter(Boolean);
+  // Keep sentence-ending punctuation (including paired ellipsis "……" and closing quotes) attached to its own clause.
+  const rawSentences = clean.split(/(?<=[。！？!?；;…][”’"'」』）)】》]*)(?![。！？!?；;…—”’"'」』）)】》])/u).map(s => s.trim()).filter(Boolean);
   const clauses = [];
   for (const sent of rawSentences) {
     if ([...sent].length <= maxChars) {
       clauses.push(sent);
       continue;
     }
-    const subParts = sent.split(/(?<=[，,、：:])/u).map(s => s.trim()).filter(Boolean);
+    const subParts = sent.split(/(?<=[，,、：:])(?<!\d[,:])(?![，,、：:”’"'」』）)】》])/u).map(s => s.trim()).filter(Boolean);
     let buf = '';
     for (const part of subParts) {
       if (!buf) {
@@ -33,7 +33,7 @@ export function splitDialogueClauses(text, maxChars = 16) {
     }
     if (buf) clauses.push(buf);
   }
-  return clauses.filter(c => c.replace(/[，。！？；：、,.!?;:\s]/g, '').length > 0);
+  return clauses.filter(c => c.replace(/[，。！？；：、…—,.!?;:"'“”‘’「」『』（）()【】《》\s]/g, '').length > 0);
 }
 
 function fitsOneLine(chars, start, limit) {
@@ -135,35 +135,80 @@ export function wrapAvoidEdgePunctuation(text, maxChars = 16) {
   return lines.join('\n');
 }
 
-export async function detectSpeechRanges(file, duration, { noiseDb = -36, minSilence = 0.25 } = {}) {
+const VOCAL_BAND_FILTER = 'highpass=f=240,highpass=f=240,lowpass=f=3400,lowpass=f=3400';
+
+async function runSilenceDetect(file, duration, { thresholdDb, minSilence, filterPrefix = '' }) {
+  const { stderr } = await runFfmpeg([
+    '-nostdin', '-hide_banner', '-i', file,
+    '-af', `${filterPrefix}silencedetect=n=${thresholdDb}dB:d=${minSilence}`,
+    '-vn', '-f', 'null', '-'
+  ], { step: 'vad_silence', timeoutMs: 30_000 });
+  const silences = [];
+  let pending = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const ms = /silence_start:\s*([\d.]+)/.exec(line);
+    if (ms) { pending = Number(ms[1]); continue; }
+    const me = /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/.exec(line);
+    if (me) {
+      const end = Number(me[1]);
+      const start = Math.max(0, end - Number(me[2]));
+      silences.push([start, end]);
+      pending = null;
+    }
+  }
+  if (pending != null && duration > pending) silences.push([pending, duration]);
+  const speech = [];
+  let cur = 0;
+  for (const [ss, se] of silences) {
+    if (ss > cur + 0.08) speech.push([cur, ss]);
+    cur = Math.max(cur, se);
+  }
+  if (cur < duration - 0.08) speech.push([cur, duration]);
+  return speech;
+}
+
+async function measureDynamicThreshold(file, filterPrefix = '') {
+  const { stderr } = await runFfmpeg([
+    '-nostdin', '-hide_banner', '-i', file,
+    '-af', `${filterPrefix}volumedetect`,
+    '-vn', '-f', 'null', '-'
+  ], { step: 'vad_volume', timeoutMs: 30_000 });
+  const maxMatch = /max_volume:\s*([-\d.]+)\s*dB/i.exec(stderr);
+  const maxDb = maxMatch ? Number(maxMatch[1]) : NaN;
+  if (Number.isFinite(maxDb) && maxDb < -50) return { silent: true, thresholdDb: -36 };
+  const thresholdDb = Number.isFinite(maxDb)
+    ? Math.max(-36, Math.min(-20, Math.round(maxDb - 24)))
+    : -36;
+  return { silent: false, thresholdDb };
+}
+
+export async function detectSpeechRanges(file, duration, { noiseDb = null, minSilence = 0.25 } = {}) {
   if (!(duration > 0)) return [];
   try {
-    const { stderr } = await runFfmpeg([
-      '-nostdin', '-hide_banner', '-i', file,
-      '-af', `silencedetect=n=${noiseDb}dB:d=${minSilence}`,
-      '-vn', '-f', 'null', '-'
-    ], { step: 'vad_silence', timeoutMs: 30_000 });
-    const silences = [];
-    let pending = null;
-    for (const line of stderr.split(/\r?\n/)) {
-      const ms = /silence_start:\s*([\d.]+)/.exec(line);
-      if (ms) { pending = Number(ms[1]); continue; }
-      const me = /silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/.exec(line);
-      if (me) {
-        const end = Number(me[1]);
-        const start = Math.max(0, end - Number(me[2]));
-        silences.push([start, end]);
-        pending = null;
+    const explicit = Number.isFinite(Number(noiseDb)) && noiseDb !== null ? Number(noiseDb) : null;
+    let thresholdDb = explicit;
+    if (thresholdDb == null) {
+      const probed = await measureDynamicThreshold(file);
+      if (probed.silent) return [];
+      thresholdDb = probed.thresholdDb;
+    }
+    const speech = await runSilenceDetect(file, duration, { thresholdDb, minSilence });
+    // If out-of-band noise (rumble/rain/hiss) masked all pauses on a long clip, re-scan inside the vocal band.
+    const speechTotal = speech.reduce((sum, [s, e]) => sum + (e - s), 0);
+    if (explicit == null && duration >= 1.5 && speech.length === 1 && speechTotal >= duration * 0.85) {
+      const bandPrefix = `${VOCAL_BAND_FILTER},`;
+      const bandProbed = await measureDynamicThreshold(file, bandPrefix);
+      if (bandProbed.silent) return [];
+      const bandSpeech = await runSilenceDetect(file, duration, {
+        thresholdDb: bandProbed.thresholdDb,
+        minSilence,
+        filterPrefix: bandPrefix
+      });
+      const bandTotal = bandSpeech.reduce((sum, [s, e]) => sum + (e - s), 0);
+      if (bandSpeech.length > 0 && (bandSpeech.length > 1 || bandTotal < speechTotal * 0.85)) {
+        return bandSpeech;
       }
     }
-    if (pending != null && duration > pending) silences.push([pending, duration]);
-    const speech = [];
-    let cur = 0;
-    for (const [ss, se] of silences) {
-      if (ss > cur + 0.08) speech.push([cur, ss]);
-      cur = Math.max(cur, se);
-    }
-    if (cur < duration - 0.08) speech.push([cur, duration]);
     return speech;
   } catch {
     return [];

@@ -714,6 +714,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     const absSrc = resolveRel(c.src, true);
     allInputPaths.push(absSrc);
     const info = await probeMedia(absSrc);
+    need(info.kind !== 'image', `clips[${i}] 是静态图片（${c.src}），请先用 ob_synth(mode="25d") 转为视频后再加入 timeline，或通过 overlays 叠放`);
     need(info.video, `clips[${i}] 缺少视频轨：${c.src}`);
 
     const srcDur = info.video.duration ?? info.duration ?? 0;
@@ -854,7 +855,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       }
       if (!c.dialogue) continue;
       const ranges = subSpec.vadAlign === false || !heard ? []
-        : c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 1, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
+        : c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
           () => detectSpeechRanges(c.absSrc, c.sourceDuration));
       const speechRanges = ranges
         .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])

@@ -4,7 +4,7 @@
 
 ## config
 - [config/model-dialects](config/model-dialects.md) — Video Model Dialect Reference [models, seedance, kling, veo, vidu, hailuo, prompt] — Non-sensitive prompt dialect rules compiled automatically by ob_compile across major video models. (2026-12-25)
-- [config/render-presets](config/render-presets.md) — Render & Audio Delivery Presets [render, audio, subtitles, nle, loudness] — Standard declarative timeline.json defaults for aspect ratio, film look, -16 LUFS audio, VAD subtitles, and NLE export. (2026-12-22)
+- [config/render-presets](config/render-presets.md) — Render & Audio Delivery Presets [render, audio, subtitles, nle, loudness] — Standard declarative timeline.json defaults for aspect ratio, film look, -16 LUFS audio, VAD subtitles, and NLE export. (2026-12-26)
 
 ## skills
 - [skills/ffmpeg-rescue-recipes](skills/ffmpeg-rescue-recipes.md) — L1 Triage & Zero-Cost FFmpeg Rescue Recipes [qc, triage, ffmpeg, auto-trim, splice] — How to turn ob_inspect L1 findings into zero-cost local rescues via ob_fix before spending retake budget. (2026-12-25)
