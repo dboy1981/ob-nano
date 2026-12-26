@@ -357,3 +357,58 @@ test('标准 MCP stdio：ob_render 导出剪映多轨草稿包（含透明叠加
   assert.equal(resumed.summary.nlePath, renderPayload.nlePath);
   assert.ok(fs.existsSync(outMp4));
 });
+
+test('OTIO 与 FCPXML 导出：包含叠化转场、配音、配乐与多道音效轨道', t => {
+  const dir = mkTmp(t);
+  const base = path.join(dir, 'drama.mp4');
+  const clips = [
+    {
+      id: 's01', absSrc: path.join(dir, 's01.mp4'), hasAudio: true, sourceDuration: 4,
+      trimStart: 0.25, timelineStart: 0, clipDuration: 2.0,
+      absDub: path.join(dir, 'dub 01.wav'), dubDuration: 1.8
+    },
+    {
+      id: 's02', absSrc: path.join(dir, 's02.mp4'), hasAudio: true, sourceDuration: 4,
+      trimStart: 0, timelineStart: 1.5, clipDuration: 2.0,
+      transitionIn: { type: 'dissolve', duration: 0.5 }, dissolveDur: 0.5
+    }
+  ];
+  const bgm = { absSrc: path.join(dir, 'theme #1.m4a'), duration: 20, from: 2, volume: 0.25, fadeIn: 0.5, fadeOut: 0.5 };
+  const sfx = [
+    { absSrc: path.join(dir, 'whoosh.wav'), at: 0.5, duration: 0.8, volume: 0.8 },
+    { absSrc: path.join(dir, 'impact.wav'), at: 0.7, duration: 0.6, volume: 1.0 }
+  ];
+
+  // 1) OTIO
+  const otioPath = exportNle({
+    format: 'otio', baseOutputPath: base, clips, width: 1080, height: 1920, fps: 24, totalDuration: 3.5, bgm, sfx
+  });
+  const doc = JSON.parse(fs.readFileSync(otioPath, 'utf8'));
+  const video = doc.tracks.children[0];
+  assert.equal(video.kind, 'Video');
+  assert.deepEqual(video.children.map(x => x.OTIO_SCHEMA), ['Clip.2', 'Transition.1', 'Clip.2']);
+  assert.equal(video.children[1].transition_type, 'SMPTE_Dissolve');
+  assert.equal(video.children[1].in_offset.value + video.children[1].out_offset.value, 12);
+
+  const audioTracks = doc.tracks.children.filter(tr => tr.kind === 'Audio');
+  assert.deepEqual(audioTracks.map(tr => tr.name), ['Dub', 'SFX 1', 'SFX 2', 'BGM']);
+  assert.equal(audioTracks.find(tr => tr.name === 'SFX 1').children[0].OTIO_SCHEMA, 'Gap.1');
+  assert.equal(audioTracks.find(tr => tr.name === 'SFX 1').children[0].source_range.duration.value, 12);
+  const bgmClip = audioTracks.find(tr => tr.name === 'BGM').children[0];
+  assert.equal(bgmClip.source_range.start_time.value, 48);
+  assert.equal(bgmClip.metadata.ob_nano.volume, 0.25);
+
+  // 2) FCPXML
+  const fcpPath = exportNle({
+    format: 'fcpxml', baseOutputPath: base, clips, width: 1080, height: 1920, fps: 24, totalDuration: 3.5, bgm, sfx
+  });
+  const xml = fs.readFileSync(fcpPath, 'utf8');
+  assert.match(xml, /<effect id="e1" name="Cross Dissolve"/);
+  assert.match(xml, /<transition name="dissolve" offset="36\/24s" duration="12\/24s"><filter-video ref="e1" name="dissolve"\/><\/transition>/);
+  assert.match(xml, /role="dialogue"/);
+  assert.match(xml, /role="music"/);
+  assert.match(xml, /<adjust-volume amount="-12\.0dB"\/>/);
+  assert.match(xml, /role="effects"/);
+  assert.match(xml, /lane="-3"/, 'overlapping SFX split onto separate negative lanes');
+  assert.match(xml, /lane="-4"/);
+});

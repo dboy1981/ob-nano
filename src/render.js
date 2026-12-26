@@ -12,7 +12,8 @@ import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJso
 import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { captureHtmlBatch } from './html-motion.js';
-import { filmFindings, scanFilm } from './film-check.js';
+import { buildAlertContactSheet } from './contact-sheet.js';
+import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
@@ -1017,7 +1018,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         await mixAudio({ ...ctx, gains }, tmpA);
         renameSafe(tmpA, audioFile);
       } finally {
-        try { fs.rmSync(tmpA, { force: true }); } catch {}
+        try { fs.rmSync(tmpA, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
       }
     }
     return { pending: false, gains, levelWarnings, audioFile };
@@ -1050,7 +1051,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           await encodeWindow(windows[i], ctx, encoder, tmp, { threads: x264Threads });
           renameSafe(tmp, segFiles[i]);
         } finally {
-          try { fs.rmSync(tmp, { force: true }); } catch {}
+          try { fs.rmSync(tmp, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
         }
       }
     });
@@ -1109,7 +1110,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
     commitTempOutput(tmpOut, outPath);
   } catch (err) {
-    try { fs.rmSync(tmpOut, { force: true }); } catch {}
+    try { fs.rmSync(tmpOut, { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
     throw err;
   }
 
@@ -1117,7 +1118,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
   for (const name of fs.readdirSync(renderDir)) {
     if (!keep.has(name)) {
-      try { fs.rmSync(path.join(renderDir, name), { force: true }); } catch {}
+      try { fs.rmSync(path.join(renderDir, name), { force: true, maxRetries: 6, retryDelay: 50 }); } catch {}
     }
   }
 
@@ -1131,24 +1132,19 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   let nlePath = null;
   if (outSpec.exportNle && !preview) {
     const isJianying = String(outSpec.exportNle).toLowerCase() === 'jianying';
-    let nleClips = resolvedClips;
-    let nleBgm = bgmSpec;
-    let nleSfx = sfxList;
+    const probeDur = async file => {
+      try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
+    };
+    const nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
+    const nleBgm = bgmSpec?.absSrc ? { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) } : bgmSpec;
+    const nleSfx = sfxList.length
+      ? await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })))
+      : sfxList;
     let nleTexts = texts;
-    if (isJianying) {
-      const probeDur = async file => {
-        try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
-      };
-      nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
-      if (bgmSpec?.absSrc) nleBgm = { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) };
-      if (sfxList.length) {
-        nleSfx = await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })));
-      }
-      if (texts.some(t => t.text == null && t.html != null)) {
-        nleTexts = await Promise.all(texts.map(async t => (
-          t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
-        )));
-      }
+    if (isJianying && texts.some(t => t.text == null && t.html != null)) {
+      nleTexts = await Promise.all(texts.map(async t => (
+        t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
+      )));
     }
     nlePath = exportNle({
       format: outSpec.exportNle,
@@ -1172,19 +1168,18 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const qcWarnings = [...warnings];
   if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
   if (nlePath && /^(fcpxml|otio)$/i.test(outSpec.exportNle)) {
-    // These two carry the cut only. Say so, or the film and the project differ without a word.
+    // Transitions and audio tracks are included; only warn about visual layers these formats don't carry.
     const left = [
-      resolvedClips.some(c => c.transitionIn && c.transitionIn.type !== 'cut') && '转场',
-      (bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub)) && '配乐、音效和配音',
       (texts.length || (allCues.length && subMode !== 'none')) && '文字和字幕',
       resolvedClips.some(c => c.overlays?.length) && '叠加画面'
     ].filter(Boolean);
-    if (left.length) qcWarnings.push(`${outSpec.exportNle} 工程只有镜头和剪切点，没有带上${left.join('、')}，需要在剪辑软件里补；要带图层请用 exportNle: "jianying"`);
+    if (left.length) qcWarnings.push(`${outSpec.exportNle} 工程已包含镜头、转场和音轨，未带上${left.join('、')}，需要在剪辑软件里补；要带图层请用 exportNle: "jianying"`);
   }
   if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
   }
   let decodeOk = true;
+  let filmAlerts = [];
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
@@ -1194,17 +1189,30 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         need(decodeOk, seen.decodeError); // never cache a broken file
         return seen;
       });
-      qcWarnings.push(...filmFindings(signals, {
+      const analyzed = analyzeFilm(signals, {
         clips: resolvedClips.map(c => ({
           start: c.timelineStart, end: c.timelineStart + c.clipDuration, hasAudio: c.hasAudio, ...c.traits,
           mute: c.audioMode === 'mute', dipIn: c.transitionIn?.type === 'dipblack' || c.transitionIn?.type === 'fadeblack'
         })),
         texts,
         expectsAudio: Boolean(bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub || (c.hasAudio && c.audioMode !== 'mute')))
-      }));
+      });
+      qcWarnings.push(...analyzed.warnings);
+      filmAlerts = analyzed.alerts;
     } catch (err) {
       qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
     }
+  }
+  let verifySheet = null;
+  if (outSpec.verifySheet && filmAlerts.length && finalInfo.video && decodeOk) {
+    const sheetTarget = typeof outSpec.verifySheet === 'string'
+      ? resolveSafePath(outSpec.verifySheet, { cwd: projectDir })
+      : resolveSafePath(`${outPath.slice(0, outPath.length - path.extname(outPath).length)}.alerts.jpg`, { cwd: projectDir });
+    assertDistinctOutput(sheetTarget, [outPath, ...resolvedClips.map(c => c.absSrc)]);
+    verifySheet = await buildAlertContactSheet(outPath, filmAlerts, sheetTarget, {
+      width: finalInfo.video.width || width,
+      height: finalInfo.video.height || height
+    });
   }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
   qcWarnings.push(...unresolvedTakeWarnings(pieces));
@@ -1216,6 +1224,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     outputPath: outPath,
     srtPath,
     nlePath,
+    ...(verifySheet ? { verifySheet } : {}),
     duration: Number((finalInfo.duration || 0).toFixed(3)),
     res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
     fps: finalInfo.video?.fps ?? fps,

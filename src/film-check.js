@@ -9,8 +9,8 @@ const MAX_SPANS = 5;
 const overlaps = ([a, b], [c, d]) => a < d - 0.01 && c < b - 0.01;
 
 // clips: [{ start, end, hasAudio, mute, dipIn, still, titleCard }] and texts: [{ start, end }] in output seconds.
-// Returns one sentence per kind of fault; things the timeline asks for are left out.
-export function filmFindings(signals, { clips, texts = [], expectsAudio }) {
+// Returns both human-readable warnings and timestamped alert points for optional contact-sheet review.
+export function analyzeFilm(signals, { clips, texts = [], expectsAudio }) {
   const dur = signals.duration;
   const mid = midFaults(signals);
   const during = span => clips.map((c, i) => ({ ...c, n: i + 1 })).filter(c => overlaps(span, [c.start, c.end]));
@@ -35,18 +35,39 @@ export function filmFindings(signals, { clips, texts = [], expectsAudio }) {
     return !c.still && !(from && to) && (c.hasAudio || (!from && !to));
   }));
 
-  const out = [...say('有黑场', black), ...say('画面定格', freeze)];
-  if (signals.strobe) out.push(...say('明暗反复闪烁', [signals.strobe]));
+  const warnings = [...say('有黑场', black), ...say('画面定格', freeze)];
+  const alerts = [];
+  const pushSpans = (label, spans) => {
+    for (const [a, b] of spans) {
+      const at = Math.max(0, Math.min(Math.max(0, dur - 0.05), (a + b) / 2));
+      alerts.push({ label, start: a, end: b, at: Number(at.toFixed(3)) });
+    }
+  };
+  pushSpans('BLK', black);
+  pushSpans('FRZ', freeze);
+  if (signals.strobe) {
+    warnings.push(...say('明暗反复闪烁', [signals.strobe]));
+    pushSpans('STR', [signals.strobe]);
+  }
   if (expectsAudio) {
     const silent = signals.soundGaps.filter(([a, b]) => a <= EDGE && b >= dur - EDGE);
-    if (silent.length) out.push('成片从头到尾没有声音');
-    else {
+    if (silent.length) {
+      warnings.push('成片从头到尾没有声音');
+      pushSpans('MUTE', [[0, dur]]);
+    } else {
       const end = signals.soundGaps.filter(r => !mid.sound.includes(r) && r[0] > EDGE && r[1] - r[0] >= LONG_SILENT_END);
-      out.push(...say('完全没有声音', [...mid.sound, ...end].filter(r => !during(r).every(c => c.mute))));
+      const gaps = [...mid.sound, ...end].filter(r => !during(r).every(c => c.mute));
+      warnings.push(...say('完全没有声音', gaps));
+      pushSpans('MUTE', gaps);
     }
-    if (signals.lufs != null && signals.lufs > TOO_LOUD_LUFS) out.push(`成片音量过大（${signals.lufs} LUFS），很可能爆音`);
+    if (signals.lufs != null && signals.lufs > TOO_LOUD_LUFS) warnings.push(`成片音量过大（${signals.lufs} LUFS），很可能爆音`);
   }
-  return out;
+  alerts.sort((a, b) => a.at - b.at);
+  return { warnings, alerts };
+}
+
+export function filmFindings(signals, opts) {
+  return analyzeFilm(signals, opts).warnings;
 }
 
 export async function scanFilm(file, { timeoutMs }) {
