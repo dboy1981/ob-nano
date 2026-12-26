@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { TOOLS_BUDGET_BYTES, validateCindyPlugin } from '../distribution/cindy-manifest-check.mjs';
 import { validateSystemWiki } from '../distribution/system-wiki-files.mjs';
 import { apply as applyDeepSeek } from '../plugins/deepseek/index.js';
+import { runFfmpeg } from '../src/ffmpeg.js';
 import { SUPPORTED_CLIENTS } from '../src/host-cli.js';
 import { TOOLS } from '../src/mcp-server.js';
 
@@ -134,6 +135,20 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   const deepseek = JSON.parse(execFileSync(server.command, server.args, { input: compact, encoding: 'utf8' }));
   assert.equal(cindy.compiled.rows.length, 12);
   assert.deepEqual(cindy, deepseek.result.structuredContent);
+
+  // The installed worker and DeepSeek's registered stdio entry both run the shared audio editor.
+  const src = path.join(tmpWiki, 'tone.wav');
+  const out = path.join(tmpWiki, 'joined.mp3');
+  await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', src]);
+  const edit = JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call',
+    params: { name: 'ob_fix', arguments: { src, out, trim: [0.1, 0.9], audio: { fadeOut: 0.2 } } } }) + '\n';
+  child.stdin.write(edit);
+  const edited = (await waitReply(8)).result.structuredContent;
+  assert.equal(edited.verified, true);
+  fs.rmSync(out);
+  const other = JSON.parse(execFileSync(server.command, server.args, { input: edit, encoding: 'utf8' }));
+  assert.deepEqual(other.result.structuredContent, edited);
+  assert.ok(fs.statSync(out).size > 0);
 });
 
 test('DeepSeek Harness 极薄插件注册标准 stdio MCP 入口', () => {

@@ -1,4 +1,5 @@
 // Fixed foreground sequence. No generated commands, persistent jobs or unattended retries.
+import { audioEncoder } from './audio-edit.js';
 import path from 'node:path';
 import { cachedJson, fileFingerprint, readTakeQc } from './cache.js';
 import { callBudgetMs } from './ffmpeg.js';
@@ -31,6 +32,7 @@ export async function runRender(input) {
   need(input.ops === undefined && !input.dryRun, 'pipeline 不能与 ops 或 dryRun 同用');
   const tl = structuredClone(loadTimeline(input));
   need(Array.isArray(tl.clips) && tl.clips.length, 'timeline.clips 不能为空');
+  need(!audioEncoder(tl.output?.path), '纯音频不支持视频 pipeline，请用 dryRun 检查');
   const base = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : process.cwd();
   assertAssets(tl, base);
   const sources = tl.clips.map(c => resolveSafePath(c?.src, { cwd: base, mustExist: true }));

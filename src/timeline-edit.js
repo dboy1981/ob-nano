@@ -7,6 +7,7 @@ import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, readTake
 import { numberedScript, sentenceCuts } from './sentence-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 import { timelineDelta } from './compact.js';
+import { audioEncoder } from './audio-edit.js';
 import { probeMedia } from './ffmpeg.js';
 import { overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
@@ -40,9 +41,9 @@ async function makeSourceInfo(baseDir, cacheBase) {
   return async src => {
     const abs = resolveSafePath(src, { cwd: baseDir, mustExist: true });
     if (!memo.has(abs)) {
-      const info = await cachedJson(cacheBase, 'analysis', { kind: 'probe', v: 1, file: fileFingerprint(abs) }, async () => {
+      const info = await cachedJson(cacheBase, 'analysis', { kind: 'probe', v: 2, file: fileFingerprint(abs) }, async () => {
         const p = await probeMedia(abs);
-        return { duration: p.video?.duration ?? p.duration ?? 0, hasVideo: Boolean(p.video), hasAudio: Boolean(p.audio) };
+        return { duration: p.video?.duration ?? p.duration ?? 0, audioDuration: p.audio?.duration, hasVideo: Boolean(p.video), hasAudio: Boolean(p.audio) };
       });
       memo.set(abs, info);
     }
@@ -50,15 +51,20 @@ async function makeSourceInfo(baseDir, cacheBase) {
   };
 }
 
-async function normalizeClip(clip, sourceInfo) {
+async function normalizeClip(clip, sourceInfo, outputPath) {
   need(clip && typeof clip.src === 'string', 'clip.src 必填');
   const info = await sourceInfo(clip.src);
-  need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+  const audioOnly = Boolean(audioEncoder(outputPath));
+  if (audioOnly) {
+    need(info.hasAudio, `素材没有音轨：${clip.src}`);
+    need(!clip.ramp && (!clip.transitionIn || clip.transitionIn.type === 'cut'), '纯音频不支持曲线变速或视频转场');
+  } else need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+  const duration = audioOnly ? info.audioDuration : info.duration;
   const a = Array.isArray(clip.trim) ? Math.max(0, Number(clip.trim[0]) || 0) : 0;
-  const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(info.duration, Number(clip.trim[1])) : info.duration;
+  const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(duration, Number(clip.trim[1])) : duration;
   need(b > a + 0.05, `trim 区间无效：${clip.src} [${a}, ${b}]`);
   const { speed, ramp, map } = clipTiming(clip, a, b, 'clip');
-  return { clip, a, b, speed, ramp, map, sourceDuration: info.duration, hasAudio: info.hasAudio };
+  return { clip, a, b, speed, ramp, map, sourceDuration: duration, hasAudio: info.hasAudio };
 }
 
 // Same placement rules as the renderer: overlap transitions (dissolve, wipes, slides…) overlap the previous clip.
@@ -66,7 +72,7 @@ async function layout(tl, sourceInfo) {
   const items = [];
   let cursor = 0;
   for (let i = 0; i < tl.clips.length; i++) {
-    const n = await normalizeClip(tl.clips[i], sourceInfo);
+    const n = await normalizeClip(tl.clips[i], sourceInfo, tl.output?.path);
     const dur = n.map.duration; // same time map and rounding as the renderer
     const dissolve = overlapDuration(n.clip.transitionIn, dur, i);
     cursor = Math.max(0, cursor - dissolve);
@@ -463,7 +469,7 @@ async function buildFromShots(tl, op, ctx) {
     if (qc?.keep) trimmed.push(shot.id);
     const clip = { id: shot.id, src: stored(file), ...(qc?.keep && { trim: qc.keep }), dialogue: String(shot.line || '').trim(),
       ...(dub && { audio: { mode: 'dub', dubSrc: stored(dub) } }) };
-    await normalizeClip(clip, sourceInfo);
+    await normalizeClip(clip, sourceInfo, tl.output?.path);
     tl.clips.push(clip);
   }
   if (open.length) warnings.push(`质检还有没处理完的镜头：${open.join('、')}`);
@@ -588,10 +594,10 @@ async function applyOp(tl, op, ctx) {
       else next[k] = clone(op[k]);
     }
     if (op.start != null || op.end != null) {
-      const n = await normalizeClip(clip, sourceInfo);
+      const n = await normalizeClip(clip, sourceInfo, tl.output?.path);
       next.trim = [round(op.start ?? n.a, 4), round(op.end ?? n.b, 4)];
     }
-    await normalizeClip(next, sourceInfo);
+    await normalizeClip(next, sourceInfo, tl.output?.path);
     const before = hasLayers(tl) && fields.some(k => TIMING_FIELDS.has(k)) ? await layout(tl, sourceInfo) : null;
     tl.clips[i] = next;
     if (before) {
@@ -615,7 +621,7 @@ async function applyOp(tl, op, ctx) {
         if (op[k] === null) delete next[k];
         else next[k] = clone(op[k]);
       }
-      await normalizeClip(next, sourceInfo);
+      await normalizeClip(next, sourceInfo, tl.output?.path);
       tl.clips[i] = next;
       changed++;
     }
@@ -630,7 +636,7 @@ async function applyOp(tl, op, ctx) {
   if (kind === 'slip') {
     const i = clipAt(tl, op.clip);
     assertUnlocked(tl.clips[i], op.clip);
-    const n = await normalizeClip(tl.clips[i], sourceInfo);
+    const n = await normalizeClip(tl.clips[i], sourceInfo, tl.output?.path);
     const len = n.b - n.a;
     const wanted = op.start != null ? Number(op.start) : n.a + Number(op.delta || 0);
     need(Number.isFinite(wanted), 'slip 需要 start 或 delta（原素材秒数）');
@@ -690,7 +696,7 @@ async function applyOp(tl, op, ctx) {
   if (kind === 'insert') {
     need(op.clip && typeof op.clip === 'object', 'insert 需要 clip:{src, trim?, ...}');
     for (const k of Object.keys(op.clip)) need(CLIP_FIELDS.has(k), `insert 不支持字段：${k}`);
-    await normalizeClip(op.clip, sourceInfo);
+    await normalizeClip(op.clip, sourceInfo, tl.output?.path);
     const to = op.to == null ? tl.clips.length + 1 : Math.max(1, Math.min(tl.clips.length + 1, Number(op.to)));
     const toIdx = to - 1;
     const before = hasLayers(tl) ? await layout(tl, sourceInfo) : null;
@@ -907,6 +913,10 @@ export async function editTimeline(input = {}) {
     for (let k = 2; seen.has(id); k++) id = `${c.id}${k}`;
     c.id = id;
     seen.add(id);
+  }
+  // A change between audio and video can invalidate unchanged clips. Check before saving history.
+  if (Boolean(audioEncoder(tl.output?.path)) !== Boolean(audioEncoder(next.output?.path))) {
+    await layout(next, sourceInfo);
   }
   const nextText = serialize(next);
   const nextRev = revisionOf(nextText);

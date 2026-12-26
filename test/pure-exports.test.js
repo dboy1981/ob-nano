@@ -11,6 +11,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 test('pure export modules have zero relative imports for standalone lock-version sync', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const pureExports = [
+    ['./audio-edit', 'src/audio-edit.js'],
     ['./jianying-draft', 'src/jianying-draft.js'],
     ['./music-video', 'src/music-video.js'],
     ['./identity-core', 'src/identity-core.js'],
