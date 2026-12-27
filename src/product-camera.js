@@ -292,7 +292,11 @@ export function productRenderer({ front, back, depth, wall, background, width: W
         }
     }
   }
-  return function frame(p, time) {
+  let allLeft = W,
+    allRight = -1,
+    allTop = H,
+    allBottom = -1;
+  const frame = function frame(p, time) {
     const dst = Buffer.allocUnsafe(W * H * 3);
     backdrop(dst, p, time);
     zbuf.fill(Infinity);
@@ -333,7 +337,10 @@ export function productRenderer({ front, back, depth, wall, background, width: W
     const focusZ = 1 / project(p.focus, p.y, zplane).f;
     const { w, h, levels } = skin;
     const mip = Math.max(0, Math.log2(longest / scale));
-    let bottom = -1;
+    let left = W,
+      right = -1,
+      top = H,
+      bottom = -1;
     function triangle(a, b, c, edge = -1, sideU = 0, second = false) {
       const den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
       if (Math.abs(den) < 1e-7) return;
@@ -393,7 +400,10 @@ export function productRenderer({ front, back, depth, wall, background, width: W
             }
           }
           zbuf[j] = z;
-          bottom = Math.max(y, bottom);
+          if (x < left) left = x;
+          if (x > right) right = x;
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
         }
       }
     }
@@ -445,6 +455,22 @@ export function productRenderer({ front, back, depth, wall, background, width: W
         }
       }
     }
+    if (right >= left && bottom >= top) {
+      if (left < allLeft) allLeft = left;
+      if (right > allRight) allRight = right;
+      if (top < allTop) allTop = top;
+      if (bottom > allBottom) allBottom = bottom;
+    }
     return dst;
   };
+  frame.subjectBox = () => {
+    if (allRight < allLeft || allBottom < allTop) return null;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const l = r3(allLeft / W);
+    const t = r3(allTop / H);
+    const r = r3((allRight + 1) / W);
+    const b = r3((allBottom + 1) / H);
+    return { x: l, y: t, w: r3(Math.max(0, r - l)), h: r3(Math.max(0, b - t)), left: l, top: t, right: r, bottom: b };
+  };
+  return frame;
 }

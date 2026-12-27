@@ -453,9 +453,10 @@ async function inspectOne(item, input) {
       issues.push({ code: 'FLICKER_STROBE', range: signals.strobe, msg: `${spanText(signals.strobe)}明暗反复闪烁，直接重拍勿送审` });
     }
   }
-  // A broken take is retaken anyway; its line stays unchecked.
+  // A broken take is retaken anyway; silent clips (e.g. product takes without speech) skip auto ASR.
   const usable = verdict !== 'hard_fail';
-  const { asr, notes } = usable && info.audio
+  const forceTranscribe = input.transcribe === true || input.transcribe === 'true';
+  const { asr, notes } = usable && info.audio && (!traits.silent || forceTranscribe)
     ? await tryTranscribe(item.absPath, input.transcribe ?? 'auto', signals.duration)
     : { asr: null, notes: [] };
 

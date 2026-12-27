@@ -52,7 +52,7 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | `crf` | Explicit integer 1–51 uses libx264. Omit quality. Preview uses draft settings. A maxMB re-encode changes rate control. Check encoding on the final reply. |
 | `sharpness` | true or {roi,threshold,ignore,reference} to check the export. See ob-nano://skills/ob-nano-product-cinematography. |
 | `visualReview` | Set to `true` for timed visual review hints. Off by default. See Visual review below. |
-| `verifySheet` | `true` makes a JPEG when there are alerts, or give a separate output image path. Technical alerts take priority in the first 12 tiles. |
+| `verifySheet` | `true` makes a JPEG only when there are alerts; giving an explicit output image path always writes a contact sheet (alerts first up to 12 tiles, or per-clip midpoint frames when zero alerts). |
 | `maxSeconds` | Positive limit in seconds. When the planned duration exceeds it, a final render returns `phase:"review"`, `needsChoice:true` without writing the video. Dry run warns. Check the measured duration too. |
 | `maxMB` | Hard cap on the final MP4, decimal MB. Over budget, retry video at a lower bitrate up to three times with the original mixed audio and dimensions. `SIZE_LIMIT` leaves prior output intact. Preview ignores the byte cap. |
 | `maxTruePeakDb` | Check the finished track against this true peak ceiling in dBTP. This is a measurement target, not a limiter setting. |

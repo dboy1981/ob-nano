@@ -38,23 +38,176 @@ function corners({ data, width: w, height: h }) {
   return channels.map((a) => a.sort((a, b) => a - b)[Math.floor(a.length / 2)]);
 }
 
-export function keyPhoto(photo, { key, tolerance = 30, feather = 12, gains = [1, 1, 1] } = {}, mask) {
-  const { data, width: w, height: h } = photo;
-  const bg = key === 'auto' ? corners(photo) : key;
-  const out = Buffer.from(data);
-  for (let i = 0; i < out.length; i += 4) {
-    let a = data[i + 3];
-    if (bg) {
-      const dr = data[i] - bg[0],
-        dg = data[i + 1] - bg[1],
-        db = data[i + 2] - bg[2];
-      const t = (Math.sqrt(dr * dr + dg * dg + db * db) - tolerance) / feather;
-      a *= Math.min(1, Math.max(0, t));
+// Mid-edge backdrop sampling avoids corner watermarks/logos while remaining pure JS.
+function edgeBackdrop({ data, width: w, height: h }) {
+  const band = Math.max(1, Math.min(20, Math.round(Math.min(w, h) * 0.03)));
+  const xStart = Math.floor(w * 0.2),
+    xEnd = Math.max(xStart + 1, Math.ceil(w * 0.8));
+  const yStart = Math.floor(h * 0.2),
+    yEnd = Math.max(yStart + 1, Math.ceil(h * 0.8));
+  const stepX = Math.max(1, Math.floor((xEnd - xStart) / 48));
+  const stepY = Math.max(1, Math.floor((yEnd - yStart) / 48));
+  const samples = [];
+  const push = (x, y) => {
+    const k = pixel(w, x, y);
+    const r = data[k],
+      g = data[k + 1],
+      b = data[k + 2];
+    const sat = Math.max(r, g, b) - Math.min(r, g, b);
+    samples.push([r, g, b, sat]);
+  };
+  for (let x = xStart; x < xEnd; x += stepX) {
+    for (let d = 0; d < band; d += Math.max(1, Math.floor(band / 4))) {
+      push(x, d);
+      push(x, h - 1 - d);
     }
-    if (mask) a *= ((luma(mask.data, i) / 255) * mask.data[i + 3]) / 255;
-    for (let c = 0; c < 3; c++) out[i + c] = byte(data[i + c] * gains[c]);
-    out[i + 3] = byte(a);
   }
+  for (let y = yStart; y < yEnd; y += stepY) {
+    for (let d = 0; d < band; d += Math.max(1, Math.floor(band / 4))) {
+      push(d, y);
+      push(w - 1 - d, y);
+    }
+  }
+  if (!samples.length) return corners({ data, width: w, height: h });
+  const neutral = samples.filter((s) => s[3] < 36);
+  const pool = neutral.length >= samples.length * 0.45 ? neutral : samples;
+  return [0, 1, 2].map((c) => {
+    const vals = pool.map((s) => s[c]).sort((a, b) => a - b);
+    return vals[Math.floor(vals.length / 2)];
+  });
+}
+
+// Keep only the dominant central connected foreground component while preserving inner holes and edge feathering.
+function retainCentralComponent(out, w, h) {
+  const n = w * h;
+  const labels = new Int32Array(n);
+  const stack = new Int32Array(n);
+  let nextLabel = 0;
+  let bestLabel = 0;
+  let bestScore = -1;
+  for (let start = 0; start < n; start++) {
+    if (labels[start] !== 0 || out[start * 4 + 3] < 128) continue;
+    nextLabel++;
+    let top = 0;
+    stack[top++] = start;
+    labels[start] = nextLabel;
+    let area = 0,
+      sumX = 0,
+      sumY = 0;
+    while (top > 0) {
+      const p = stack[--top];
+      const y = (p / w) | 0;
+      const x = p - y * w;
+      area++;
+      sumX += x;
+      sumY += y;
+      if (x > 0 && labels[p - 1] === 0 && out[(p - 1) * 4 + 3] >= 128) {
+        labels[p - 1] = nextLabel;
+        stack[top++] = p - 1;
+      }
+      if (x + 1 < w && labels[p + 1] === 0 && out[(p + 1) * 4 + 3] >= 128) {
+        labels[p + 1] = nextLabel;
+        stack[top++] = p + 1;
+      }
+      if (y > 0 && labels[p - w] === 0 && out[(p - w) * 4 + 3] >= 128) {
+        labels[p - w] = nextLabel;
+        stack[top++] = p - w;
+      }
+      if (y + 1 < h && labels[p + w] === 0 && out[(p + w) * 4 + 3] >= 128) {
+        labels[p + w] = nextLabel;
+        stack[top++] = p + w;
+      }
+    }
+    const dx = (sumX / area / w - 0.5) * 2;
+    const dy = (sumY / area / h - 0.5) * 2;
+    const score = area / (1 + 2.5 * (dx * dx + dy * dy));
+    if (score > bestScore) {
+      bestScore = score;
+      bestLabel = nextLabel;
+    }
+  }
+  if (!bestLabel) return;
+  // Build a 2-pixel halo around the chosen component so antialiased edges survive while external specks/watermarks drop.
+  const keep = new Uint8Array(n);
+  for (let p = 0; p < n; p++) if (labels[p] === bestLabel) keep[p] = 1;
+  for (let pass = 0; pass < 2; pass++) {
+    const prev = Uint8Array.from(keep);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const p = row + x;
+        if (prev[p]) continue;
+        if (
+          (x > 0 && prev[p - 1]) ||
+          (x + 1 < w && prev[p + 1]) ||
+          (y > 0 && prev[p - w]) ||
+          (y + 1 < h && prev[p + w])
+        ) {
+          keep[p] = 1;
+        }
+      }
+    }
+  }
+  for (let p = 0; p < n; p++) {
+    if (!keep[p]) out[p * 4 + 3] = 0;
+  }
+}
+
+export function keyPhoto(
+  photo,
+  { key, tolerance = 30, feather = 12, gains = [1, 1, 1], isolateSubject = false } = {},
+  mask
+) {
+  const { data, width: w, height: h } = photo;
+  const bg = key === 'auto' ? (isolateSubject ? edgeBackdrop(photo) : corners(photo)) : key;
+  const out = Buffer.from(data);
+  const bgLuma = bg ? (bg[0] * 77 + bg[1] * 150 + bg[2] * 29) >> 8 : 0;
+  const suppressShadows = Boolean(isolateSubject && bg && bgLuma >= 60);
+  const lumGrid = suppressShadows ? new Uint8Array(w * h) : null;
+  if (lumGrid) {
+    for (let p = 0, i = 0; p < lumGrid.length; p++, i += 4) lumGrid[p] = luma(data, i);
+  }
+  const chromaLimit = Math.max(18, tolerance * 0.85);
+  for (let y = 0, p = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, p++, i += 4) {
+      let a = data[i + 3];
+      if (bg) {
+        const dr = data[i] - bg[0],
+          dg = data[i + 1] - bg[1],
+          db = data[i + 2] - bg[2];
+        const t = (Math.sqrt(dr * dr + dg * dg + db * db) - tolerance) / feather;
+        a *= Math.min(1, Math.max(0, t));
+        if (suppressShadows && a > 0) {
+          const pl = lumGrid[p];
+          if (pl > 18 && pl < bgLuma * 0.96) {
+            const sc = bgLuma / pl;
+            const cr = data[i] * sc - bg[0],
+              cg = data[i + 1] * sc - bg[1],
+              cb = data[i + 2] * sc - bg[2];
+            const cDist = Math.sqrt(cr * cr + cg * cg + cb * cb);
+            if (cDist < chromaLimit) {
+              const x0 = Math.max(0, x - 1),
+                x1 = Math.min(w - 1, x + 1),
+                y0 = Math.max(0, y - 1),
+                y1 = Math.min(h - 1, y + 1);
+              const tex = Math.max(
+                Math.min(Math.abs(lumGrid[y * w + x0] - pl), Math.abs(lumGrid[y * w + x1] - pl)),
+                Math.min(Math.abs(lumGrid[y0 * w + x] - pl), Math.abs(lumGrid[y1 * w + x] - pl))
+              );
+              if (tex < 11) {
+                const factor = Math.max(0, Math.min(1, (cDist - chromaLimit * 0.55) / (chromaLimit * 0.45)));
+                a *= factor;
+              }
+            }
+          }
+        }
+      }
+      if (mask) a *= ((luma(mask.data, i) / 255) * mask.data[i + 3]) / 255;
+      for (let c = 0; c < 3; c++) out[i + c] = byte(data[i + c] * gains[c]);
+      out[i + 3] = byte(a);
+    }
+  }
+  if (isolateSubject) retainCentralComponent(out, w, h);
   return { data: out, width: w, height: h, background: bg };
 }
 
