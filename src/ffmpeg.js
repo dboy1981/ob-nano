@@ -1,5 +1,6 @@
 // Zero-dependency FFmpeg/ffprobe discovery, safe execFile/spawn execution, and hardware encoder fallback.
 import { execFileSync, spawn } from 'node:child_process';
+import { pipeline } from 'node:stream/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -198,7 +199,14 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       err.push(chunk);
       while (errBytes > 2 * 1024 * 1024 && err.length > 1) errBytes -= err.shift().length;
     });
-    if (input != null) {
+    // Recreate streaming sources when a hardware encoder falls back to CPU.
+    let producer, inputError;
+    if (typeof input === 'function') {
+      producer = pipeline(input, child.stdin).catch(error => {
+        inputError = error;
+        if (!['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET'].includes(error.code)) endChild(child);
+      });
+    } else if (input != null) {
       child.stdin.on('error', () => {}); // a child that stops early closes the pipe; its exit code says why
       child.stdin.end(input);
     }
@@ -206,8 +214,10 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
       clearTimeout(timer);
       reject(new NanoError('TOOL_FAILED', `${step} 启动失败：${error.message}`, { step }));
     });
-    child.on('close', code => {
+    child.on('close', async code => {
       clearTimeout(timer);
+      await producer;
+      if (inputError && (code === 0 || (!signal?.aborted && !timedOut && !errBytes))) return reject(inputError);
       const stderr = Buffer.concat(err).toString('utf8');
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
       if (signal?.aborted) return reject(new NanoError('CANCELLED', '调用已取消', { step }));

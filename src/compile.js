@@ -59,7 +59,8 @@ const lastVisualOf = shot => String(shot.lastVisual || '').trim();
 export function classifyTier(shot) {
   if (shot.tier && ['i2v', 'static_25d', 'html_motion'].includes(shot.tier)) return shot.tier;
   if (shot.type === 'title' || shot.type === 'card' || shot.html) return 'html_motion';
-  if (lastVisualOf(shot)) return 'i2v';   // only a video model can move from one picture to another
+  if (shot.product && shot.image && !shot.characters?.length) return 'static_25d';
+  if (lastVisualOf(shot)) return 'i2v';
   const hasLine = Boolean(String(shot.line || '').trim());
   const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
   const text = `${shot.framing || ''} ${shot.visual || ''} ${shot.action || ''}`;
@@ -396,7 +397,7 @@ export function compileStoryboard(input = {}) {
     const tier = classifyTier(shot);
     const lastVisual = tier === 'i2v' ? lastVisualOf(shot) : '';
     if (lastVisual) lastFrame.used.push(shot.id);
-    else if (lastVisualOf(shot)) lastFrame.unused.push(shot.id);
+    else if (lastVisualOf(shot) && !(shot.product && shot.image && tier === 'static_25d')) lastFrame.unused.push(shot.id);
     const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
     const wear = shot.wear && typeof shot.wear === 'object' && !Array.isArray(shot.wear) ? shot.wear : {};
     const castEntries = [];
@@ -485,6 +486,9 @@ export function compileStoryboard(input = {}) {
       id: shot.id,
       duration: shot.duration,
       tier,
+      ...(tier === 'static_25d' && shot.image && shot.product && {
+        synth: { mode: 'product', image: shot.image, product: shot.product, duration: shot.duration, aspect }
+      }),
       firstFrameSource: shot.firstFrameSource || (deps.length ? 'previous_tail' : 'independent'),
       dependsOn: deps.length ? (deps.length === 1 ? deps[0] : deps) : null,
       ...prompts,

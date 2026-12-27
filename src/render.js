@@ -1,4 +1,6 @@
 // ob_render: Declarative timeline.json -> resumable segmented hardware-accelerated render + VAD subtitles + loudness + NLE export + post-flight verification.
+import { detailOptions, scanDetail } from './detail-scan.js';
+import { videoSettings, effectiveEncoding } from './video-settings.js';
 import { audioEncoder } from './audio-edit.js';
 import { mixAudioGraph } from './audio-mix.js';
 import { renderAudio } from './audio-only.js';
@@ -23,7 +25,7 @@ import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle } from './nle-export.js';
-import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
 import { normalizePathKey } from './productions.js';
@@ -232,10 +234,8 @@ function windowCues(cues, win) {
 // otherwise a window that starts on a BT.601-tagged source grades and concatenates differently.
 const BT709 = `${bt709Filter()},setsar=1`;
 
-function segmentCodecArgs(encoder, preview, { threads = 0 } = {}) {
-  const codec = preview
-    ? videoCodecArgs(encoder, { crf: 26, preset: 'veryfast', bitrate: '2500k' })
-    : videoCodecArgs(encoder, { crf: 19, preset: 'medium', bitrate: '6M' });
+function segmentCodecArgs(encoder, settings, { threads = 0 } = {}) {
+  const codec = videoCodecArgs(encoder, settings);
   const threadArgs = encoder === 'libx264' && threads > 0 ? ['-threads', String(threads)] : [];
   return [...codec, ...threadArgs, ...BT709_TAGS];
 }
@@ -538,7 +538,7 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
     args.push(
       '-filter_complex', parts.join(';'),
       '-map', '[vout]', '-an',
-      ...segmentCodecArgs(encoder, ctx.preview, { threads }),
+      ...segmentCodecArgs(encoder, ctx.settings, { threads }),
       '-frames:v', String(win.frames),
       outFile
     );
@@ -589,7 +589,7 @@ async function limitSize(file, audioFile, duration, maxMB) {
       const bytes = fs.statSync(candidate).size;
       if (bytes <= limit) {
         commitTempOutput(candidate, file);
-        return true;
+        return bits;
       }
       bits = Math.floor(bits * 0.9 * (limit - audioBytes) / Math.max(1, bytes - audioBytes));
     }
@@ -609,7 +609,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   need(outSpec.path, 'timeline.output.path 必填');
   need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
 
-  const baseDir = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : process.cwd();
+  const baseDir = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : activeBaseDir();
   const resolveRel = (p, mustExist = true) => resolveSafePath(p, { cwd: baseDir, mustExist });
 
   const finalOutPath = resolveRel(outSpec.path, false);
@@ -639,6 +639,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const framing = [];
   const allInputPaths = input.timelinePath ? [resolveSafePath(input.timelinePath)] : [];
   const warnings = [];
+  const settings = videoSettings(tl, preview, dryRun, warnings);
+  const detailCheck = detailOptions(outSpec.sharpness, baseDir);
+  if (detailCheck?.reference) allInputPaths.push(detailCheck.reference);
   let cursor = 0;
 
   assertAssets(tl, baseDir);
@@ -887,7 +890,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   // Cache layout: one directory per output file; segment files are named by content hash.
   const renderDir = cacheDir(projectDir, 'render', `${path.basename(outPath, path.extname(outPath)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(outPath, 10)}`);
   const manifestPath = path.join(renderDir, 'render.json');
-  const hwAccel = outSpec.hwAccel ?? 'auto';
+  const hwAccel = outSpec.crf != null && !preview ? 'cpu' : outSpec.hwAccel ?? 'auto';
   const manifest = readJsonCache(manifestPath);
   let encoder = hwAccel === 'none' || hwAccel === 'cpu'
     ? 'libx264'
@@ -905,7 +908,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     voiceChain += ',acompressor=threshold=0.1:ratio=3:attack=10:release=150:makeup=1.5';
   }
   const ctx = {
-    voiceChain,
+    settings, voiceChain,
     clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
@@ -916,7 +919,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     return fingerprints.get(file);
   };
   const segmentKey = win => hashKey({
-    v: RENDER_CACHE_VERSION, encoder, preview, width, height, fps, frames: win.frames,
+    v: RENDER_CACHE_VERSION, settings, encoder, preview, width, height, fps, frames: win.frames,
     look: { ...ctx.look, absLut: undefined, lut: ctx.look.absLut ? fp(ctx.look.absLut) : null },
     pieces: piecesForWindow(win, resolvedClips, fps).map(p => {
       const c = resolvedClips[p.clip];
@@ -1148,6 +1151,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   // Post-flight verification
   const finalInfo = await probeMedia(outPath);
   const qcWarnings = [...warnings];
+  if (compressed && (outSpec.quality || outSpec.crf != null)) qcWarnings.push('为满足 maxMB 已按码率重压，详见 encoding');
   if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
   if (nlePath && tl.clips.some(c => c.focus != null)) qcWarnings.push('导出的剪辑工程未包含取景焦点，请在剪辑软件中复核构图');
   if (nlePath && /^(fcpxml|otio)$/i.test(outSpec.exportNle)) {
@@ -1186,6 +1190,18 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       filmAlerts = analyzed.alerts;
     } catch (err) {
       qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
+    }
+  }
+  let sharpness;
+  if (detailCheck && finalInfo.video && decodeOk) {
+    const detail = await scanDetail(outPath, finalInfo, detailCheck);
+    sharpness = detail.sharpness;
+    for (const issue of detail.issues) {
+      qcWarnings.push(issue.code + ' ' + issue.msg);
+      if (issue.range) {
+        const [start,end] = issue.range;
+        filmAlerts.push({ label:'FOCUS', start, end, at:(start+end)/2 });
+      }
     }
   }
   if (visualReview) {
@@ -1234,7 +1250,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     fps: finalInfo.video?.fps ?? fps,
     sizeBytes: finalInfo.sizeBytes,
     encoder: compressed ? 'libx264' : encoder,
-    ...(compressed && { compressed }),
+    ...(sharpness && { sharpness }),
+    encoding: effectiveEncoding(encoder, settings, compressed),
+    ...(compressed && { compressed: true }),
     ...checks,
     ...(framing.length && { framing }),
     subtitleEngine,

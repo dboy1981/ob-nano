@@ -1,5 +1,10 @@
 [
   {
+    "dir": "ob-nano-product-cinematography",
+    "name": "ob-nano-product-cinematography",
+    "description": "Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。"
+  },
+  {
     "dir": "ob-nano",
     "name": "ob-nano",
     "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline, audio editing and rendering."

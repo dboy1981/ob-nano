@@ -117,6 +117,9 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const resList = await rpc.request('resources/list');
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano'));
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano-setup'));
+  const product = 'ob-nano://skills/ob-nano-product-cinematography';
+  assert.ok(resList.result.resources.some(r => r.uri === product));
+  assert.match((await rpc.request('resources/read', {uri:product})).result.contents[0].text, /turntable/);
   const director = 'ob-nano://skills/ob-nano-visual-director';
   assert.ok(resList.result.resources.some(r => r.uri === director));
   const viaWiki = args => rpc.request('tools/call', { name: 'ob_wiki', arguments: { action: 'read', key: director, ...args } });

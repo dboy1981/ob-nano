@@ -28,7 +28,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           }
         }
       }
@@ -41,7 +41,7 @@
         "properties": {
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "action": {
             "enum": [
@@ -156,9 +156,13 @@
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "detail": {
             "enum": [
@@ -171,7 +175,7 @@
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
+            "description": "Compact bytes 1024–65536 (4096)"
           },
           "brief": {
             "type": "string",
@@ -268,13 +272,17 @@
     },
     {
       "name": "ob_inspect",
-      "description": "Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). If pending=true, repeat the same call. Never changes sources; caches results in .ob-cache and replaces contactSheetOut.",
+      "description": "QC 1–24 files for decode, freezes, focus, sound, identity or lip-sync. Returns ok/review/auto_trim (ob_fix)/hard_fail. Retry pending=true. Never changes sources. Caches locally and replaces contactSheetOut.",
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "detail": {
             "enum": [
@@ -287,12 +295,19 @@
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
+            "description": "Compact bytes 1024–65536 (4096)"
           },
           "brief": {
             "type": "string",
             "description": "Goal and open issues to store in a handoff",
             "maxLength": 480
+          },
+          "hasPerson": {
+            "type": "boolean",
+            "description": "false skips face QC"
+          },
+          "sharpness": {
+            "description": "bool or {roi,reference,threshold,ignore}"
           },
           "inputs": {
             "type": "array",
@@ -338,13 +353,17 @@
     },
     {
       "name": "ob_frame",
-      "description": "Extract or analyse footage. Files written to out are replaced, never src.\ntail: last frame. times: frames at seconds. extract_audio: 24 kHz mono, up to 12 s. slice_grid: panels. pair: side by side. seam: cut check or single window. cast_sheet: ref and take grid from shots + cast. strip: time bands.\nscenes: shot changes. similar: matching shots in compareSrc. Both accept out for a sheet. sync: audio offsets. beats: BPM and bars. music_video: song to shots.json with dance cues and timeline. For QC use ob_inspect, for repairs ob_fix.",
+      "description": "Extract frames, grids, audio or strips. Analyse seams, shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.",
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "detail": {
             "enum": [
@@ -355,10 +374,11 @@
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
+            "description": "Compact bytes 1024–65536 (4096)"
           },
           "mode": {
             "enum": [
+              "photo",
               "tail",
               "times",
               "extract_audio",
@@ -374,6 +394,10 @@
               "music_video"
             ],
             "description": "What to extract or analyse"
+          },
+          "photo": {
+            "type": "object",
+            "description": "key,mask,tolerance,feather,trim,merge,blend,gains,targetWidth"
           },
           "src": {
             "type": "string",
@@ -443,13 +467,17 @@
     },
     {
       "name": "ob_fix",
-      "description": "Audio output: trim, cuts, splice, speed, effects or convert. For layers use ob_render. Video to MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. For multi-clip edits use ob_render; for new clips or TTS ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.",
+      "description": "Repair one MP4 or audio file, or splice parts. For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact. Optional external lipSync bridge.",
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "src": {
             "type": "string",
@@ -462,6 +490,10 @@
           "audio": {
             "type": "object",
             "description": "Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds"
+          },
+          "detailFilter": {
+            "type": "object",
+            "description": "Video: sharpen, denoise (0–1)"
           },
           "autoTrim": {
             "type": "boolean",
@@ -542,16 +574,21 @@
     },
     {
       "name": "ob_synth",
-      "description": "Create clips, PPT decks or sound locally without a paid video model:\n- 25d: camera move over image. animatic: slideshow (slides).\n- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n- ppt: .pptx, .html, contact sheet .jpg/.png, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\nRepair clips with ob_fix; assemble with ob_render. Existing out is replaced.",
+      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. ppt: decks or video. tts: voice. score/sfx: sound. Assemble with ob_render. Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "mode": {
             "enum": [
+              "product",
               "25d",
               "html",
               "animatic",
@@ -568,11 +605,27 @@
           },
           "image": {
             "type": "string",
-            "description": "25d: source image"
+            "description": "25d/product source"
+          },
+          "product": {
+            "type": "object",
+            "description": "preset or keys,back,edge,depth,light,thickness,relief,background,color,particles,beam,reflection. See ob-nano://skills/ob-nano-product-cinematography"
+          },
+          "sound": {
+            "type": "object",
+            "description": "score/sfx: events[{at,kind,pan,gain,frequency,decay}],room,delay,bed"
+          },
+          "hwAccel": {
+            "enum": [
+              "auto",
+              "cpu",
+              "none"
+            ],
+            "description": "product encoder"
           },
           "audio": {
             "type": "string",
-            "description": "25d: sound to add"
+            "description": "25d/product audio"
           },
           "motion": {
             "enum": [
@@ -587,17 +640,18 @@
           },
           "duration": {
             "type": "number",
-            "description": "Seconds: 25d/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180"
+            "description": "Seconds: 25d/product/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180"
           },
           "fps": {
             "type": "integer",
-            "description": "25d/html/ppt: 12-60 (default 24)"
+            "description": "25d/product/html/ppt: 12-60 (default 24)"
           },
           "aspect": {
             "enum": [
               "9:16",
               "16:9",
               "4:3",
+              "3:4",
               "21:9",
               "1:1",
               "4:5"
@@ -606,6 +660,7 @@
           },
           "resolution": {
             "enum": [
+              "540p",
               "720p",
               "1080p"
             ],
@@ -674,6 +729,12 @@
           },
           "sfxKind": {
             "enum": [
+              "metal",
+              "jade",
+              "stone",
+              "wood",
+              "drum",
+              "pluck",
               "heartbeat",
               "whoosh",
               "impact",
@@ -691,13 +752,17 @@
     },
     {
       "name": "ob_render",
-      "description": "Edit or render video or audio (.mp3/.wav/.flac/.m4a/.aac). Pass timelinePath or timeline, then:\n- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n- dryRun=true: check faults and suggestedOps. preview=true: 540p draft. Neither: replace output.path.\nIf a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). Explainers: ob_wiki read key=ob-nano://skills/ob-nano-visual-director maxChars=16000. Sources stay intact. Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.",
+      "description": "Edit timelinePath or inline timeline. ops=[] reads rev. Other ops save atomically to timelinePath or return inline edits. Never repeat successful edits. dryRun checks, preview drafts, render replaces output.path. Repeat pending calls until done. See ob-nano://skills/ob-nano-timeline and ob_wiki key=ob-nano://skills/ob-nano-visual-director.",
       "parameters": {
         "type": "object",
         "properties": {
+          "projectDir": {
+            "type": "string",
+            "description": "Base directory for relative paths"
+          },
           "budgetPath": {
             "type": "string",
-            "description": "Usage budget JSON path; logs call size locally"
+            "description": "Usage log JSON"
           },
           "timelinePath": {
             "type": "string",
@@ -705,7 +770,7 @@
           },
           "timeline": {
             "type": "object",
-            "description": "Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved"
+            "description": "Inline {output:{path,quality?,crf?,sharpness?,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved"
           },
           "detail": {
             "enum": [
@@ -718,7 +783,7 @@
           },
           "maxBytes": {
             "type": "integer",
-            "description": "Reply byte cap for compact, 1024-65536 (default 4096)"
+            "description": "Compact bytes 1024–65536 (4096)"
           },
           "brief": {
             "type": "string",

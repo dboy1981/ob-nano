@@ -14,7 +14,7 @@ import { runRender } from './pipeline.js';
 import { prepareHandoff, readHandoff, saveHandoff } from './handoff.js';
 import { listSections, readReport, reportResult } from './reports.js';
 import { reviewCut } from './cut-review.js';
-import { NanoError, need, withBaseDir } from './security.js';
+import { NanoError, need, resolveSafePath, withBaseDir } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { TOOLS } from './tool-defs.js';
 import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, readMarkdown, runWiki } from './wiki.js';
@@ -101,6 +101,11 @@ export async function callTool(name, args = {}) {
     throw new NanoError('NOT_FOUND', `未知工具：${name}`, { tool: name });
   }
   args ??= {};
+  if (args.projectDir != null && !['ob_wiki','ob_env'].includes(name)) {
+    const dir = resolveSafePath(args.projectDir, { mustExist: true });
+    need(fs.statSync(dir).isDirectory(), 'projectDir 必须为已有目录');
+    return withBaseDir(dir, () => callToolInScope(name, { ...args, projectDir: dir }));
+  }
   const anchorDir = inferAnchorBaseDir(args);
   return withBaseDir(anchorDir, () => callToolInScope(name, args));
 }

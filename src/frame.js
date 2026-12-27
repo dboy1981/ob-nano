@@ -1,5 +1,6 @@
 // ob_frame: Deterministic pixel & audio extractor (tail frame, timed/cropped frames, voice sample, grid slice, pair, seam)
 // plus footage analysis (shot changes, similar frames, audio sync between takes).
+import { preparePhoto } from './photo.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -84,8 +85,9 @@ const outPath = input => {
 
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
+  const valid = ['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
+  if (mode === 'photo') return preparePhoto(input);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
   if (mode === 'sync') return syncTakes(input);

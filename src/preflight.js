@@ -11,7 +11,7 @@ const HARMLESS_CROP = 0.1;
 const MAX_UPSCALE = 2;
 const TOO_FAST = 1.5;       // usual speaking time compared with the time there is
 const NAMED = 8;
-const ASPECTS = { '9:16': 9 / 16, '16:9': 16 / 9, '1:1': 1, '4:5': 4 / 5, '4:3': 4 / 3, '21:9': 21 / 9 };
+const ASPECTS = { '9:16': 9 / 16, '16:9': 16 / 9, '1:1': 1, '4:5': 4 / 5, '4:3': 4 / 3, '3:4': 3 / 4, '21:9': 21 / 9 };
 
 const clipsText = numbers => `第 ${numbers.slice(0, NAMED).join('、')}${numbers.length > NAMED ? ` 等 ${numbers.length}` : ''} 段`;
 
@@ -45,7 +45,8 @@ export function preflight({ tl, clips, pieces, width, height, preview }) {
     for (const n of rest) if (!tl.clips[n - 1].locked) suggestedOps.push({ op: 'set', clip: n, fit: main === 'cover' ? 'blur' : 'cover' });
   }
 
-  const upscale = c => Math.min(width / c.width, height / c.height);
+  const upscale = c => (c.fit === 'cover' ? Math.max : Math.min)(width / c.width, height / c.height)
+    * (c.motion ? Math.max(c.motion.from.zoom, c.motion.to.zoom) : 1);
   const soft = preview ? [] : numbersOf(c => upscale(c) > MAX_UPSCALE);
   if (soft.length) {
     const worst = clips[soft.reduce((a, b) => (upscale(clips[b - 1]) > upscale(clips[a - 1]) ? b : a)) - 1];

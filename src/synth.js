@@ -1,4 +1,6 @@
 // ob_synth: Zero-video-API local synthesis (2.5D motion, headless HTML motion, animatic, offline TTS, procedural score & SFX).
+import { cueTrack, isMaterial } from './sound-design.js';
+import { shootProduct } from './product.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +16,7 @@ import { fileNameOf, loadShots } from './takes.js';
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
   const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
   if (aspect === '16:9') return { width: Math.round(shortSide * 16 / 9), height: shortSide };
+  if (aspect === '3:4') return { width: shortSide, height: Math.round(shortSide * 4 / 3 / 2) * 2 };
   if (aspect === '4:3') return { width: Math.round(shortSide * 4 / 3 / 2) * 2, height: shortSide };
   if (aspect === '21:9') return { width: Math.round(shortSide * 21 / 9 / 2) * 2, height: shortSide };
   if (aspect === '1:1') return { width: shortSide, height: shortSide };
@@ -56,6 +59,12 @@ function buildSfxExpr(kind, dur) {
   }
   // rain / ambience
   return `anoisesrc=color=brown:a=0.18:r=48000:d=${d},lowpass=f=1800,highpass=f=140,afade=t=in:st=0:d=0.3,afade=t=out:st=${Math.max(0, d - 0.3).toFixed(2)}:d=0.3`;
+}
+
+function soundCodec(ext) {
+  if (ext === '.m4a' || ext === '.aac') return ['-c:a','aac','-b:a','160k'];
+  if (ext === '.mp3') return ['-c:a','libmp3lame','-b:a','192k'];
+  return ['-c:a','pcm_s16le'];
 }
 
 function buildScoreExpr(style, dur, bpm = 96) {
@@ -532,11 +541,14 @@ async function synthPptDeck(input, out) {
 
 export async function synthesizeLocal(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'];
+  const valid = ['25d', 'product', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   need(input.out, 'out 输出路径必填');
   const out = resolveSafePath(input.out);
 
+  need(input.product == null || mode === 'product', 'product 选项仅用于 product 模式');
+  need(input.sound == null || mode === 'sfx' || mode === 'score', 'sound 选项仅用于 sfx 或 score 模式');
+  if (mode === 'product') return shootProduct(input, out, resolveCanvasSize(input.aspect, input.resolution));
   if (mode === 'ppt') return synthPptDeck(input, out);
 
   if (mode === '25d') {
@@ -843,6 +855,33 @@ export async function synthesizeLocal(input = {}) {
     }
   }
 
+  if (input.sound != null || (mode === 'sfx' && isMaterial(input.sfxKind))) {
+    const score = mode === 'score';
+    if (score && input.bpm != null) need(Number.isFinite(input.bpm) && input.bpm >= 50 && input.bpm <= 180, 'bpm 须在 50–180 之间');
+    const duration = input.duration ?? (score ? 15 : 1.5);
+    need(Number.isFinite(duration) && duration >= (score ? 1 : .2) && duration <= (score ? 180 : 30), '音轨时长无效');
+    need(!input.sound || !input.sfxKind, 'sound 与 sfxKind 只能指定一个');
+    const sound = input.sound ?? { events: [{ at: 0, kind: input.sfxKind }] };
+    need(score || sound.bed == null, 'bed 仅用于 score');
+    let pcm;
+    try { pcm = cueTrack(sound, duration); } catch (err) { need(false, err.message); }
+    const ext = path.extname(out).toLowerCase();
+    need(['.wav','.m4a','.aac','.mp3'].includes(ext), '音轨格式应为 WAV、M4A、AAC 或 MP3');
+    const tmp = tempOutputSibling(out, ext);
+    try {
+      const args = ['-nostdin','-v','error','-y','-f','s16le','-ar','48000','-ac','2','-i','pipe:0'];
+      if (score) {
+        const expr = buildScoreExpr(input.style || 'cinematic', duration, input.bpm);
+        args.push('-f','lavfi','-i',expr,'-filter_complex',
+          '[1:a]volume=' + (sound.bed ?? .42) + '[bed];[0:a][bed]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.94:latency=1');
+      }
+      args.push('-ar','48000','-ac','2', ...soundCodec(ext), tmp);
+      await runFfmpeg(args, { input: pcm, step: 'synth_cues' });
+      commitTempOutput(tmp, out);
+      return { mode, out, duration, events: sound.events.length };
+    } finally { removeSafe(tmp); }
+  }
+
   if (mode === 'sfx') {
     const duration = Math.max(0.2, Math.min(30, Number(input.duration) || 1.2));
     const kind = String(input.sfxKind || 'impact').toLowerCase();
@@ -851,9 +890,7 @@ export async function synthesizeLocal(input = {}) {
     try {
       const expr = buildSfxExpr(kind, duration);
       const args = ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', expr, '-ac', '2', '-ar', '48000'];
-      if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '160k');
-      else args.push('-c:a', 'pcm_s16le');
-      args.push(tmp);
+      args.push(...soundCodec(ext), tmp);
       await runFfmpeg(args, { step: 'synth_sfx', timeoutMs: 30_000 });
       commitTempOutput(tmp, out);
       return { mode: 'sfx', sfxKind: kind, out, duration };
@@ -872,9 +909,7 @@ export async function synthesizeLocal(input = {}) {
   try {
     const expr = buildScoreExpr(style, duration, bpm);
     const args = ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', expr, '-af', 'loudnorm=I=-18:TP=-2:LRA=11', '-ac', '2', '-ar', '48000'];
-    if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '160k');
-    else args.push('-c:a', 'pcm_s16le');
-    args.push(tmp);
+    args.push(...soundCodec(ext), tmp);
     await runFfmpeg(args, { step: 'synth_score', timeoutMs: 60_000 });
     commitTempOutput(tmp, out);
     return { mode: 'score', style, bpm, out, duration };

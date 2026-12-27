@@ -43,6 +43,16 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、PPT 演示与配音讲解视频（零依赖导出原生可编辑 `.pptx`、交互式 `.html`、带配音 `.mp4` 或可进 `ob_render` 精修的 `timeline.json`，支持通用商业/工作汇报 `deck.json`、影视分镜 `shots.json` + `cast.json` 及已有 `.pptx`）、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、程序化配乐与音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕按转写自动生成；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + BGM 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映多轨草稿包/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
+## 实物微距与清晰度检查
+
+用 `ob_frame` 的 `photo` 模式抠出透明图。把同尺寸的正背面传给 `ob_synth` 即可翻面。缺少侧面展开贴图时，侧壁按轮廓估算。
+
+```json
+{"mode":"product","image":"front.png","product":{"preset":"turntable","back":"back.png","light":"raking"},"duration":3,"out":"flip.mp4"}
+```
+
+通过 `projectDir` 指定媒体相对路径的基准目录。`sound.events` 可定时叠加立体声音效。`ob_inspect` 支持 `hasPerson:false` 和 `sharpness.roi` 局部清晰度检查，`ob_fix` 的 `detailFilter` 可轻度降噪锐化。`ob_render` 的片段使用 `trim:[起点,终点]`，输出选择 `output.quality:"detail"` 或指定 CPU `output.crf`，在 `encoding` 核对生效参数。详见[实物拍摄指南](skills/ob-nano-product-cinematography/SKILL.md)，也可以运行 `ob-nano skills read ob-nano-product-cinematography`。
+
 ## 剪辑 MP3 和其他音频
 
 把下面的 JSON 交给 `ob_fix`，或保存为 `args.json` 后运行 `node bin/ob-nano.js call ob_fix args.json`。保留原录音第 10 至 50 秒，删掉原录音第 20 至 25 秒，得到约 35 秒的成品。淡入淡出作用于拼接后的整段。

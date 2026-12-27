@@ -1,4 +1,5 @@
 // ob_inspect: Zero-LLM-Token batch L1 deterministic video/image QC + 1-image multi-clip contact sheet.
+import { detailOptions, scanDetail } from './detail-scan.js';
 import path from 'node:path';
 import { cachedJson, fileFingerprint, readTakeQc, saveTakeQc } from './cache.js';
 import { throwIfCancelled } from './cancel.js';
@@ -282,7 +283,8 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 }
 
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
-export const REVIEW_CODES = new Set(['DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
+export const REVIEW_CODES = new Set(['LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
+  'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
   'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
@@ -327,7 +329,8 @@ export function takeTraits(item, info) {
   return {
     titleCard,
     still: Boolean(titleCard || item.still || info.synth || known?.still),
-    silent: Boolean(item.full ? !item.expectedLine && !item.danceBeats && !item.singing : item.silent || known?.silent)
+    silent: Boolean(info.synth === 'product' && !item.expectedLine && !item.danceBeats && !item.singing ||
+      (item.full ? !item.expectedLine && !item.danceBeats && !item.singing : item.silent || known?.silent))
   };
 }
 
@@ -391,10 +394,13 @@ async function inspectOne(item, input) {
     const tiny = !info.video || info.video.width < 64 || info.video.height < 64;
     // A wrong face or costume in a keyframe is cheaper to redo than the video made from it.
     const { identity, issues } = !tiny && item.refPath
-      ? await measureIdentity({ file: item.absPath, refPath: item.refPath, hasPerson: false })
+      ? await measureIdentity({ file: item.absPath, refPath: item.refPath, hasPerson: false, ...(item.noPerson && { bridge: null }) })
       : { identity: null, issues: tiny ? [{ code: 'LOW_RES', msg: '图片分辨率过小或无法解码' }] : [] };
+    const detail = !tiny && item.detailCheck ? await scanDetail(item.absPath,info,item.detailCheck) : null;
+    if (detail) issues.push(...detail.issues);
     return {
       id: item.id,
+      ...(detail && { sharpness: detail.sharpness }),
       kind: 'image',
       absPath: item.absPath,
       refPath: item.refPath,
@@ -510,10 +516,15 @@ async function inspectOne(item, input) {
         duration: signals.duration,
         refPath: item.refPath,
         prevTakePath: item.prevTakePath,
+        ...(item.noPerson && { bridge: null }),
         hasPerson: item.hasPerson
       })
     : { identity: null, issues: [] };
   issues.push(...idCheck.issues);
+  const autoDetail = !item.detailCheck && item.autoDetail && !traits.titleCard && Math.min(info.video?.width,info.video?.height)>=320;
+  const detail = usable && (item.detailCheck || autoDetail)
+    ? await scanDetail(item.absPath,info,item.detailCheck || detailOptions(true),autoDetail) : null;
+  if (detail) issues.push(...detail.issues);
 
   let dance;
   if (usable && item.danceBeats) {
@@ -574,14 +585,15 @@ async function inspectOne(item, input) {
     lufs: signals.lufs,
     maxLumaJump: signals.maxLumaJump,
     ...(idCheck.identity ? { identity: idCheck.identity } : {}),
+    ...(detail?.sharpness && { sharpness: detail.sharpness }),
     ...(dance ? { dance } : {}),
     ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
     ...asrFields(asr),
     ...(lineMatch != null ? { lineMatch } : {}),
     line,
     // A storyboard already says which shots have people: the others need no remark.
-    face: item.fromShots && !item.hasPerson ? undefined : idCheck.faceCheck,
-    look: idCheck.identity?.shiftAt ?? jumps[0],
+    face: item.noPerson || (item.fromShots && !item.hasPerson) ? undefined : idCheck.faceCheck,
+    look: detail?.issues[0]?.range?.[0] ?? idCheck.identity?.shiftAt ?? jumps[0],
     issues,
     ...(suggestedFix ? { suggestedFix } : {})
   };
@@ -589,12 +601,14 @@ async function inspectOne(item, input) {
 
 // deadline: when to stop starting new files. What is done is remembered, so the next call only does the rest.
 export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
-  const rawInputs = Array.isArray(input.inputs) ? input.inputs : (input.path ? [{ id: input.id || 'item1', path: input.path, expectedDuration: input.expectedDuration, expectedLine: input.expectedLine }] : []);
+  const rawInputs = Array.isArray(input.inputs) ? input.inputs : (input.path ? [{ id: input.id || 'item1', path: input.path, hasPerson: input.hasPerson, expectedDuration: input.expectedDuration, expectedLine: input.expectedLine }] : []);
   need(rawInputs.length > 0 && rawInputs.length <= 24, '请用 path 指定一个文件，或用 inputs 指定 1–24 个，例如 {"inputs":[{"path":"takes/s1.mp4"}]}');
 
   const resolvedInputs = rawInputs.map((entry, idx) => {
     const item = typeof entry === 'string' ? { path: entry } : entry;
     need(item && typeof item.path === 'string', `inputs[${idx}] 须为文件路径或 {"path":"takes/s1.mp4"}`);
+    const person = item.hasPerson ?? input.hasPerson;
+    need(person == null || typeof person === 'boolean', 'hasPerson 须为布尔值');
     if (item.danceBeats !== undefined) {
       const b = item.danceBeats;
       need(Array.isArray(b) && b.length <= 128 && b.every((t, i) => Number.isFinite(t) &&
@@ -612,7 +626,10 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
       titleCard: item.titleCard === true,
       still: item.still === true,
       silent: item.silent === true,
-      hasPerson: item.hasPerson === true || Boolean(item.ref || item.expectedLine || item.danceBeats),
+      detailCheck: detailOptions(item.sharpness ?? input.sharpness),
+      autoDetail: (item.sharpness ?? input.sharpness) == null,
+      noPerson: person === false,
+      hasPerson: person ?? Boolean(item.ref || item.expectedLine || item.danceBeats),
       fromShots: item.fromShots === true,
       full: item.fromShots === true || Boolean(item.expectedLine),
       refPath: item.ref ? resolveSafePath(item.ref, { mustExist: true }) : null,
@@ -622,7 +639,7 @@ export async function inspectBatch(input = {}, { deadline = Infinity } = {}) {
   });
 
   const outSheet = input.contactSheetOut ? resolveSafePath(input.contactSheetOut) : null;
-  if (outSheet) assertDistinctOutput(outSheet, resolvedInputs.map(i => i.absPath));
+  if (outSheet) assertDistinctOutput(outSheet, resolvedInputs.flatMap(i => [i.absPath,i.refPath,i.detailCheck?.reference,i.prevTakePath,i.olderTake].filter(Boolean)));
 
   let fresh = 0;
   const inspected = await mapConcurrent(resolvedInputs, 4, async item => {

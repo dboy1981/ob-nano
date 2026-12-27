@@ -143,6 +143,14 @@ test('Cindy 极薄插件清单、Schema 预算与 worker.cjs 端到端 MCP 转�
   assert.ok(guide.readOnly && guide.body.includes('LOW_CHANGE'));
   assert.deepEqual(guide, JSON.parse(execFileSync(server.command, server.args, { input: director, encoding: 'utf8' })).result.structuredContent);
 
+  const product = JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call',
+    params: { name: 'ob_compile', arguments: { shots: [{ image: 'front.png', product: { preset: 'crane' },
+      lastVisual: '全貌', duration: 3 }] } } }) + '\n';
+  child.stdin.write(product);
+  const shot = (await waitReply(10)).result.structuredContent;
+  assert.equal(shot.compiled[0].synth.mode, 'product');
+  assert.deepEqual(shot, JSON.parse(execFileSync(server.command, server.args, { input: product, encoding: 'utf8' })).result.structuredContent);
+
   // The installed worker and DeepSeek's registered stdio entry both run the shared audio editor.
   const src = path.join(tmpWiki, 'tone.wav');
   const out = path.join(tmpWiki, 'joined.mp3');

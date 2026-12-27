@@ -15,7 +15,7 @@ import { analyzeBeats } from './beats.js';
 import { openCodes } from './inspect.js';
 import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { findDubs, findTakes, loadShots } from './takes.js';
-import { NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
+import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
@@ -97,7 +97,7 @@ export async function loadTimelineLayout(input = {}) {
   const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: true }) : null;
   const inline = input.timeline && typeof input.timeline === 'object';
   need(timelineAbs || inline, '必须提供 timelinePath 或 timeline');
-  const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
+  const baseDir = timelineAbs ? path.dirname(timelineAbs) : activeBaseDir();
   let tl, rev;
   try {
     const text = inline ? serialize(input.timeline) : readTextFile(timelineAbs);
@@ -845,7 +845,7 @@ export async function editTimeline(input = {}) {
   need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');
   const fresh = building && !fs.existsSync(timelineAbs);
   need(!fresh || path.extname(timelineAbs).toLowerCase() === '.json', '新时间线须为 .json 文件');
-  const baseDir = timelineAbs ? path.dirname(timelineAbs) : process.cwd();
+  const baseDir = timelineAbs ? path.dirname(timelineAbs) : activeBaseDir();
   // Inline timelines are returned, not saved, so they leave no cache behind.
   const sourceInfo = await makeSourceInfo(baseDir, timelineAbs ? baseDir : null);
 

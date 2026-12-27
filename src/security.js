@@ -7,6 +7,8 @@ import path from 'node:path';
 
 const baseDirStorage = new AsyncLocalStorage();
 
+export const activeBaseDir = () => baseDirStorage.getStore() || process.cwd();
+
 export function withBaseDir(dir, fn) {
   if (!dir || typeof dir !== 'string') return fn();
   return baseDirStorage.run(path.resolve(dir), fn);
@@ -59,7 +61,7 @@ function realOrResolved(target) {
 }
 
 export function resolveSafePath(inputPath, {
-  cwd = baseDirStorage.getStore() || process.cwd(),
+  cwd = activeBaseDir(),
   mustExist = false,
   roots = configuredRoots(),
   extraAllowedRoots = []

@@ -19,10 +19,11 @@ const reply = properties => ({ type: 'object', properties });
 const hints = (destructiveHint, idempotentHint, openWorldHint = false) =>
   ({ readOnlyHint: false, destructiveHint, idempotentHint, openWorldHint });
 
-const budgetPath = str('Usage budget JSON path; logs call size locally');
+const projectDir = str('Base directory for relative paths');
+const budgetPath = str('Usage log JSON');
 const detail = oneOf(['full', 'summary', 'handoff', 'compact'],
   'full (default), summary + reportPath, compact (byte cap), handoff + handoffPath');
-const maxBytes = int('Reply byte cap for compact, 1024-65536 (default 4096)');
+const maxBytes = int('Compact bytes 1024–65536 (4096)');
 const brief = { ...str('Goal and open issues to store in a handoff'), maxLength: 480 };
 
 const reportPath = str('Saved full result; page it with ob_compile');
@@ -111,7 +112,7 @@ export const TOOLS = Object.freeze([
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath, detail: { ...detail, description: detail.description.replace('(default)', '(default to 16 KB)') }, maxBytes, brief,
+        projectDir, budgetPath, detail: { ...detail, description: detail.description.replace('(default)', '(default to 16 KB)') }, maxBytes, brief,
         reportPath: str('Report to read, from an earlier reply'),
         handoffPath: str('Handoff file to resume; pass no other argument'),
         section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, deliveryChecks, qcWarnings, scenes, matches...'),
@@ -151,13 +152,13 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_inspect',
     title: 'Check media quality',
-    description: 'Check 1–24 video/image/audio files for decode errors, black, flicker, frozen takes, dead heads/tails, bad audio, length, identity/seam drift, lines and lip-sync. ' +
-      'Returns ok, review (look or listen), auto_trim (safe trim: from_shots applies it, or ob_fix) or hard_fail (retake). contactSheetOut: one review JPEG (+ refs). If pending=true, repeat the same call. ' +
-      'Never changes sources; caches results in .ob-cache and replaces contactSheetOut.',
+    description: 'QC 1–24 files for decode, freezes, focus, sound, identity or lip-sync. Returns ok/review/auto_trim (ob_fix)/hard_fail. Retry pending=true. Never changes sources. Caches locally and replaces contactSheetOut.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath, detail, maxBytes, brief,
+        projectDir, budgetPath, detail, maxBytes, brief,
+        hasPerson: bool('false skips face QC'),
+        sharpness: any('bool or {roi,reference,threshold,ignore}'),
         inputs: list('[{path,id,expectedDuration,expectedLine,ref,hasPerson,still,silent,danceBeats (shot seconds for motion + lip QC)}] or [{shotsPath,castPath,takes,ids}] for scripted QC', 'object'),
         path: str('Single file, instead of inputs'),
         id: str('Label for path'),
@@ -185,17 +186,14 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_frame',
     title: 'Extract frames and analyse footage',
-    description: 'Extract or analyse footage. Files written to out are replaced, never src.\n' +
-      'tail: last frame. times: frames at seconds. extract_audio: 24 kHz mono, up to 12 s. slice_grid: panels. pair: side by side. seam: cut check or single window. ' +
-      'cast_sheet: ref and take grid from shots + cast. strip: time bands.\n' +
-      'scenes: shot changes. similar: matching shots in compareSrc. Both accept out for a sheet. sync: audio offsets. beats: BPM and bars. ' +
-      'music_video: song to shots.json with dance cues and timeline. For QC use ob_inspect, for repairs ob_fix.',
+    description: 'Extract frames, grids, audio or strips. Analyse seams, shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath,
+        projectDir, budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
+        mode: oneOf(['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
+        photo: obj('key,mask,tolerance,feather,trim,merge,blend,gains,targetWidth'),
         src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),
@@ -233,15 +231,15 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_fix',
     title: 'Edit audio or repair video',
-    description: 'Audio output: trim, cuts, splice, speed, effects or convert. For layers use ob_render. Video to MP4: trim, cuts, speed, zoom, colorRef, audioShift (fix AV offset), dub + dubFit (align/tempo-fit dubbing) or optional external lipSync bridge. splice instead joins parts of takes. ' +
-      'For multi-clip edits use ob_render; for new clips or TTS ob_synth. trim overrides autoTrim; times are source seconds. Source is never changed; existing out is replaced.',
+    description: 'Repair one MP4 or audio file, or splice parts. For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact. Optional external lipSync bridge.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath,
+        projectDir, budgetPath,
         src: str('Clip to repair; required unless splice is used'),
         out: str('New .mp4 or audio-only .mp3/.wav/.flac/.m4a/.aac file, distinct from sources'),
         audio: obj('Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds'),
+        detailFilter: obj('Video: sharpen, denoise (0–1)'),
         autoTrim: bool('Cut a frozen or black head and tail without cutting speech'),
         trim: list('Keep only [start, end]', 'number'),
         cuts: { ...list('Ranges to remove: [[start, end], ...]'), items: { type: 'array', items: { type: 'number' } } },
@@ -270,25 +268,23 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_synth',
     title: 'Create clips, PPT, voice and sound',
-    description: 'Create clips, PPT decks or sound locally without a paid video model:\n' +
-      '- 25d: camera move over image. animatic: slideshow (slides).\n' +
-      '- html: web card, alpha motion or WebGL previs (html/htmlPath + Chrome).\n' +
-      '- ppt: .pptx, .html, contact sheet .jpg/.png, narrated .mp4 or timeline.json (deck/deckPath/shotsPath).\n' +
-      '- tts: speech from text or batch dubs (shotsPath + castPath). score/sfx: music or SFX.\n' +
-      'Repair clips with ob_fix; assemble with ob_render. Existing out is replaced.',
+    description: 'Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. ppt: decks or video. tts: voice. score/sfx: sound. Assemble with ob_render. Existing out is replaced.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath,
-        mode: oneOf(['25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'], 'What to create'),
+        projectDir, budgetPath,
+        mode: oneOf(['product', '25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'], 'What to create'),
         out: str('Output file (.mp4/.mov/.webm/.pptx/.html/.json/.wav/.m4a/.mp3), or folder for tts batch'),
-        image: str('25d: source image'),
-        audio: str('25d: sound to add'),
+        image: str('25d/product source'),
+        product: obj('preset or keys,back,edge,depth,light,thickness,relief,background,color,particles,beam,reflection. See ob-nano://skills/ob-nano-product-cinematography'),
+        sound: obj('score/sfx: events[{at,kind,pan,gain,frequency,decay}],room,delay,bed'),
+        hwAccel: oneOf(['auto','cpu','none'],'product encoder'),
+        audio: str('25d/product audio'),
         motion: oneOf(['auto', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'breathe'], '25d: camera move (auto = zoom_in)'),
-        duration: num('Seconds: 25d/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180'),
-        fps: int('25d/html/ppt: 12-60 (default 24)'),
-        aspect: oneOf(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16; ppt 16:9)'),
-        resolution: oneOf(['720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
+        duration: num('Seconds: 25d/product/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180'),
+        fps: int('25d/product/html/ppt: 12-60 (default 24)'),
+        aspect: oneOf(['9:16', '16:9', '4:3', '3:4', '21:9', '1:1', '4:5'], 'Frame shape (default 9:16; ppt 16:9)'),
+        resolution: oneOf(['540p', '720p', '1080p'], 'Short side (default 1080p; animatic 720p)'),
         html: str('html: page source'),
         htmlPath: str('html: page file; may use sibling files'),
         transparent: bool('html: alpha (.mov ProRes 4444 or .webm VP9)'),
@@ -302,7 +298,7 @@ export const TOOLS = Object.freeze([
         voice: str('tts/ppt: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
-        sfxKind: oneOf(['heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
+        sfxKind: oneOf(['metal','jade','stone','wood','drum','pluck','heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
       },
       required: ['mode', 'out']
     },
@@ -322,18 +318,13 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_render',
     title: 'Edit and render timeline',
-    description: 'Edit or render video or audio (.mp3/.wav/.flac/.m4a/.aac). Pass timelinePath or timeline, then:\n' +
-      '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
-      '- dryRun=true: check faults and suggestedOps. preview=true: 540p draft. Neither: replace output.path.\n' +
-      'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). ' +
-      'Explainers: ob_wiki read key=ob-nano://skills/ob-nano-visual-director maxChars=16000. Sources stay intact. ' +
-      'Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.',
+    description: 'Edit timelinePath or inline timeline. ops=[] reads rev. Other ops save atomically to timelinePath or return inline edits. Never repeat successful edits. dryRun checks, preview drafts, render replaces output.path. Repeat pending calls until done. See ob-nano://skills/ob-nano-timeline and ob_wiki key=ob-nano://skills/ob-nano-visual-director.',
     inputSchema: {
       type: 'object',
       properties: {
-        budgetPath,
+        projectDir, budgetPath,
         timelinePath: str('timeline.json; paths inside are relative to it. Only from_shots can create it'),
-        timeline: obj('Inline {output:{path,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved'),
+        timeline: obj('Inline {output:{path,quality?,crf?,sharpness?,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved'),
         detail, maxBytes, brief,
         pipeline: list('Check and trim raw clips first; must be exactly ["inspect","safe_fix","reinspect","render","verify"]. Not with ops or dryRun', 'string'),
         finish: bool('Render to the end in one long call'),

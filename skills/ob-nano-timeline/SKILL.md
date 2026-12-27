@@ -44,10 +44,13 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | Field | Values |
 | --- | --- |
 | `path` | Output file (required). `preview=true` writes `<name>.preview.mp4` at 540p next to it. |
-| `aspect` | `9:16` (default), `16:9`, `21:9`, `1:1`, `4:5` |
+| `aspect` | `9:16` (default), `16:9`, `3:4`, `4:3`, `21:9`, `1:1`, `4:5` |
 | `resolution` | `1080p` (default), `720p`, `540p` (short side) |
 | `fps` | 12–60, default 24 |
 | `fit` | Default framing for every clip: `contain`, `cover`, `blur` (see Framing) |
+| `quality` | compact, standard (default) or detail. CPU CRF 24/19/15, VideoToolbox 3.5/6/14 Mbps. |
+| `crf` | Explicit integer 1–51 uses libx264. Omit quality. Preview uses draft settings. A maxMB re-encode changes rate control. Check encoding on the final reply. |
+| `sharpness` | true or {roi,threshold,ignore,reference} to check the export. See ob-nano://skills/ob-nano-product-cinematography. |
 | `visualReview` | Set to `true` for timed visual review hints. Off by default. See Visual review below. |
 | `verifySheet` | `true` makes a JPEG when there are alerts, or give a separate output image path. Technical alerts take priority in the first 12 tiles. |
 | `maxSeconds` | Positive limit in seconds. When the planned duration exceeds it, a final render returns `phase:"review"`, `needsChoice:true` without writing the video. Dry run warns. Check the measured duration too. |
@@ -58,6 +61,8 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | `nleCopyMedia` | `true` copies referenced media into `Resources/` with portable draft path placeholders (recommended for macOS Jianying sandbox or sharing); default `false` references local paths |
 
 ## clips[]
+
+Use `trim:[in,out]` in source seconds. Top-level clip start/end trigger a dry-run warning and block rendering. Edit operations have their own timing fields.
 
 | Field | Meaning |
 | --- | --- |

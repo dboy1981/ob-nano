@@ -1,0 +1,70 @@
+---
+name: ob-nano-product-cinematography
+description: Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。
+---
+
+# 实物摄影与微距运镜
+
+适用于古钱币、徽章、首饰等有清晰正背面和轮廓的实物。先找出需要看清的特征，例如币面的文字、穿孔内缘、锈色与缺口。把每个镜头的焦点放在其中一项。用实拍纹理保留磨损和色差，避免凭空补字或据此鉴定真伪。
+
+## 拍摄清单
+
+- 擦净手机镜头，固定手机，使用原生焦段和定时快门。移动相机到能锁住焦点的位置，点按铭文锁定曝光和焦点。关闭人像虚化、美颜、数码变焦。发送原始文件，在桌面按 100% 查验细节。
+- 正反面各拍一张，镜头平行于币面，主体占短边约 75%–85%，四周保留余量。围绕竖轴翻面，保持顶部方向、比例和中心一致。另拍左右约 30°、60° 和正侧面供核对厚度。侧面贴图需要沿周向展开的长条。单张斜拍可独立做特写。
+- 字口、穿孔和锈层各补拍近照。目标成片宽 1080 像素，若字口要铺满宽度，就尽量让字口本身在原图中宽达 1080 像素。整张照片的像素数无法代表局部细节。
+- 选与实物反差大的纯色无纹背景，穿孔内也露出背景。避开支架、手指和硬阴影。左前上方约 45° 用柔光，另一侧用白卡补光。另拍一组与币面成 15°–25° 的掠射光，换方向观察浮雕。固定白平衡，亮部保留纹理。
+- 合焦或曝光合成用同机位同尺寸的 2–5 张，依次对焦前缘、铭文、后缘，或锁焦做曝光包围。机位移动、翻面、角度改变、对焦呼吸引起明显缩放时分开用。先把 EXIF 方向烘进像素。
+
+## 抠图和检查像素
+
+以下 JSON 直接传给工具，也可以存为 args.json 后执行 `ob-nano call 工具名 args.json`。媒体工具可传已有绝对目录 projectDir 作为相对路径基准。时间线文件内的相对路径仍以该文件所在目录为准。原片、遮罩、参考图、输出用不同文件名。
+
+`ob_frame` 不传 out 只读结果。先看 box（原图像素 x,y,w,h）、coverage 和 scale（目标宽度除以主体像素宽度）。高倍率优先补拍。单张图省略 merge。
+
+```json
+{"mode":"photo","src":"front.png","photo":{"key":"auto","merge":["front-near.png"],"blend":"focus","trim":true,"targetWidth":1080},"out":"front-cut.png"}
+```
+
+key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather 默认 12。省略 key 保留原透明度。复杂背景提供同尺寸灰度 mask，白保留、黑透明，可与 key 叠加。检查镂空、边缘和近背景色的包浆。gains 为 RGB 三通道乘数（各 0.25–4）。merge 最多另加四张，只校正约 ±24 像素的整像素平移，检查 offsets。blend 可选 focus、exposure 或 mean。正反面各自裁切后尺寸不一致时，改用对齐好的等大透明画布并关闭 trim。
+
+## 运镜与光线
+
+先用 `ob_synth` 的 product 模式和 540p 试镜，定稿用原图重做 1080p。例子以特写开场，掠过右侧字口，退到全貌后停稳。
+
+```json
+{"mode":"product","image":"front-cut.png","out":"reveal.mp4","aspect":"9:16","resolution":"1080p","duration":4,"fps":24,"product":{"light":"raking","keys":[{"at":0,"x":0.72,"y":0.41,"zoom":1.85,"yaw":-20},{"at":1.6,"y":0.57,"yaw":-9,"ease":"linear"},{"at":3.6,"x":0.5,"y":0.5,"zoom":1,"yaw":0,"ease":"out"}]}}
+```
+
+```json
+{"mode":"product","image":"front-cut.png","out":"flip.mp4","duration":3,"product":{"preset":"turntable","back":"back-cut.png","thickness":0.04,"light":"sweep","beam":0.12,"reflection":0.14,"particles":12}}
+```
+
+- preset 选 reveal、orbit、dolly、macro、crane、rack_focus、parallax、turntable。自定义 keys 与 preset 二选一。2–64 帧，at 为秒，从 0 严格递增，末帧后保持姿态。到达该帧的 ease 可选 smooth、linear、in、out，其他省略属性继承前帧。
+- x/y 是画面中心对准的正面归一化位置，默认 0.5。zoom 为 0.1–8，distance 为 1.5–16，yaw/roll 为 ±720°，pitch 为 ±75°。focus 选横向焦点 0–1，aperture 设离焦强度 0–1，默认 0。斜拍时才有明显纵深。sweep 为扫光位置偏移 ±2，light 在关键帧内为增亮量 0–2。
+- product.light 选 soft、raking、sweep、rim。color 为 #RRGGBB。background 放独立背景图，随相机产生视差。beam、reflection 取 0–1，particles 取 0–500。写实镜头慎用光效，避免掩盖实物颜色。
+- 翻面必须给等大背面 back，轮廓与孔位应镜像对齐。thickness 为照片长边比例（0–0.5）。可提供 edge 展开贴图，否则侧壁沿正面边缘估算。可给正面同尺寸 depth 灰度高度图（白凸起），relief 为高度比例 0–0.2。这些是照片投影与近似几何，无法还原遮挡区域或测定实际厚度。缺素材就缩小旋转角度。普通照片需先抠出主体，否则整个矩形会转动。
+- 分镜中可设 image 和 product，无人物的自动分档会给本地合成参数。按需传 audio。时长 0.5–30 秒，12–60 fps。控制峰值放大，给观众留出读字的静止时间。
+
+## 声音与交付
+
+`ob_synth` 用 sfx 单独做音效，score 叠加程序化配乐。按镜头时间放置声音，轻响对准字口入焦，低音对准翻面。用 ob_render 的音频层混入成片，避免在片内和总轨重复添加。
+
+```json
+{"mode":"score","style":"guofeng","duration":7,"out":"mix.wav","sound":{"bed":0.32,"room":0.25,"delay":0.13,"events":[{"kind":"metal","at":1.6,"pan":0.2,"gain":0.5},{"kind":"whoosh","at":5.2},{"kind":"wood","at":6.6}]}}
+```
+
+事件 kind 可用 metal、jade、stone、wood、pluck、drum、whoosh。at 在音轨内，pan 为 -1 到 1，gain 为 0–2，frequency 为 35–3200 Hz，decay 为 0.04–4 秒。room 为 0–1，delay 为 0.01–1 秒。bed 为配乐电平 0–1，仅 score 使用。
+
+`ob_inspect` 检查局部。忽略刻意移焦的时间段。reference 只用同构图的清晰照片或视频首帧。
+
+```json
+{"path":"reveal.mp4","hasPerson":false,"sharpness":{"roi":[0.36,0.3,0.42,0.4],"threshold":12,"ignore":[[0,0.6]]}}
+```
+
+roi 是归一化 x,y,w,h。优先对照同机位清晰样本，分数 0–100 只表示分析尺度下的边缘集中度。每秒约采两次，最多 64 次。按报警区间检查失焦、运动拖影、压缩块和锐化光晕。平坦区 unmeasured 需另选区域。纹理方向、规则图案或换景也能触发提示。sharpness:false 关闭自动筛查。轻度修复可用 `ob_fix` 的 `"detailFilter":{"denoise":0.1,"sharpen":0.25}`，再用 ob_frame pair 对比。失焦丢失的笔画需要重拍。
+
+`ob_render` 先 dryRun，检查放大倍率和未生效字段。片段裁切用 trim 数组。去掉 dryRun 后输出，复核 encoding、sharpness 和 qcWarnings。
+
+```json
+{"dryRun":true,"timeline":{"output":{"path":"final.mp4","aspect":"9:16","quality":"detail","sharpness":true},"clips":[{"src":"reveal.mp4","trim":[0,4]},{"src":"flip.mp4"}],"audio":{"bgm":{"src":"mix.wav","volume":0.5}}}}
+```

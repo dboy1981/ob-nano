@@ -52,6 +52,12 @@ function invertCutsToSegments(duration, cuts) {
 export async function fixClip(input = {}) {
   need(input.out, 'out 输出路径必填');
   const out = resolveSafePath(input.out);
+  if (input.detailFilter != null) {
+    const f = input.detailFilter;
+    need(!audioEncoder(out) && !input.splice && !input.lipSync && f && typeof f === 'object' &&
+      Object.keys(f).length && Object.keys(f).every(k => ['sharpen','denoise'].includes(k) &&
+      Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 1), 'detailFilter 仅限单段视频，sharpen / denoise 取 0–1');
+  }
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
   const appliedOps = [];
@@ -268,6 +274,15 @@ export async function fixClip(input = {}) {
 
     const vChain = [];
     if (colorFilter) vChain.push(colorFilter);
+    const { denoise, sharpen } = input.detailFilter || {};
+    if (denoise) {
+      vChain.push('hqdn3d=' + (3 * denoise).toFixed(3));
+      appliedOps.push('denoise(' + denoise + ')');
+    }
+    if (sharpen) {
+      vChain.push('unsharp=5:5:' + sharpen.toFixed(3) + ':5:5:0');
+      appliedOps.push('sharpen(' + sharpen + ')');
+    }
     if (zoomEnd > 1.005) {
       const segDur = Math.max(0.2, keepSegments.reduce((acc, [a, b]) => acc + (b - a), 0));
       const fps = Math.round(info.video.fps || 24);

@@ -43,6 +43,16 @@ Every parameter and reply field is documented, and each tool declares MCP behavi
 | `ob_synth` | Zero-video-API synthesis: 2.5D motion, headless Chrome HTML cards & frame-by-frame CDP transparent motion overlays (`.mov` ProRes 4444 / `.webm` VP9 alpha; driven by `__obSeek`, CSS or paused GSAP timelines on `__timelines`, with a warning when nothing moves), 3D/WebGL previs (e.g. a local Three.js scene, no GPU needed), animatic, PPT decks & narrated presentation videos (zero-dep native editable `.pptx`, interactive `.html`, narrated `.mp4`, or `timeline.json` from `deck.json`, `shots.json` + `cast.json`, or existing `.pptx`), TTS (offline Kokoro, edge-tts or macOS `say`; supports per-line timings and `shotsPath` + `castPath` batch character dubbing that names lines longer than their shot), procedural score, and SFX |
 | `ob_render` | Declarative `timeline.json` hardware-accelerated render in cached, resumable segments (fast 540p `preview`; only edited segments re-render); `ops` edits the timeline in place (cut/split/move/slip/retime…, `from_shots` builds the first cut from the storyboard, with its dubs and without dead heads and tails, `beats` snaps cuts to the music, locked clips, undo/redo); subtitles follow cached transcripts; `audio.voiceEnhance` cleans up dialogue, `audio.levelMatch` evens out speech levels between shots (J/L-cut, 30+ transitions, contain/cover/blur framing, push-in/pan motion, speed ramps, titles/lower thirds/花字 text layers, grade presets + LUTs + per-clip colour, -16 LUFS + BGM ducking with start point and fades, VAD SRT/ASS, FCPXML/OTIO/multi-track Jianying draft packages) + post-flight verification. `dryRun` finds what would spoil the film before anything is encoded (all missing files, black bars, dead heads and tails, low resolution, lines too long for their clip, dubs that would be cut off, lines without a voice, open QC findings) and returns `suggestedOps` for whatever has one clear remedy. After a render it watches the finished film once more and lists black gaps, freezes, missing sound, strobing and overload in `qcWarnings`, with times and clip numbers. |
 
+## Product photography and focus checks
+
+Prepare transparent images with `ob_frame` mode `photo`. Pass an equal-sized front and back to `ob_synth` for a turntable shot. The side wall is estimated unless you provide an unwrapped edge texture.
+
+```json
+{"mode":"product","image":"front.png","product":{"preset":"turntable","back":"back.png","light":"raking"},"duration":3,"out":"flip.mp4"}
+```
+
+Use `projectDir` for relative media paths, `sound.events` for timed stereo cues, `ob_inspect` with `hasPerson:false` and `sharpness.roi` for local detail, and `ob_fix` with `detailFilter` for mild denoising or sharpening. In `ob_render`, choose `output.quality:"detail"` or an explicit CPU `output.crf`, then check `encoding`. Use clip `trim:[in,out]`. Read the [shooting guide](skills/ob-nano-product-cinematography/SKILL.md) via `ob-nano skills read ob-nano-product-cinematography`.
+
 ## Edit MP3 and other audio
 
 Pass this JSON to `ob_fix`, or save it as `args.json` and run `node bin/ob-nano.js call ob_fix args.json`. Keep seconds 10–50 and remove seconds 20–25 of the original recording. The fades apply once to the resulting 35 seconds.

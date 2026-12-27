@@ -6,7 +6,7 @@ import { callBudgetMs } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { inspectBatch } from './inspect.js';
 import { assertAssets, loadTimeline, renderTimeline } from './render.js';
-import { need, resolveSafePath, withTempDir } from './security.js';
+import { activeBaseDir, need, resolveSafePath, withTempDir } from './security.js';
 import { cutOffDubs } from './sound.js';
 import { safeTrims } from './take-findings.js';
 import { isScriptedSilent, loadTimelineLayout } from './timeline-edit.js';
@@ -33,7 +33,7 @@ export async function runRender(input) {
   const tl = structuredClone(loadTimeline(input));
   need(Array.isArray(tl.clips) && tl.clips.length, 'timeline.clips 不能为空');
   need(!audioEncoder(tl.output?.path), '纯音频不支持视频 pipeline，请用 dryRun 检查');
-  const base = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : process.cwd();
+  const base = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : activeBaseDir();
   assertAssets(tl, base);
   const sources = tl.clips.map(c => resolveSafePath(c?.src, { cwd: base, mustExist: true }));
   const unique = [...new Set(sources)];

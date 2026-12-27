@@ -7,6 +7,8 @@ description: Use OpenBacklot Nano (OB-Nano) stateless MCP tools to edit audio an
 
 OB-Nano has **no web console, no database, and no state machine**. Keep all creative state as ordinary files in the workspace and use OB-Nano's 8 atomic MCP tools for deterministic media compute + lightweight local wiki memory.
 
+For artifacts, jewelry or product close-ups, read `ob-nano://skills/ob-nano-product-cinematography` for shooting, transparent plates, lighting, flips, cue tracks and local focus checks.
+
 ## Compact JSON details
 - A reply with `reportPath` and `next` holds only counts, not the result. Read `errors` and `warnings` from the report, then page the rows you need. Never take the counts for finished work.
 - Prefer summary for counts. Use `detail:"compact"` for needed rows on ob_compile, ob_inspect, ob_frame or ob_render and for edits with timelinePath. maxBytes defaults to 4096 (1024–65536). On truncated, use reportPath and section, never replay edits. On reportError check committed work.

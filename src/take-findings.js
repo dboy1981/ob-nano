@@ -13,6 +13,7 @@ const HAN = /\p{sc=Han}/u;
 const LINE_WRONG = 0.25;           // below this the clip says something else, not a misheard word
 // Visual / performance review warnings that can be acknowledged after checking the contact sheet (never hard_fail or LINE_*).
 const REVIEWABLE = new Set([
+  'LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH',
   'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP', 'FLICKER', 'LETTERBOX', 'LOW_RES'
 ]);

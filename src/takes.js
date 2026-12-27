@@ -148,7 +148,10 @@ export function expandShotInputs(args) {
         ...(shot.danceBeats !== undefined ? { danceBeats: shot.danceBeats } : {}),
         ...(line ? { expectedLine: line } : {}),
         ...(hasSmallFace(shot) ? { smallFace: true } : {}),
-        ...(Array.isArray(shot.characters) && shot.characters.some(Boolean) ? { hasPerson: true } : {}),
+        ...(shot.hasPerson != null ? { hasPerson: shot.hasPerson }
+          : Array.isArray(shot.characters) && shot.characters.some(Boolean) ? { hasPerson: true }
+          : shot.product ? { hasPerson: false } : {}),
+        ...(shot.sharpness != null && { sharpness: shot.sharpness }),
         ...(classifyTier(shot) === 'html_motion' ? { titleCard: true } : {}),
         ...(classifyTier(shot) === 'static_25d' ? { still: true } : {}),
         ...(refPath ? { ref: refPath } : {}),
