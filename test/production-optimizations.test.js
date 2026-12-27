@@ -9,7 +9,7 @@ import { runFfmpeg } from '../src/ffmpeg.js';
 import { extractFrame } from '../src/frame.js';
 import { buildJianyingDraft, detectJianyingDraftRoot } from '../src/jianying-draft.js';
 import { installJianyingDraft, writeJianyingDraft } from '../src/nle-export.js';
-import { rasterizeMask, warpQuad } from '../src/photo-core.js';
+import { alignBackPhoto, generateReliefDepth, rasterizeMask, uprightPhoto, warpQuad } from '../src/photo-core.js';
 import { inferProjectTitle } from '../src/productions.js';
 import { renderTimeline } from '../src/render.js';
 import { cueTrack, isMaterial } from '../src/sound-design.js';
@@ -360,4 +360,140 @@ test('photo 矢量抠图与侧面展平、product 暗调预设与暗底、sound-
   const scoreOut = path.join(dir, 'guofeng.wav');
   const scoreRes = await synthesizeLocal({ mode: 'score', style: 'guofeng', duration: 2, out: scoreOut });
   assert.ok(fs.existsSync(scoreRes.out));
+});
+
+test('preview 缩放一致化（texts/overlays/subtitles）、topScrim、sfx>30s、tts speed 与 photo 摆正/深度图/背面配准', async t => {
+  const dir = mkTmp(t, 'ob-nano-lowtok-');
+
+  // 1. textHtml preview scaling & text-wrap: balance
+  const [norm] = normalizeTexts([{ text: '齐法化三字刀', size: 48, letterSpacing: 12, start: 0, end: 2 }], 5);
+  const fullHtml = textHtml(norm, 1080, 1920, 1);
+  const prevHtml = textHtml(norm, 540, 960, 0.5);
+  assert.match(fullHtml, /font:48px\/1\.3/);
+  assert.match(fullHtml, /letter-spacing:12px/);
+  assert.match(fullHtml, /text-wrap:balance/);
+  assert.match(prevHtml, /font:24px\/1\.3/);
+  assert.match(prevHtml, /letter-spacing:6px/);
+
+  // 2. Preview render with full-res 1080x1920 overlay (no widthRatio) scales proportionally without overflow
+  const baseClip = path.join(dir, 'base.mp4');
+  const ovPng = path.join(dir, 'ov_1080.png');
+  const outMp4 = path.join(dir, 'out.mp4');
+  await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=0x101820:s=540x960:d=1:r=24', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', baseClip]);
+  await runFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=c=0xe0c080:s=1080x1920:d=0.1', '-frames:v', '1', ovPng]);
+  const prevRender = await renderTimeline({
+    preview: true,
+    finish: true,
+    timeline: {
+      output: { path: outMp4, aspect: '9:16', resolution: '1080p', fps: 24, hwAccel: 'cpu' },
+      clips: [{ src: baseClip, overlays: [{ src: ovPng, x: '0', y: '0', start: 0, end: 1 }] }],
+      subtitles: { mode: 'none' }
+    }
+  });
+  assert.equal(prevRender.ok, true);
+  assert.equal(prevRender.res, '540x960');
+  assert.ok(fs.existsSync(prevRender.outputPath));
+
+  // 3. sfx timed cue track > 30s (e.g. 36s) succeeds; tts speed validation rejects out-of-range
+  const longSfx = path.join(dir, 'long_foley.wav');
+  const sfxRes = await synthesizeLocal({
+    mode: 'sfx',
+    duration: 36,
+    out: longSfx,
+    sound: { events: [{ kind: 'metal', at: 0.2, gain: 0.5 }, { kind: 'wood', at: 35.2, gain: 0.5 }] }
+  });
+  assert.equal(sfxRes.duration, 36);
+  assert.ok(fs.existsSync(longSfx));
+
+  await assert.rejects(
+    () => synthesizeLocal({ mode: 'tts', text: '测试', speed: 3.5, out: path.join(dir, 'bad.wav') }),
+    /speed/
+  );
+
+  // 4. photo-core uprightPhoto, generateReliefDepth, alignBackPhoto
+  const W = 80, H = 80;
+  const diag = { width: W, height: H, data: Buffer.alloc(W * H * 4) };
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      // Tilted bar along diagonal y - x ~ 0 (45 deg)
+      const along = (x + y - 80) * 0.7071;
+      const across = (x - y) * 0.7071;
+      if (Math.abs(along) <= 26 && Math.abs(across) <= 7) {
+        const p = (y * W + x) * 4;
+        diag.data[p] = 60; diag.data[p + 1] = 160; diag.data[p + 2] = 190; diag.data[p + 3] = 255;
+      }
+    }
+  }
+  const up = uprightPhoto(diag, { pad: 8 });
+  assert.ok(Math.abs(up.angle) > 35 && Math.abs(up.angle) < 55, `expected ~45deg upright angle, got ${up.angle}`);
+  assert.ok(up.height > up.width, `upright plate should be taller than wide (${up.width}x${up.height})`);
+
+  const depth = generateReliefDepth(up);
+  assert.equal(depth.width, up.width);
+  assert.equal(depth.height, up.height);
+  const centerIdx = (Math.floor(up.height / 2) * up.width + Math.floor(up.width / 2)) * 4;
+  assert.ok(depth.data[centerIdx] > 40, 'depth map centre should be raised');
+  assert.equal(depth.data[0], 0, 'depth map transparent corner should be 0');
+
+  const aligned = alignBackPhoto(up, up, { mirror: true });
+  assert.ok(aligned);
+  assert.equal(aligned.width, up.width);
+  assert.equal(aligned.height, up.height);
+  assert.ok(aligned.iou >= 0.85, `expected high mirror alignment IoU, got ${aligned.iou}`);
+
+  // 5. End-to-end ob_frame(mode="photo") upright + depthOut + alignBack + ob_synth(mode="product") topScrim
+  const rawDiag = path.join(dir, 'diag.png');
+  const frontOut = path.join(dir, 'front_up.png');
+  const depthOut = path.join(dir, 'front_depth.png');
+  const backOut = path.join(dir, 'back_aligned.png');
+  const prodOut = path.join(dir, 'topscrim.mp4');
+  await runFfmpeg(['-y', '-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${W}x${H}`, '-i', 'pipe:0', '-frames:v', '1', rawDiag], { input: diag.data });
+  const frontRes = await extractFrame({
+    mode: 'photo',
+    src: rawDiag,
+    out: frontOut,
+    photo: { upright: true, depthOut }
+  });
+  assert.ok(fs.existsSync(frontRes.out));
+  assert.ok(fs.existsSync(frontRes.depthOut));
+  assert.ok(Math.abs(frontRes.uprightAngle) > 35);
+
+  const backRes = await extractFrame({
+    mode: 'photo',
+    src: rawDiag,
+    out: backOut,
+    photo: { upright: true, alignBack: frontOut }
+  });
+  assert.ok(fs.existsSync(backRes.out));
+  assert.ok(backRes.backAlign && backRes.backAlign.iou >= 0.8);
+
+  const prodRes = await synthesizeLocal({
+    mode: 'product',
+    image: frontOut,
+    out: prodOut,
+    duration: 0.5,
+    fps: 12,
+    aspect: '9:16',
+    resolution: '540p',
+    hwAccel: 'cpu',
+    product: {
+      preset: 'reveal',
+      back: backOut,
+      depth: depthOut,
+      background: 'museum_dark',
+      topScrim: 0.6,
+      bottomScrim: 0.5,
+      vignette: 0.4
+    }
+  });
+  assert.ok(fs.existsSync(prodRes.out));
+
+  // 6. Standard MCP stdio exposes updated ob_synth.speed & topScrim schema
+  const [listResp] = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }
+  ]);
+  const synthTool = listResp.result.tools.find(tool => tool.name === 'ob_synth');
+  assert.ok(synthTool.inputSchema.properties.speed);
+  assert.match(synthTool.inputSchema.properties.product.description, /topScrim/);
+  assert.match(synthTool.inputSchema.properties.duration.description, /sfx 0\.2-180/);
 });

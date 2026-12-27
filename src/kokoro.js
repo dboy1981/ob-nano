@@ -193,6 +193,7 @@ export async function kokoroSpeak({
   lines,
   voice,
   pause = 0.3,
+  speed = 1,
   dir,
   env = process.env,
   home = os.homedir(),
@@ -235,8 +236,9 @@ export async function kokoroSpeak({
 
   const file = path.join(dir, 'kokoro.wav');
   const reqFile = path.join(dir, 'kokoro_request.json');
+  const rate = Number.isFinite(Number(speed)) && Number(speed) >= 0.5 && Number(speed) <= 2 ? Number(speed) : 1;
   fs.writeFileSync(reqFile, JSON.stringify({
-    lines, voice, pause, out: file, repo: env.OB_NANO_KOKORO_REPO || null,
+    lines, voice, pause, speed: rate, out: file, repo: env.OB_NANO_KOKORO_REPO || null,
     needsDownload, probeSec
   }), 'utf8');
 

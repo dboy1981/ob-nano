@@ -8,7 +8,17 @@ import {
   removeSafe,
   tempOutputSibling
 } from './security.js';
-import { fusePhotos, keyPhoto, rasterizeMask, subjectBounds, trimPhoto, warpQuad } from './photo-core.js';
+import {
+  alignBackPhoto,
+  fusePhotos,
+  generateReliefDepth,
+  keyPhoto,
+  rasterizeMask,
+  subjectBounds,
+  trimPhoto,
+  uprightPhoto,
+  warpQuad
+} from './photo-core.js';
 
 export async function readPlate(src, expected, limit = 16777216, minSide = 16) {
   const info = await probeMedia(src);
@@ -67,7 +77,10 @@ export async function preparePhoto(input) {
           'merge',
           'blend',
           'trim',
-          'targetWidth'
+          'targetWidth',
+          'upright',
+          'depthOut',
+          'alignBack'
         ].includes(k)
       ),
     'photo 参数无效，详见实物摄影 Skill'
@@ -81,6 +94,7 @@ export async function preparePhoto(input) {
     maskFeather = 0,
     tileMirror = 1,
     rotate90 = false,
+    upright = false,
     targetWidth = 1080
   } = o;
   need(
@@ -103,8 +117,18 @@ export async function preparePhoto(input) {
   need(Number.isFinite(maskFeather) && maskFeather >= 0 && maskFeather <= 12, 'maskFeather 须在 0–12 像素');
   need(Number.isInteger(tileMirror) && tileMirror >= 1 && tileMirror <= 8, 'tileMirror 须为 1–8 整数');
   need(typeof rotate90 === 'boolean', 'rotate90 须为布尔值');
+  need(typeof upright === 'boolean', 'photo.upright 须为布尔值');
   need(Number.isInteger(targetWidth) && targetWidth > 0 && targetWidth <= 16384, 'targetWidth 无效');
   need(o.trim == null || typeof o.trim === 'boolean', 'photo.trim 须为布尔值');
+  const alignBackSpec = o.alignBack == null
+    ? null
+    : (typeof o.alignBack === 'string'
+      ? { ref: o.alignBack, mirror: true }
+      : (o.alignBack && typeof o.alignBack === 'object' && typeof o.alignBack.ref === 'string'
+        ? { ref: o.alignBack.ref, mirror: o.alignBack.mirror !== false }
+        : null));
+  if (o.alignBack != null) need(alignBackSpec && !o.quad, 'photo.alignBack 须为正面参考图路径或 { ref, mirror? }，且不可与 quad 同时使用');
+  if (o.depthOut != null) need(typeof o.depthOut === 'string' && path.extname(o.depthOut).toLowerCase() === '.png', 'photo.depthOut 须为 .png 路径');
   const isPoint = p => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
   if (o.polygon != null) {
     need(Array.isArray(o.polygon) && o.polygon.length >= 3 && o.polygon.every(isPoint), 'photo.polygon 须为至少 3 个 [x,y] 顶点');
@@ -126,11 +150,17 @@ export async function preparePhoto(input) {
   const resolve = (p) => resolveSafePath(p, { mustExist: true });
   const src = resolve(input.src),
     mask = o.mask ? resolve(o.mask) : null,
+    alignRef = alignBackSpec ? resolve(alignBackSpec.ref) : null,
     files = merge.map(resolve);
   const out = input.out ? resolveSafePath(input.out) : null;
+  const depthOut = o.depthOut ? resolveSafePath(o.depthOut) : null;
+  const inputs = [src, mask, alignRef, ...files];
   if (out) {
     need(path.extname(out).toLowerCase() === '.png', 'photo 输出须为 .png');
-    assertDistinctOutput(out, [src, mask, ...files]);
+    assertDistinctOutput(out, inputs);
+  }
+  if (depthOut) {
+    assertDistinctOutput(depthOut, [...inputs, out]);
   }
   let pic = await readPlate(src, null, Math.floor(64000000 / (3 + files.length + (mask ? 1 : 0))));
   const size = [pic.width, pic.height];
@@ -144,6 +174,8 @@ export async function preparePhoto(input) {
   let image;
   let bounds;
   let background;
+  let uprightAngle;
+  let backAlign;
   if (o.quad) {
     image = warpQuad(pic, o.quad, o.quadSize, { tileMirror, rotate90, gains });
     bounds = { box: [0, 0, image.width, image.height], coverage: 1 };
@@ -166,14 +198,30 @@ export async function preparePhoto(input) {
         combinedMask = vecMask;
       }
     }
-    const plate = keyPhoto(pic, { key, gains, tolerance, feather }, combinedMask);
+    let plate = keyPhoto(pic, { key, gains, tolerance, feather }, combinedMask);
     bounds = subjectBounds(plate);
     need(bounds, '没有保留可见主体，请检查背景色与遮罩');
-    image = o.trim ? trimPhoto(plate, bounds) : plate;
     background = plate.background;
+    if (upright) {
+      const up = uprightPhoto(plate);
+      uprightAngle = up.angle;
+      plate = { data: up.data, width: up.width, height: up.height };
+      bounds = subjectBounds(plate);
+      need(bounds, '摆正后没有保留可见主体');
+    }
+    if (alignRef) {
+      const refPlate = await readPlate(alignRef);
+      const aligned = alignBackPhoto(refPlate, plate, { mirror: alignBackSpec.mirror });
+      need(aligned, '背面与正面参考图无法对齐，请检查两图主体遮罩');
+      image = { data: aligned.data, width: aligned.width, height: aligned.height };
+      bounds = subjectBounds(image) || bounds;
+      backAlign = { iou: aligned.iou, angle: aligned.angle, dx: aligned.dx, dy: aligned.dy };
+    } else {
+      image = o.trim ? trimPhoto(plate, bounds) : plate;
+    }
   }
-  if (out) {
-    const tmp = tempOutputSibling(out, '.png');
+  const writePng = async (plateObj, targetPath, step) => {
+    const tmp = tempOutputSibling(targetPath, '.png');
     try {
       await runFfmpeg(
         [
@@ -186,7 +234,7 @@ export async function preparePhoto(input) {
           '-pixel_format',
           'rgba',
           '-video_size',
-          image.width + 'x' + image.height,
+          plateObj.width + 'x' + plateObj.height,
           '-i',
           'pipe:0',
           '-frames:v',
@@ -199,18 +247,26 @@ export async function preparePhoto(input) {
           '1',
           tmp
         ],
-        { input: image.data, step: 'photo_export' }
+        { input: plateObj.data, step }
       );
-      commitTempOutput(tmp, out);
+      commitTempOutput(tmp, targetPath);
     } finally {
       removeSafe(tmp);
     }
+  };
+  if (out) await writePng(image, out, 'photo_export');
+  if (depthOut) {
+    const depthImg = generateReliefDepth(image);
+    await writePng(depthImg, depthOut, 'photo_depth_export');
   }
   const scale = targetWidth / bounds.box[2];
   return {
     mode: 'photo',
     ...(out && { out }),
+    ...(depthOut && { depthOut }),
     size,
+    ...(uprightAngle != null && { uprightAngle }),
+    ...(backAlign && { backAlign }),
     ...bounds,
     background,
     offsets,

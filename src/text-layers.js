@@ -65,12 +65,13 @@ export function normalizeTexts(texts, totalDuration) {
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function textHtml(t, W, H) {
+export function textHtml(t, W, H, scale = 1) {
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const u = Math.min(W, H) / 1080;
   const px = v => `${Math.round(v * u)}px`;
   const m = Math.round(Math.min(W, H) * 0.05);
   const base = { title: 96, subtitle: 48, lower_third: 46, tag: 34, huazi: 92, plain: 50 }[t.style];
-  const size = t.size ? `${Math.round(t.size)}px` : px(base);
+  const size = t.size ? `${Math.max(8, Math.round(t.size * s))}px` : px(base);
   const color = t.color || { huazi: '#ffe14d', tag: '#ffffff' }[t.style] || '#ffffff';
   const accent = t.accent || { huazi: '#e53935', lower_third: '#ffcc00' }[t.style] || '#e53935';
   const font = t.font ? `"${t.font.replace(/"/g, '')}",${FONT}` : FONT;
@@ -103,11 +104,11 @@ export function textHtml(t, W, H) {
   }[t.style];
   const extraCss = [
     t.vertical ? 'writing-mode:vertical-rl;text-orientation:upright;' : '',
-    t.letterSpacing != null ? `letter-spacing:${Math.round(t.letterSpacing)}px;` : ''
+    t.letterSpacing != null ? `letter-spacing:${Math.round(t.letterSpacing * s)}px;` : ''
   ].join('');
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;width:${W}px;height:${H}px;background:transparent;overflow:hidden;}
-.t{position:absolute;${pos}width:max-content;max-width:${Math.round(W * 0.88)}px;font:${size}/1.3 ${font};${styleCss}${extraCss}white-space:pre-wrap;word-break:break-word;}
+.t{position:absolute;${pos}width:max-content;max-width:${Math.round(W * 0.88)}px;font:${size}/1.3 ${font};${styleCss}${extraCss}white-space:pre-wrap;word-break:break-word;text-wrap:balance;}
 .l1{font-weight:800;}.l2{font-size:0.7em;opacity:.9;margin-top:0.15em;}
 </style></head><body><div class="t">${body}</div></body></html>`;
 }
@@ -117,13 +118,13 @@ function textPngPath(html, W, H, dir) {
 }
 
 // Render all uncached text layers in one headless Chrome CDP session so N layers never cold-start Chrome N times.
-export async function prewarmTextPngs(texts, W, H, dir) {
+export async function prewarmTextPngs(texts, W, H, dir, scale = 1) {
   if (!Array.isArray(texts) || texts.length === 0) return 0;
   const { chrome } = locateTools();
   if (!chrome) return 0;
   const pending = new Map();
   for (const t of texts) {
-    const html = textHtml(t, W, H);
+    const html = textHtml(t, W, H, scale);
     const png = textPngPath(html, W, H, dir);
     if (!fs.existsSync(png) && !pending.has(png)) pending.set(png, html);
   }
@@ -149,10 +150,10 @@ export async function prewarmTextPngs(texts, W, H, dir) {
 }
 
 // Cached transparent PNG for a text layer, or null when no Chrome is available.
-export async function textPng(t, W, H, dir) {
+export async function textPng(t, W, H, dir, scale = 1) {
   const { chrome } = locateTools();
   if (!chrome) return null;
-  const html = textHtml(t, W, H);
+  const html = textHtml(t, W, H, scale);
   const png = textPngPath(html, W, H, dir);
   if (fs.existsSync(png)) return png;
   fs.mkdirSync(dir, { recursive: true });

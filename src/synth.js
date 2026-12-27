@@ -790,6 +790,8 @@ export async function synthesizeLocal(input = {}) {
         return { speaker: sp || null, voice: input.voice || null };
       };
 
+      const speed = input.speed == null ? 1 : Number(input.speed);
+      need(Number.isFinite(speed) && speed >= 0.5 && speed <= 2, 'tts speed 须在 0.5–2 之间');
       const clips = [];
       const tooLong = [];
       let lastEngine = null;
@@ -804,14 +806,19 @@ export async function synthesizeLocal(input = {}) {
         try {
           await withTempDir('tts_shot', async dir => {
             let rawAudio;
+            let needAtempo = false;
             if (eng === 'kokoro') {
               usedVoice = wantedVoice || defaultKokoroVoice(line);
-              const r = await kokoroSpeak({ python: tools.kokoro, lines: [line], voice: usedVoice, pause: TTS_PAUSE, dir });
+              const r = await kokoroSpeak({ python: tools.kokoro, lines: [line], voice: usedVoice, pause: TTS_PAUSE, speed, dir });
               rawAudio = r.file;
             } else {
               rawAudio = await speakLine(eng, tools, line, wantedVoice, dir, 0);
+              needAtempo = Math.abs(speed - 1) > 1e-3;
             }
-            const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ac', '1', '-ar', '24000'];
+            const af = needAtempo
+              ? `atempo=${speed.toFixed(4)},loudnorm=I=-16:TP=-1.5:LRA=11`
+              : 'loudnorm=I=-16:TP=-1.5:LRA=11';
+            const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', af, '-ac', '1', '-ar', '24000'];
             if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '128k');
             else if (ext === '.mp3') args.push('-c:a', 'libmp3lame', '-b:a', '128k');
             else args.push('-c:a', 'pcm_s16le');
@@ -847,6 +854,8 @@ export async function synthesizeLocal(input = {}) {
     need(typeof input.text === 'string' && input.text.trim().length > 0, 'tts 模式需要 text 文案或 shotsPath');
     const lines = input.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     need(lines.length <= 200, 'tts 一次最多 200 行');
+    const speed = input.speed == null ? 1 : Number(input.speed);
+    need(Number.isFinite(speed) && speed >= 0.5 && speed <= 2, 'tts speed 须在 0.5–2 之间');
     const engine = pickTtsEngine(input, tools);
     const ext = path.extname(out).toLowerCase() || '.wav';
     const tmp = tempOutputSibling(out, ext);
@@ -855,9 +864,10 @@ export async function synthesizeLocal(input = {}) {
     try {
       await withTempDir('tts', async dir => {
         let rawAudio;
+        let needAtempo = false;
         if (engine === 'kokoro') {
           voice = input.voice || defaultKokoroVoice(input.text);
-          const r = await kokoroSpeak({ python: tools.kokoro, lines, voice, pause: TTS_PAUSE, dir });
+          const r = await kokoroSpeak({ python: tools.kokoro, lines, voice, pause: TTS_PAUSE, speed, dir });
           rawAudio = r.file;
           segments = r.segments;
         } else {
@@ -868,8 +878,15 @@ export async function synthesizeLocal(input = {}) {
           }
           if (files.length === 1) rawAudio = files[0];
           else ({ file: rawAudio, segments } = await joinLines(files, dir));
+          needAtempo = Math.abs(speed - 1) > 1e-3;
+          if (needAtempo && segments) {
+            segments = segments.map(([a, b]) => [a / speed, b / speed]);
+          }
         }
-        const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ac', '1', '-ar', '24000'];
+        const af = needAtempo
+          ? `atempo=${speed.toFixed(4)},loudnorm=I=-16:TP=-1.5:LRA=11`
+          : 'loudnorm=I=-16:TP=-1.5:LRA=11';
+        const args = ['-nostdin', '-v', 'error', '-y', '-i', rawAudio, '-af', af, '-ac', '1', '-ar', '24000'];
         if (ext === '.m4a' || ext === '.aac') args.push('-c:a', 'aac', '-b:a', '128k');
         else if (ext === '.mp3') args.push('-c:a', 'libmp3lame', '-b:a', '128k');
         else args.push('-c:a', 'pcm_s16le');
@@ -930,7 +947,7 @@ export async function synthesizeLocal(input = {}) {
     const score = mode === 'score';
     if (score && input.bpm != null) need(Number.isFinite(input.bpm) && input.bpm >= 50 && input.bpm <= 180, 'bpm 须在 50–180 之间');
     const duration = input.duration ?? (score ? 15 : 1.5);
-    need(Number.isFinite(duration) && duration >= (score ? 1 : .2) && duration <= (score ? 180 : 30), '音轨时长无效');
+    need(Number.isFinite(duration) && duration >= (score ? 1 : .2) && duration <= 180, '音轨时长无效');
     need(!input.sound || !input.sfxKind, 'sound 与 sfxKind 只能指定一个');
     const sound = input.sound ?? { events: [{ at: 0, kind: input.sfxKind }] };
     need(score || sound.bed == null, 'bed 仅用于 score');
@@ -954,7 +971,7 @@ export async function synthesizeLocal(input = {}) {
   }
 
   if (mode === 'sfx') {
-    const duration = Math.max(0.2, Math.min(30, Number(input.duration) || 1.2));
+    const duration = Math.max(0.2, Math.min(180, Number(input.duration) || 1.2));
     const kind = String(input.sfxKind || 'impact').toLowerCase();
     const ext = path.extname(out).toLowerCase() || '.wav';
     const tmp = tempOutputSibling(out, ext);

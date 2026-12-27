@@ -47,12 +47,13 @@ export async function shootProduct(input, out, { width, height }) {
           'beam',
           'reflection',
           'vignette',
-          'bottomScrim'
+          'bottomScrim',
+          'topScrim'
         ].includes(k)
       ),
     'product 参数无效，请查阅实物摄影 Skill'
   );
-  for (const [key, max] of Object.entries({ thickness: 0.5, relief: 0.2, particles: 500, beam: 1, reflection: 1, vignette: 1, bottomScrim: 1 })) {
+  for (const [key, max] of Object.entries({ thickness: 0.5, relief: 0.2, particles: 500, beam: 1, reflection: 1, vignette: 1, bottomScrim: 1, topScrim: 1 })) {
     if (Object.hasOwn(o, key))
       need(
         Number.isFinite(o[key]) && o[key] >= 0 && o[key] <= max && (key !== 'particles' || Number.isInteger(o[key])),

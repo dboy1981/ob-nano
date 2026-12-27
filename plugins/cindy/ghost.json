@@ -397,7 +397,7 @@
           },
           "photo": {
             "type": "object",
-            "description": "key,mask,tolerance,feather,trim,merge,blend,gains,targetWidth"
+            "description": "key,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth"
           },
           "src": {
             "type": "string",
@@ -609,7 +609,7 @@
           },
           "product": {
             "type": "object",
-            "description": "preset or keys,back,edge,depth,light,thickness,relief,background(path or museum_dark/obsidian/warm_slate),color,particles,beam,reflection,vignette,bottomScrim. See ob-nano://skills/ob-nano-product-cinematography"
+            "description": "preset or keys,back,edge,depth,light,thickness,relief,background(path or museum_dark/obsidian/warm_slate),color,particles,beam,reflection,vignette,bottomScrim,topScrim. See ob-nano://skills/ob-nano-product-cinematography"
           },
           "sound": {
             "type": "object",
@@ -640,7 +640,7 @@
           },
           "duration": {
             "type": "number",
-            "description": "Seconds: 25d/product/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-30, score 1-180"
+            "description": "Seconds: 25d/product/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-180, score 1-180"
           },
           "fps": {
             "type": "integer",
@@ -700,6 +700,10 @@
           "text": {
             "type": "string",
             "description": "tts: text, one sentence per line (max 200)"
+          },
+          "speed": {
+            "type": "number",
+            "description": "tts: speech rate 0.5-2 (default 1)"
           },
           "srtOut": {
             "type": "string",

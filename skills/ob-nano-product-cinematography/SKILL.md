@@ -7,7 +7,7 @@ description: Photograph and film real objects with OB-Nano. Prepare transparent 
 
 适用于古钱币、徽章、首饰等有清晰正背面和轮廓的实物。先核对 `ob_env` 返回的 `userPreferences`（如有匹配题材的交付偏好，例如自动导剪映、安全区和配文，立即读取对应 `ob_wiki` 规则）。再找出需要看清的特征，例如币面的文字、穿孔内缘、锈色与缺口。把每个镜头的焦点放在其中一项。用实拍纹理保留磨损和色差，避免凭空补字或据此鉴定真伪。
 
-**底片与文字分离**：`takes/` 镜头底片保持干净无字，题字与字幕统一写在 `timeline.json` 的 `texts` 和 `subtitles` 中（全片旁白用 `audio.voiceover`，多配乐层用 `audio.bgmTracks`）。一次 `ob_render` 即可同时输出成片 MP4 和带原生可编辑文字/字幕轨的剪映草稿（`exportNle:"jianying"` + `nleInstall:true`），无需为了导剪映重算底片。
+**底片与文字分离（低 Token 流水线）**：`takes/` 镜头底片保持干净无字，先用 `540p` 试镜确认抠图、构图与翻面无误，再一次性出 `1080p` 底片；题字与字幕统一写在 `timeline.json` 的 `texts`（支持 `vertical:true` 与自动预览缩放）和 `subtitles`（支持 `y` 安全区与 `srtPath`）中，全片旁白用 `audio.voiceover`，多配乐层用 `audio.bgmTracks`，避免为纯文字生成重型 ProRes 叠加视频。一次 `ob_render` 即可同时输出成片 MP4 和带原生可编辑文字/字幕轨的剪映草稿（`exportNle:"jianying"` + `nleInstall:true`），无需为了导剪映重算底片。
 
 ## 拍摄清单
 
@@ -27,7 +27,7 @@ description: Photograph and film real objects with OB-Nano. Prepare transparent 
 {"mode":"photo","src":"front.png","photo":{"key":"auto","merge":["front-near.png"],"blend":"focus","trim":true,"targetWidth":1080},"out":"front-cut.png"}
 ```
 
-key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather 默认 12。省略 key 保留原透明度。复杂背景可传同尺寸灰度 `mask`，或直接传矢量轮廓 `polygon:[[x,y],...]`、镂空 `holes`（椭圆 `[x0,y0,x1,y1]` / `{cx,cy,rx,ry}` 或多边形）与 `maskFeather`（0–12 像素），可与 key 叠加。需要把斜拍侧面展平做环绕贴图时，传 `quad:[[tl],[tr],[br],[bl]]`、`quadSize:[w,h]`、`tileMirror`（1–8 无缝镜像拼接）与 `rotate90:true`。检查镂空、边缘和近背景色的包浆。gains 为 RGB 三通道乘数（各 0.25–4）。merge 最多另加四张，只校正约 ±24 像素的整像素平移，检查 offsets。blend 可选 focus、exposure 或 mean。正反面各自裁切后尺寸不一致时，改用对齐好的等大透明画布并关闭 trim。
+key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather 默认 12。省略 key 保留原透明度。复杂背景可传同尺寸灰度 `mask`，或直接传矢量轮廓 `polygon:[[x,y],...]`、镂空 `holes`（椭圆 `[x0,y0,x1,y1]` / `{cx,cy,rx,ry}` 或多边形）与 `maskFeather`（0–12 像素），可与 key 叠加。斜拍长条形实物（如刀币、器物）可传 `upright:true` 自动沿主轴摆正竖直，传 `depthOut:"depth.png"` 一并生成浮雕深度图，背面图传 `alignBack:"front.png"`（或 `{ref:"front.png",mirror:true}`）自动水平镜像并配准到与正面严格等大的画布。需要把斜拍侧面展平做环绕贴图时，传 `quad:[[tl],[tr],[br],[bl]]`、`quadSize:[w,h]`、`tileMirror`（1–8 无缝镜像拼接）与 `rotate90:true`。检查镂空、边缘和近背景色的包浆。gains 为 RGB 三通道乘数（各 0.25–4）。merge 最多另加四张，只校正约 ±24 像素的整像素平移，检查 offsets。blend 可选 focus、exposure 或 mean。正反面各自裁切后尺寸不一致时，改用 `alignBack` 或对齐好的等大透明画布并关闭 trim。
 
 ## 运镜与光线
 
@@ -43,7 +43,7 @@ key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather �
 
 - preset 选 reveal、orbit、dolly、macro、crane、rack_focus、parallax、turntable。自定义 keys 与 preset 二选一。2–64 帧，at 为秒，从 0 严格递增，末帧后保持姿态。到达该帧的 ease 可选 smooth、linear、in、out，其他省略属性继承前帧。
 - x/y 是画面中心对准的正面归一化位置，默认 0.5。zoom 为 0.1–8，distance 为 1.5–16，yaw/roll 为 ±720°，pitch 为 ±75°。focus 选横向焦点 0–1，aperture 设离焦强度 0–1，默认 0。斜拍时才有明显纵深。sweep 为扫光位置偏移 ±2，light 在关键帧内为增亮量 0–2。
-- product.light 选 soft、raking、sweep、rim。color 为 #RRGGBB。background 可传独立背景图（随相机产生视差），或直接用内置暗调预设 `museum_dark` / `obsidian` / `warm_slate`。beam、reflection、vignette（四角暗角）、bottomScrim（底部字幕区暗底渐变，竖屏推荐 0.4–0.7）均取 0–1，particles 取 0–500。写实镜头慎用光效，避免掩盖实物颜色。
+- product.light 选 soft、raking、sweep、rim。color 为 #RRGGBB。background 可传独立背景图（随相机产生视差），或直接用内置暗调预设 `museum_dark` / `obsidian` / `warm_slate`。beam、reflection、vignette（四角暗角）、topScrim（顶部标题区柔羽化暗底，特写镜头推荐 0.4–0.7）、bottomScrim（底部字幕区暗底渐变，竖屏推荐 0.4–0.7）均取 0–1，particles 取 0–500。写实镜头慎用光效，避免掩盖实物颜色。
 - 翻面必须给等大背面 back，轮廓与孔位应镜像对齐。thickness 为照片长边比例（0–0.5）。可提供 edge 展开贴图，否则侧壁沿正面边缘估算。可给正面同尺寸 depth 灰度高度图（白凸起），relief 为高度比例 0–0.2。这些是照片投影与近似几何，无法还原遮挡区域或测定实际厚度。缺素材就缩小旋转角度。普通照片需先抠出主体，否则整个矩形会转动。
 - 分镜中可设 image 和 product，无人物的自动分档会给本地合成参数。按需传 audio。时长 0.5–30 秒，12–60 fps。控制峰值放大，给观众留出读字的静止时间。
 
@@ -55,7 +55,7 @@ key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather �
 {"mode":"score","style":"guofeng","duration":7,"out":"mix.wav","sound":{"bed":0.32,"room":0.25,"delay":0.13,"events":[{"kind":"metal","at":1.6,"pan":0.2,"gain":0.5},{"kind":"whoosh","at":5.2},{"kind":"wood","at":6.6}]}}
 ```
 
-事件 kind 可用 metal、jade、stone、wood、pluck、guqin（古琴泛音拨弦）、bow（持续低音弓弦铺底，decay 最长 12 秒）、drum、whoosh。at 在音轨内，pan 为 -1 到 1，gain 为 0–2，frequency 为 35–3200 Hz，decay 为 0.04–4 秒（bow/guqin 最长 12 秒）。room 为 0–1，delay 为 0.01–1 秒。bed 为配乐电平 0–1，仅 score 使用。中文旁白配音建议在 `ob_synth(mode="tts")` 传 `srtOut` 输出精准字幕并开启 `verifyTranscript:true` 检查多音字。
+事件 kind 可用 metal、jade、stone、wood、pluck、guqin（古琴泛音拨弦）、bow（持续低音弓弦铺底，decay 最长 12 秒）、drum、whoosh。at 在音轨内（sfx 与 score 均支持最长 180 秒），pan 为 -1 到 1，gain 为 0–2，frequency 为 35–3200 Hz，decay 为 0.04–4 秒（bow/guqin 最长 12 秒）。room 为 0–1，delay 为 0.01–1 秒。bed 为配乐电平 0–1，仅 score 使用。中文旁白配音可在 `ob_synth(mode="tts")` 传 `speed`（`0.5–2`，如 `1.12` 适配紧凑短视频节奏）、`srtOut` 输出精准字幕并开启 `verifyTranscript:true` 检查多音字。
 
 `ob_inspect` 检查局部。忽略刻意移焦的时间段。reference 只用同构图的清晰照片或视频首帧。
 

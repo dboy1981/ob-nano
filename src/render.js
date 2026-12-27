@@ -489,7 +489,7 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
     if (wTexts.length) {
       let tN = 0;
       for (const t of wTexts) {
-        const png = await textPng(t, width, height, ctx.textDir);
+        const png = await textPng(t, width, height, ctx.textDir, ctx.previewScale);
         if (!png) continue;
         if (post.length) {
           parts.push(`[${cur}]${post.join(',')}[vlook]`);
@@ -638,9 +638,12 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     : finalOutPath;
   const projectDir = input.timelinePath ? baseDir : path.dirname(finalOutPath);
   const aspect = outSpec.aspect || '9:16';
-  const resolution = preview ? '540p' : (outSpec.resolution || '1080p');
+  const targetResolution = outSpec.resolution || '1080p';
+  const resolution = preview ? '540p' : targetResolution;
   const fps = Math.max(12, Math.min(60, Number(outSpec.fps) || 24));
+  const targetSize = resolveCanvasSize(aspect, targetResolution);
   const { width, height } = resolveCanvasSize(aspect, resolution);
+  const previewScale = preview && targetSize.width > 0 ? width / targetSize.width : 1;
   const { maxMB, maxSeconds, maxTruePeakDb } = outSpec;
   for (const [key, value] of Object.entries({ maxMB, maxSeconds })) {
     if (value != null) need(Number.isFinite(value) && value > 0, `output.${key} 须为正数`);
@@ -721,6 +724,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         displayWidth = Math.max(2, Math.round(width * ov.widthRatio / 2) * 2);
         need(ovInfo.video?.width && ovInfo.video.height && displayWidth * ovInfo.video.height / ovInfo.video.width <= height * 4,
           '叠加素材尺寸无效或过高，请减小 widthRatio');
+      } else if (preview && previewScale < 1 && ovInfo.video?.width && ovInfo.video?.height) {
+        displayWidth = Math.max(2, Math.round((ovInfo.video.width * previewScale) / 2) * 2);
       }
       overlays.push({
         absSrc: absOv,
@@ -974,7 +979,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   const cutOff = cutOffDubs(tl, pieces);
   if (cutOff.length) warnings.push(cutOffText(cutOff));
-  const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
+  const fontSize = subSpec.fontSize != null
+    ? Math.max(12, Math.round(Number(subSpec.fontSize) * previewScale))
+    : (height >= 1600 ? 52 : 42);
   const fontName = String(subSpec.fontName || '').trim() || detectSubtitleFont();
   const subtitleStyle = {
     ...(subSpec.color ? { color: String(subSpec.color) } : {}),
@@ -1012,7 +1019,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   const ctx = {
     settings, voiceChain,
-    clips: resolvedClips, tl, bgmSpec, bgmList, voiceoverList, sfxList, totalDuration, width, height, fps, preview,
+    clips: resolvedClips, tl, bgmSpec, bgmList, voiceoverList, sfxList, totalDuration, width, height, fps, preview, previewScale,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
   };
@@ -1076,7 +1083,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       }
     }
     if (neededTexts.size > 0) {
-      await prewarmTextPngs([...neededTexts], width, height, ctx.textDir);
+      await prewarmTextPngs([...neededTexts], width, height, ctx.textDir, ctx.previewScale);
     }
     if (neededCues.length > 0) {
       await prewarmSubtitlePngs(neededCues, ctx.subDir, subtitle.pngOptions);

@@ -319,3 +319,288 @@ export function warpQuad(photo, quad, [outW, outH], { tileMirror = 1, rotate90 =
   }
   return { data: rot, width: th, height: tw };
 }
+
+function sampleBilinear(data, w, h, sx, sy, out, dstOff) {
+  if (sx < 0 || sy < 0 || sx > w - 1 || sy > h - 1) {
+    out[dstOff] = out[dstOff + 1] = out[dstOff + 2] = out[dstOff + 3] = 0;
+    return;
+  }
+  const ix = Math.min(w - 2, Math.max(0, Math.floor(sx)));
+  const iy = Math.min(h - 2, Math.max(0, Math.floor(sy)));
+  const fx = sx - ix, fy = sy - iy;
+  const i00 = pixel(w, ix, iy);
+  const i10 = pixel(w, ix + 1, iy);
+  const i01 = pixel(w, ix, iy + 1);
+  const i11 = pixel(w, ix + 1, iy + 1);
+  const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+  for (let c = 0; c < 4; c++) {
+    out[dstOff + c] = byte(data[i00 + c] * w00 + data[i10 + c] * w10 + data[i01 + c] * w01 + data[i11 + c] * w11);
+  }
+}
+
+function boxBlurFloat(src, w, h, radius) {
+  const r = Math.max(1, Math.floor(radius));
+  const tmp = new Float32Array(w * h);
+  const dst = new Float32Array(w * h);
+  const span = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[row + Math.min(w - 1, Math.max(0, k))];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / span;
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, k)) * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = sum / span;
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return dst;
+}
+
+// Rotate an RGBA plate around its subject centre by theta radians (positive moves +Y axis toward +X in source).
+function rotateExpanded(photo, thetaRad, pad = 0) {
+  const { data, width: w, height: h } = photo;
+  const b = subjectBounds(photo);
+  if (!b || Math.abs(thetaRad) < 1e-4) return { data: Buffer.from(data), width: w, height: h };
+  const [bx, by, bw, bh] = b.box;
+  const cx = bx + bw / 2, cy = by + bh / 2;
+  const cos = Math.cos(thetaRad), sin = Math.sin(thetaRad);
+  const corners = [
+    [bx - cx, by - cy],
+    [bx + bw - cx, by - cy],
+    [bx - cx, by + bh - cy],
+    [bx + bw - cx, by + bh - cy]
+  ];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [dx, dy] of corners) {
+    // Forward transform inverse of (ox = nx*cos + ny*sin, oy = -nx*sin + ny*cos)
+    const nx = dx * cos - dy * sin;
+    const ny = dx * sin + dy * cos;
+    if (nx < minX) minX = nx;
+    if (nx > maxX) maxX = nx;
+    if (ny < minY) minY = ny;
+    if (ny > maxY) maxY = ny;
+  }
+  const nw = Math.max(16, Math.ceil(maxX - minX) + pad * 2);
+  const nh = Math.max(16, Math.ceil(maxY - minY) + pad * 2);
+  const ncx = nw / 2, ncy = nh / 2;
+  const out = Buffer.alloc(nw * nh * 4);
+  for (let y = 0, p = 0; y < nh; y++) {
+    const ny = y - ncy;
+    for (let x = 0; x < nw; x++, p += 4) {
+      const nx = x - ncx;
+      const sx = cx + nx * cos + ny * sin;
+      const sy = cy - nx * sin + ny * cos;
+      sampleBilinear(data, w, h, sx, sy, out, p);
+    }
+  }
+  const rotated = { data: out, width: nw, height: nh };
+  const rb = subjectBounds(rotated);
+  if (!rb) return rotated;
+  const [rx, ry, rw, rh] = rb.box;
+  const p = Math.max(0, Math.floor(pad));
+  const tw = rw + p * 2, th = rh + p * 2;
+  const trimmed = Buffer.alloc(tw * th * 4);
+  for (let y = 0; y < rh; y++) {
+    const sOff = ((ry + y) * nw + rx) * 4;
+    const dOff = ((y + p) * tw + p) * 4;
+    out.copy(trimmed, dOff, sOff, sOff + rw * 4);
+  }
+  return { data: trimmed, width: tw, height: th };
+}
+
+// Automatically rotate an elongated subject upright along its principal vertical axis.
+export function uprightPhoto(photo, { pad = 16 } = {}) {
+  const { data, width: w, height: h } = photo;
+  let count = 0, sx = 0, sy = 0;
+  for (let y = 0, i = 3; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) {
+      if (data[i] >= 128) { count++; sx += x; sy += y; }
+    }
+  }
+  if (count < 32) return { data: Buffer.from(data), width: w, height: h, angle: 0 };
+  const mx = sx / count, my = sy / count;
+  let cxx = 0, cyy = 0, cxy = 0;
+  for (let y = 0, i = 3; y < h; y++) {
+    for (let x = 0; x < w; x++, i += 4) {
+      if (data[i] < 128) continue;
+      const dx = x - mx, dy = y - my;
+      cxx += dx * dx; cyy += dy * dy; cxy += dx * dy;
+    }
+  }
+  cxx /= count; cyy /= count; cxy /= count;
+  const disc = Math.sqrt((cxx - cyy) * (cxx - cyy) + 4 * cxy * cxy);
+  const l1 = (cxx + cyy + disc) / 2;
+  const l2 = Math.max(1e-6, (cxx + cyy - disc) / 2);
+  // Skip near-circular objects (e.g. round coins) so they aren't arbitrarily spun.
+  if (l1 / l2 < 1.18) return { data: Buffer.from(data), width: w, height: h, angle: 0 };
+  const phi = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+  let vx = Math.cos(phi), vy = Math.sin(phi);
+  if (vy < 0) { vx = -vx; vy = -vy; }
+  const theta = Math.atan2(vx, vy);
+  const angle = Number(((-theta * 180) / Math.PI).toFixed(2));
+  if (Math.abs(angle) < 0.8) return { data: Buffer.from(data), width: w, height: h, angle: 0 };
+  const rotated = rotateExpanded(photo, theta, pad);
+  return { ...rotated, angle };
+}
+
+// Synthesise a greyscale relief depth map (RGBA, R=G=B=depth, A=255) from surface detail and edge bevel.
+export function generateReliefDepth(photo) {
+  const { data, width: w, height: h } = photo;
+  const n = w * h;
+  const lum = new Float32Array(n);
+  const alpha = new Float32Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    lum[i] = (0.24 * data[p] + 0.58 * data[p + 1] + 0.18 * data[p + 2]) / 255;
+    alpha[i] = data[p + 3] / 255;
+  }
+  const rDetail = Math.max(3, Math.min(20, Math.round(Math.min(w, h) * 0.014)));
+  const rBevel = Math.max(2, Math.min(10, Math.round(Math.min(w, h) * 0.006)));
+  const low = boxBlurFloat(lum, w, h, rDetail);
+  const bevel = boxBlurFloat(alpha, w, h, rBevel);
+  const depth = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (alpha[i] <= 0.05) { depth[i] = 0; continue; }
+    const hi = Math.min(1, Math.max(0, 0.5 + (lum[i] - low[i]) * 2.3));
+    const bev = Math.min(1, Math.max(0, bevel[i] * 1.45));
+    depth[i] = (0.35 + 0.48 * hi) * bev;
+  }
+  const smooth = boxBlurFloat(depth, w, h, 1);
+  const out = Buffer.alloc(n * 4);
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const v = alpha[i] > 0.05 ? byte(smooth[i] * 255) : 0;
+    out[p] = v; out[p + 1] = v; out[p + 2] = v; out[p + 3] = 255;
+  }
+  return { data: out, width: w, height: h };
+}
+
+function mirrorHorizontal(photo) {
+  const { data, width: w, height: h } = photo;
+  const out = Buffer.alloc(data.length);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const s = pixel(w, w - 1 - x, y);
+      const d = pixel(w, x, y);
+      out[d] = data[s]; out[d + 1] = data[s + 1]; out[d + 2] = data[s + 2]; out[d + 3] = data[s + 3];
+    }
+  }
+  return { data: out, width: w, height: h };
+}
+
+function resizeAlphaMask(photo, tw, th) {
+  const { data, width: w, height: h } = photo;
+  const mask = new Uint8Array(tw * th);
+  for (let y = 0; y < th; y++) {
+    const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / th));
+    for (let x = 0; x < tw; x++) {
+      const sx = Math.min(w - 1, Math.floor((x + 0.5) * w / tw));
+      mask[y * tw + x] = data[pixel(w, sx, sy) + 3] >= 128 ? 1 : 0;
+    }
+  }
+  return mask;
+}
+
+// Mirror and align a back-face plate onto the exact canvas and silhouette of `front` for 3D flips.
+export function alignBackPhoto(front, back, { mirror = true, maxAngle = 5, maxShift = 24 } = {}) {
+  const fb = subjectBounds(front);
+  const bb = subjectBounds(back);
+  if (!fb || !bb) return null;
+  const baseBack = mirror ? mirrorHorizontal(back) : back;
+  const bTrim = trimPhoto(baseBack, subjectBounds(baseBack), 0);
+  const fw = front.width, fh = front.height;
+  const [fx0, fy0, fbw, fbh] = fb.box;
+
+  // Coarse search on a downsampled mask (width <= 128) for fast, deterministic alignment.
+  const ds = Math.max(1, Math.ceil(Math.max(fw, fh) / 160));
+  const sw = Math.max(24, Math.round(fw / ds)), sh = Math.max(24, Math.round(fh / ds));
+  const fMask = resizeAlphaMask(front, sw, sh);
+  const sMaxShift = Math.max(2, Math.round(maxShift / ds));
+  const stepA = Math.max(0.5, maxAngle / 5);
+
+  const renderCandidateMask = (rotPlate, dx, dy) => {
+    const rb = subjectBounds(rotPlate);
+    if (!rb) return 0;
+    const [rx0, ry0, rbw, rbh] = rb.box;
+    let inter = 0, uni = 0;
+    for (let y = 0; y < sh; y++) {
+      const fy = (y + 0.5) * fh / sh - dy;
+      const v = (fy - fy0) / Math.max(1, fbh);
+      for (let x = 0; x < sw; x++) {
+        const fm = fMask[y * sw + x];
+        let bm = 0;
+        if (v >= 0 && v <= 1) {
+          const fx = (x + 0.5) * fw / sw - dx;
+          const u = (fx - fx0) / Math.max(1, fbw);
+          if (u >= 0 && u <= 1) {
+            const sx = Math.min(rotPlate.width - 1, Math.max(0, Math.round(rx0 + u * (rbw - 1))));
+            const sy = Math.min(rotPlate.height - 1, Math.max(0, Math.round(ry0 + v * (rbh - 1))));
+            bm = rotPlate.data[pixel(rotPlate.width, sx, sy) + 3] >= 128 ? 1 : 0;
+          }
+        }
+        if (fm & bm) inter++;
+        if (fm | bm) uni++;
+      }
+    }
+    return uni ? inter / uni : 0;
+  };
+
+  let bestIou = -1, bestAng = 0, bestDx = 0, bestDy = 0;
+  for (let a = -maxAngle; a <= maxAngle + 1e-6; a += stepA) {
+    const rot = rotateExpanded(bTrim, (a * Math.PI) / 180, 0);
+    for (let dy = -sMaxShift; dy <= sMaxShift; dy += 2) {
+      for (let dx = -sMaxShift; dx <= sMaxShift; dx += 2) {
+        const iou = renderCandidateMask(rot, dx * ds, dy * ds);
+        if (iou > bestIou) { bestIou = iou; bestAng = a; bestDx = dx * ds; bestDy = dy * ds; }
+      }
+    }
+  }
+
+  // Final full-res resample onto front's exact canvas + edge seal using front silhouette.
+  const bestRot = rotateExpanded(bTrim, (bestAng * Math.PI) / 180, 0);
+  const rb = subjectBounds(bestRot);
+  const [rx0, ry0, rbw, rbh] = rb.box;
+  const out = Buffer.alloc(fw * fh * 4);
+  let rSum = 0, gSum = 0, bSum = 0, cSum = 0;
+  for (let i = 0; i < bestRot.data.length; i += 4) {
+    if (bestRot.data[i + 3] >= 180) {
+      rSum += bestRot.data[i]; gSum += bestRot.data[i + 1]; bSum += bestRot.data[i + 2]; cSum++;
+    }
+  }
+  const med = cSum ? [Math.round(rSum / cSum), Math.round(gSum / cSum), Math.round(bSum / cSum)] : [40, 48, 52];
+  const sample = Buffer.alloc(4);
+  for (let y = 0, p = 0; y < fh; y++) {
+    const v = (y - bestDy - fy0) / Math.max(1, fbh);
+    for (let x = 0; x < fw; x++, p += 4) {
+      const fa = front.data[p + 3];
+      if (fa === 0) continue;
+      const u = (x - bestDx - fx0) / Math.max(1, fbw);
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        const sx = rx0 + u * (rbw - 1);
+        const sy = ry0 + v * (rbh - 1);
+        sampleBilinear(bestRot.data, bestRot.width, bestRot.height, sx, sy, sample, 0);
+        const wBack = sample[3] / 255;
+        out[p] = byte(sample[0] * wBack + med[0] * (1 - wBack));
+        out[p + 1] = byte(sample[1] * wBack + med[1] * (1 - wBack));
+        out[p + 2] = byte(sample[2] * wBack + med[2] * (1 - wBack));
+        out[p + 3] = fa;
+      } else {
+        out[p] = med[0]; out[p + 1] = med[1]; out[p + 2] = med[2]; out[p + 3] = fa;
+      }
+    }
+  }
+  return {
+    data: out,
+    width: fw,
+    height: fh,
+    iou: Number(bestIou.toFixed(3)),
+    angle: Number(bestAng.toFixed(2)),
+    dx: Math.round(bestDx),
+    dy: Math.round(bestDy)
+  };
+}

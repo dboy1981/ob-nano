@@ -229,6 +229,7 @@ export function productRenderer({ front, back, depth, wall, background, width: W
     beam = 0,
     vignette = 0,
     bottomScrim = 0,
+    topScrim = 0,
     backgroundPreset = null
   } = o;
   const fg = surface(front, depth),
@@ -246,16 +247,17 @@ export function productRenderer({ front, back, depth, wall, background, width: W
   const strength = light === 'soft' ? 0.14 : light === 'raking' ? 0.84 : 0.51;
   const grain = (i) => ((((i * 16807) % 2147483647) * 48271) % 2147483647) / 2147483647;
   fillBackdropSky(sky, W, H, defaultBg, backgroundPreset, grain);
-  const postMask = vignette > 0 || bottomScrim > 0 ? new Float32Array(W * H) : null;
+  const postMask = vignette > 0 || bottomScrim > 0 || topScrim > 0 ? new Float32Array(W * H) : null;
   if (postMask) {
     for (let j = 0, idx = 0; j < H; j++) {
       const yn = j / H;
       const scrim = bottomScrim > 0 ? 1 - bottomScrim * 0.82 * Math.exp(-(((yn - 0.85) / 0.16) ** 2)) : 1;
+      const tScrim = topScrim > 0 ? 1 - topScrim * 0.78 * Math.exp(-(((yn - 0.14) / 0.14) ** 2)) : 1;
       for (let i = 0; i < W; i++, idx++) {
         const xn = i / W;
         const r2 = ((xn - 0.5) * 1.65) ** 2 + ((yn - 0.48) * 1.45) ** 2;
         const vig = vignette > 0 ? clamp(1 - vignette * 0.48 * r2, 0.25, 1) : 1;
-        postMask[idx] = clamp(vig * scrim, 0.08, 1);
+        postMask[idx] = clamp(vig * scrim * tScrim, 0.08, 1);
       }
     }
   }
