@@ -7,6 +7,7 @@ import path from 'node:path';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { NanoError, configuredRoots } from './security.js';
 import { findFaceBridge } from './face.js';
+import { detectJianyingDraftRoot } from './jianying-draft.js';
 import { findKokoroPython } from './kokoro.js';
 
 export function candidateBinaryDirs({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -498,7 +499,7 @@ export function detectSubtitleFont({
   return chosen;
 }
 
-export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
+export async function inspectEnv({ wikiDir, systemWikiDir = null, userPreferences = null } = {}) {
   const tools = locateTools({ refresh: true });
   const ready = Boolean(tools.ffmpeg && tools.ffprobe);
   const hwEncoder = ready ? await detectHardwareEncoder({ refresh: true }) : null;
@@ -507,6 +508,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
   if (tools.say) tts.push('macos-say');
   if (tools.edgeTts) tts.push('edge-tts');
   const userWikiDir = wikiDir || process.env.OB_USER_WIKI_DIR || process.env.OB_WIKI_DIR || path.join(os.homedir(), '.ob-nano', 'wiki');
+  const jianyingDraftRoot = detectJianyingDraftRoot(process.platform, process.env, os.homedir(), { existsSync: fs.existsSync });
   return {
     ready,
     node: process.version,
@@ -518,6 +520,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
     wikiDir: userWikiDir,
     userWikiDir,
     ...(systemWikiDir ? { systemWikiDir } : {}),
+    userPreferences: Array.isArray(userPreferences) ? userPreferences : [],
     roots: configuredRoots(),
     optional: {
       whisper: Boolean(tools.whisper),
@@ -526,7 +529,8 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null } = {}) {
       tts,
       faceCheck: Boolean(findFaceBridge()),
       lipSync: Boolean(findLipSyncBridge()),
-      subtitleFont: detectSubtitleFont({ refresh: true })
+      subtitleFont: detectSubtitleFont({ refresh: true }),
+      jianyingDraftRoot
     },
     missingHint: ready ? null : '请安装 FFmpeg 与 ffprobe（macOS: brew install ffmpeg；Linux: apt install ffmpeg；Windows: winget install Gyan.FFmpeg）'
   };

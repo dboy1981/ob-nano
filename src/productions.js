@@ -231,8 +231,25 @@ function readCastSummary(castPath) {
   }
 }
 
-export function inferProjectTitle(projectDir, explicitTitle = '') {
-  if (String(explicitTitle || '').trim()) return String(explicitTitle).trim().slice(0, 80);
+const OPAQUE_NAME_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+const GENERIC_OUTPUT_STEM_RE = /^(?:out|output|final|video|render|film|cut|main|timeline|draft|ep\d+)$/i;
+
+export function isOpaqueProjectName(name) {
+  const s = String(name || '').trim();
+  return !s || OPAQUE_NAME_RE.test(s);
+}
+
+export function inferOutputTitle(outputPath) {
+  if (!outputPath || typeof outputPath !== 'string') return null;
+  let stem = path.basename(outputPath, path.extname(outputPath)).trim();
+  stem = stem.replace(/\.preview$/i, '').trim();
+  if (!stem || isOpaqueProjectName(stem) || GENERIC_OUTPUT_STEM_RE.test(stem)) return null;
+  return stem.slice(0, 80);
+}
+
+export function inferProjectTitle(projectDir, explicitTitle = '', { outputPath = null } = {}) {
+  const explicit = String(explicitTitle || '').trim();
+  if (explicit && !isOpaqueProjectName(explicit)) return explicit.slice(0, 80);
   const storyFile = path.join(projectDir, 'story.md');
   if (fs.existsSync(storyFile)) {
     const fromStory = extractTitleFromStory(storyFile);
@@ -243,7 +260,12 @@ export function inferProjectTitle(projectDir, explicitTitle = '') {
     const { title } = readCastSummary(castFile);
     if (title) return title;
   }
-  return path.basename(projectDir) || 'untitled';
+  const base = path.basename(projectDir);
+  if (isOpaqueProjectName(base)) {
+    const fromOut = inferOutputTitle(outputPath);
+    if (fromOut) return fromOut;
+  }
+  return explicit || base || 'untitled';
 }
 
 function canProbeDir(dir, env = process.env) {

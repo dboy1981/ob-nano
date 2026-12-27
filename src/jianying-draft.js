@@ -270,7 +270,24 @@ function buildTextMaterialContent(text, { colorRgb = [1, 1, 1], sizePt = 8, bold
   return JSON.stringify({ styles: [style], text });
 }
 
-function makeTextMaterial({ id, text, type = 'text', colorRgb = [1, 1, 1], sizePt = 8, bold = false, strokeRgb = null, strokeWidth = 0, align = 1 }) {
+function rgbToHex(rgb = [1, 1, 1]) {
+  const ch = i => Math.max(0, Math.min(255, Math.round((Number(rgb[i]) || 0) * 255))).toString(16).padStart(2, '0').toUpperCase();
+  return `#${ch(0)}${ch(1)}${ch(2)}`;
+}
+
+function makeTextMaterial({
+  id,
+  text,
+  type = 'text',
+  colorRgb = [1, 1, 1],
+  sizePt = 8,
+  bold = false,
+  strokeRgb = null,
+  strokeWidth = 0,
+  align = 1,
+  letterSpacing = 0,
+  lineMaxWidth = 0.82
+}) {
   return {
     add_type: type === 'subtitle' ? 2 : 0,
     alignment: align,
@@ -284,7 +301,7 @@ function makeTextMaterial({ id, text, type = 'text', colorRgb = [1, 1, 1], sizeP
     background_width: 0.14,
     bold_width: bold ? 0.008 : 0,
     border_alpha: 1,
-    border_color: strokeRgb ? '#161616' : '',
+    border_color: strokeRgb ? rgbToHex(strokeRgb) : '',
     border_width: strokeWidth || 0.08,
     check_flag: 7,
     content: buildTextMaterialContent(text, { colorRgb, sizePt, bold, strokeRgb, strokeWidth }),
@@ -311,9 +328,9 @@ function makeTextMaterial({ id, text, type = 'text', colorRgb = [1, 1, 1], sizeP
     ktv_color: '',
     language: '',
     layer_weight: 1,
-    letter_spacing: 0,
+    letter_spacing: letterSpacing,
     line_feed: 1,
-    line_max_width: 0.82,
+    line_max_width: lineMaxWidth,
     line_spacing: 0.02,
     name: '',
     original_size: [],
@@ -338,7 +355,7 @@ function makeTextMaterial({ id, text, type = 'text', colorRgb = [1, 1, 1], sizeP
     sub_type: 0,
     subtitle_keywords: null,
     text_alpha: 1,
-    text_color: '#FFFFFF',
+    text_color: rgbToHex(colorRgb),
     text_curve: null,
     text_preset_resource_id: '',
     text_size: 30,
@@ -370,14 +387,83 @@ function formatFallbackSrt(cues) {
 }
 
 // Detect the default Jianying Pro desktop drafts root for macOS / Windows (injectable for tests).
-export function detectJianyingDraftRoot(platform = process.platform, env = process.env, homeDir = os.homedir()) {
+export function detectJianyingDraftRoot(
+  platform = process.platform,
+  env = process.env,
+  homeDir = os.homedir(),
+  { existsSync = null } = {}
+) {
   if (env?.OB_JIANYING_DRAFT_DIR) return path.resolve(env.OB_JIANYING_DRAFT_DIR);
-  if (platform === 'darwin') return path.join(homeDir, 'Movies', 'JianyingPro Drafts');
+  if (platform === 'darwin') {
+    const modern = path.join(homeDir, 'Movies', 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft');
+    const legacy = path.join(homeDir, 'Movies', 'JianyingPro Drafts');
+    if (typeof existsSync === 'function') {
+      if (existsSync(modern)) return modern;
+      if (existsSync(legacy)) return legacy;
+    }
+    return legacy;
+  }
   if (platform === 'win32') {
     const localAppData = env?.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
     return path.join(localAppData, 'JianyingPro', 'User Data', 'Projects', 'com.lveditor.draft');
   }
   return null;
+}
+
+// Pure builder for a Jianying Pro root_meta_info.json all_draft_store entry.
+export function buildRootMetaStoreEntry({
+  draftId,
+  draftName,
+  draftDir,
+  rootDir,
+  coverFile = '',
+  materialsSizeBytes = 0,
+  durationUs = 0,
+  createdUs = 0,
+  modifiedUs = 0,
+  newVersion = '110.0.0'
+} = {}) {
+  const nowUs = modifiedUs || Date.now() * 1000;
+  return {
+    cloud_draft_cover: false,
+    cloud_draft_sync: false,
+    draft_cloud_last_action_download: false,
+    draft_cloud_purchase_info: '',
+    draft_cloud_template_id: '',
+    draft_cloud_tutorial_info: '',
+    draft_cloud_videocut_purchase_info: '',
+    draft_cover: coverFile ? path.join(draftDir, coverFile) : '',
+    draft_fold_path: draftDir,
+    draft_id: draftId,
+    draft_is_ai_shorts: false,
+    draft_is_cloud_temp_draft: false,
+    draft_is_infinite_canvas_draft: false,
+    draft_is_invisible: false,
+    draft_is_pippit_draft: false,
+    draft_is_web_article_video: false,
+    draft_json_file: path.join(draftDir, 'draft_info.json'),
+    draft_name: draftName,
+    draft_new_version: newVersion,
+    draft_root_path: rootDir,
+    draft_timeline_materials_size: Math.max(0, Number(materialsSizeBytes) || 0),
+    draft_type: '',
+    draft_web_article_video_enter_from: '',
+    pippit_avatar_url: '',
+    pippit_extra_info: '',
+    pippit_id: '',
+    pippit_user_name: '',
+    streaming_edit_draft_ready: true,
+    tm_draft_cloud_completed: '',
+    tm_draft_cloud_entry_id: -1,
+    tm_draft_cloud_modified: 0,
+    tm_draft_cloud_parent_entry_id: -1,
+    tm_draft_cloud_space_id: -1,
+    tm_draft_cloud_user_id: -1,
+    tm_draft_create: createdUs || nowUs,
+    tm_draft_modified: nowUs,
+    tm_draft_removed: 0,
+    tm_duration: Math.max(0, Number(durationUs) || 0)
+  };
 }
 
 // Pure builder for a Jianying Pro v5.9+ multi-track draft package.
@@ -389,12 +475,16 @@ export function buildJianyingDraft({
   height = 1920,
   fps = 24,
   totalDuration = 0,
+  voiceover = null,
   bgm = null,
   bgmTracks = null,
   sfx = [],
   texts = [],
   cues = [],
+  subtitleStyle = null,
   srtText = '',
+  coverFile = '',
+  materialsSizeBytes = 0,
   copyMedia = false,
   platform = process.platform,
   nowMs = Date.now(),
@@ -839,6 +929,7 @@ export function buildJianyingDraft({
       dubItems.push({
         startUs: dubStartUs,
         endUs: dubStartUs + dubDurUs,
+        trackName: '配音',
         make: () => makeSegment({
           materialId: dubMatId,
           sourceRange: { start: 0, duration: dubDurUs },
@@ -851,6 +942,43 @@ export function buildJianyingDraft({
         })
       });
     }
+  }
+
+  // 1b) Top-level voiceover / narration track(s)
+  const voList = Array.isArray(voiceover) ? voiceover : (voiceover?.absSrc || voiceover?.file ? [voiceover] : []);
+  for (const vo of voList) {
+    const src = vo?.absSrc || vo?.file;
+    if (!src) continue;
+    const startUs = toUs(vo.at ?? vo.start ?? 0);
+    const maxRemUs = Math.max(40_000, maxEndUs - startUs);
+    const rawDurUs = Number(vo.duration) > 0 ? toUs(vo.duration) : maxRemUs;
+    const durUs = Math.max(40_000, Math.min(rawDurUs, maxRemUs));
+    const srcDurUs = Math.max(durUs, rawDurUs);
+    const vPath = registerPath(src);
+    const vMatId = uuidUpper();
+    const vName = vo.name || path.basename(src);
+    materials.audios.push(makeAudioMaterial({ id: vMatId, filePath: vPath, materialName: vName, type: 'extract_music', durationUs: srcDurUs }));
+    addMetaMaterial({ id: vMatId, filePath: vPath, name: vName, metetype: 'music', durationUs: srcDurUs });
+
+    const extraRefs = [addSpeed(1), addSoundChannel(), addVocalSep()];
+    const fadeId = addAudioFade(vo.fadeIn || 0, vo.fadeOut || 0);
+    if (fadeId) extraRefs.push(fadeId);
+
+    dubItems.push({
+      startUs,
+      endUs: startUs + durUs,
+      trackName: vo.name || '旁白',
+      make: () => makeSegment({
+        materialId: vMatId,
+        sourceRange: { start: 0, duration: durUs },
+        targetRange: { start: startUs, duration: durUs },
+        speed: 1,
+        volume: Math.max(0, Math.min(2, Number(vo.volume ?? 1))),
+        clip: null,
+        extraRefs,
+        renderIndex: 0
+      })
+    });
   }
 
   // 2) Text / Huazi layers (native rich text track; pure HTML layers with rendered PNG go to overlay track)
@@ -892,14 +1020,18 @@ export function buildJianyingDraft({
       });
       continue;
     }
-    const contentText = String(t.text || '').trim();
-    if (!contentText) continue;
+    const rawText = String(t.text || '').trim();
+    if (!rawText) continue;
+    const contentText = t.vertical && !rawText.includes('\n') ? [...rawText].join('\n') : rawText;
     const tMatId = uuidUpper();
     const isHuazi = t.style === 'huazi';
     const isTitle = t.style === 'title';
     const defaultRgb = isHuazi ? [1, 0.8824, 0.302] : [1, 1, 1];
     const colorRgb = t.color ? parseCssColorRgb(t.color, defaultRgb) : defaultRgb;
     const sizePt = t.size ? Math.max(4, Math.min(36, Number((Number(t.size) / 6).toFixed(2)))) : (isTitle || isHuazi ? 14 : 8);
+    const letterSpacing = Number.isFinite(Number(t.letterSpacing)) && Number(t.letterSpacing) > 0
+      ? Number((Number(t.letterSpacing) / 100).toFixed(3))
+      : 0;
     materials.texts.push(makeTextMaterial({
       id: tMatId,
       text: contentText,
@@ -908,7 +1040,8 @@ export function buildJianyingDraft({
       sizePt,
       bold: isTitle || isHuazi || t.style === 'tag',
       strokeRgb: isHuazi ? [0.086, 0.086, 0.086] : null,
-      strokeWidth: isHuazi ? 0.12 : 0.08
+      strokeWidth: isHuazi ? 0.12 : 0.08,
+      letterSpacing
     }));
     textItems.push({
       startUs,
@@ -923,6 +1056,20 @@ export function buildJianyingDraft({
   }
 
   // 3) Subtitle track
+  const subColorRgb = subtitleStyle?.color ? parseCssColorRgb(subtitleStyle.color, [1, 1, 1]) : [1, 1, 1];
+  const subSizePt = subtitleStyle?.sizePt != null && Number.isFinite(Number(subtitleStyle.sizePt))
+    ? Math.max(4, Math.min(24, Number(subtitleStyle.sizePt)))
+    : (subtitleStyle?.fontSize != null && Number.isFinite(Number(subtitleStyle.fontSize))
+      ? Math.max(4, Math.min(24, Number((Number(subtitleStyle.fontSize) / 8).toFixed(2))))
+      : 7);
+  const subTransformY = subtitleStyle?.y != null && Number.isFinite(Number(subtitleStyle.y))
+    ? Number(((0.5 - Number(subtitleStyle.y)) * 2).toFixed(4))
+    : (subtitleStyle?.marginBottom != null && Number.isFinite(Number(subtitleStyle.marginBottom))
+      ? Number(((Number(subtitleStyle.marginBottom) - 0.5) * 2).toFixed(4))
+      : -0.78);
+  const subLineMaxWidth = subtitleStyle?.lineMaxWidth != null && Number.isFinite(Number(subtitleStyle.lineMaxWidth))
+    ? Math.max(0.4, Math.min(0.98, Number(subtitleStyle.lineMaxWidth)))
+    : 0.85;
   const subtitleItems = [];
   for (const cue of Array.isArray(cues) ? cues : []) {
     const contentText = String(cue?.text || '').trim();
@@ -936,11 +1083,12 @@ export function buildJianyingDraft({
       id: sMatId,
       text: contentText,
       type: 'subtitle',
-      colorRgb: [1, 1, 1],
-      sizePt: 7,
+      colorRgb: subColorRgb,
+      sizePt: subSizePt,
       bold: false,
       strokeRgb: [0, 0, 0],
-      strokeWidth: 0.08
+      strokeWidth: 0.08,
+      lineMaxWidth: subLineMaxWidth
     }));
     subtitleItems.push({
       startUs,
@@ -948,7 +1096,7 @@ export function buildJianyingDraft({
       make: renderIndex => makeSegment({
         materialId: sMatId,
         targetRange: { start: startUs, duration: durUs },
-        clip: { alpha: 1, flip: { horizontal: false, vertical: false }, rotation: 0, scale: { x: 1, y: 1 }, transform: { x: 0, y: -0.78 } },
+        clip: { alpha: 1, flip: { horizontal: false, vertical: false }, rotation: 0, scale: { x: 1, y: 1 }, transform: { x: 0, y: subTransformY } },
         renderIndex
       })
     });
@@ -964,13 +1112,14 @@ export function buildJianyingDraft({
     const durUs = toUs(durSec);
     const sPath = registerPath(src);
     const sMatId = uuidUpper();
-    const sName = s.label || path.basename(src);
+    const sName = s.name || s.label || path.basename(src);
     materials.audios.push(makeAudioMaterial({ id: sMatId, filePath: sPath, materialName: sName, type: 'sound', durationUs: durUs }));
     addMetaMaterial({ id: sMatId, filePath: sPath, name: sName, metetype: 'music', durationUs: durUs });
 
     sfxItems.push({
       startUs,
       endUs: startUs + durUs,
+      trackName: s.name || s.label || '',
       make: () => makeSegment({
         materialId: sMatId,
         sourceRange: { start: 0, duration: durUs },
@@ -1010,6 +1159,7 @@ export function buildJianyingDraft({
     bgmItems.push({
       startUs: targetStartUs,
       endUs: targetStartUs + durUs,
+      trackName: b.name || '',
       make: () => makeSegment({
         materialId: bMatId,
         sourceRange: { start: srcFromUs, duration: durUs },
@@ -1024,39 +1174,62 @@ export function buildJianyingDraft({
   }
 
   // Assemble non-overlapping tracks in Jianying layer order:
-  // Main Video (V1) -> Overlay/PiP Videos (V2+) -> Audio (Dub, SFX, BGM) -> Texts -> Subtitles
+  // Main Video (V1) -> Overlay/PiP Videos (V2+) -> Audio (Dub/Voiceover, SFX, BGM) -> Texts -> Subtitles
   const tracks = [];
-  const makeTrack = (type, segments, flag = 0) => ({
+  const makeTrack = (type, segments, { name = '', flag = 0 } = {}) => ({
     attribute: 0,
     flag,
     id: uuidUpper(),
-    is_default_name: true,
-    name: '',
+    is_default_name: !name,
+    name,
     segments,
     type
   });
+  const laneTrackName = (lane, baseLabel, idx, total) => {
+    const custom = [...new Set(lane.map(it => it.trackName).filter(Boolean))];
+    if (custom.length === 1) return custom[0];
+    return total > 1 ? `${baseLabel} ${idx + 1}` : baseLabel;
+  };
 
-  tracks.push(makeTrack('video', mainVideoSegments));
+  tracks.push(makeTrack('video', mainVideoSegments, { name: '主画面' }));
   const overlayLanes = packLanes(overlayItems);
   for (let idx = 0; idx < overlayLanes.length; idx++) {
     const rIdx = 11000 + idx;
-    tracks.push(makeTrack('video', overlayLanes[idx].map(it => it.make(rIdx))));
+    tracks.push(makeTrack('video', overlayLanes[idx].map(it => it.make(rIdx)), {
+      name: overlayLanes.length > 1 ? `叠加图层 ${idx + 1}` : '叠加图层'
+    }));
   }
 
   const dubLanes = packLanes(dubItems);
-  for (const lane of dubLanes) tracks.push(makeTrack('audio', lane.map(it => it.make())));
+  for (let idx = 0; idx < dubLanes.length; idx++) {
+    tracks.push(makeTrack('audio', dubLanes[idx].map(it => it.make()), {
+      name: laneTrackName(dubLanes[idx], '配音', idx, dubLanes.length)
+    }));
+  }
   const sfxLanes = packLanes(sfxItems);
-  for (const lane of sfxLanes) tracks.push(makeTrack('audio', lane.map(it => it.make())));
+  for (let idx = 0; idx < sfxLanes.length; idx++) {
+    tracks.push(makeTrack('audio', sfxLanes[idx].map(it => it.make()), {
+      name: laneTrackName(sfxLanes[idx], '音效', idx, sfxLanes.length)
+    }));
+  }
   const bgmLanes = packLanes(bgmItems);
-  for (const lane of bgmLanes) tracks.push(makeTrack('audio', lane.map(it => it.make())));
+  for (let idx = 0; idx < bgmLanes.length; idx++) {
+    tracks.push(makeTrack('audio', bgmLanes[idx].map(it => it.make()), {
+      name: laneTrackName(bgmLanes[idx], '配乐', idx, bgmLanes.length)
+    }));
+  }
 
   const textLanes = packLanes(textItems);
   for (let idx = 0; idx < textLanes.length; idx++) {
-    tracks.push(makeTrack('text', textLanes[idx].map(it => it.make(14000 + idx))));
+    tracks.push(makeTrack('text', textLanes[idx].map(it => it.make(14000 + idx)), {
+      name: textLanes.length > 1 ? `文字 ${idx + 1}` : '文字'
+    }));
   }
   const subtitleLanes = packLanes(subtitleItems);
   for (let idx = 0; idx < subtitleLanes.length; idx++) {
-    tracks.push(makeTrack('text', subtitleLanes[idx].map(it => it.make(15000 + idx))));
+    tracks.push(makeTrack('text', subtitleLanes[idx].map(it => it.make(15000 + idx)), {
+      name: subtitleLanes.length > 1 ? `字幕 ${idx + 1}` : '字幕'
+    }));
   }
 
   const platformInfo = {
@@ -1133,7 +1306,7 @@ export function buildJianyingDraft({
     draft_cloud_template_id: '',
     draft_cloud_tutorial_info: '',
     draft_cloud_videocut_purchase_info: '',
-    draft_cover: '',
+    draft_cover: coverFile || '',
     draft_deeplink_url: '',
     draft_enterprise_info: { draft_enterprise_extra: '', draft_enterprise_id: '', draft_enterprise_name: '', enterprise_material: [] },
     draft_fold_path: draftDirPath,
@@ -1159,7 +1332,7 @@ export function buildJianyingDraft({
     draft_removable_storage_device: '',
     draft_root_path: draftRootPath,
     draft_segment_extra_info: [],
-    draft_timeline_materials_size_: 0,
+    draft_timeline_materials_size_: Math.max(0, Number(materialsSizeBytes) || 0),
     draft_type: '',
     tm_draft_cloud_completed: '',
     tm_draft_cloud_modified: 0,
@@ -1188,8 +1361,9 @@ export function buildJianyingDraft({
   const readme = [
     `OpenBacklot Nano 剪映多轨草稿包：${draftName}`,
     '',
-    '使用方法：将本草稿文件夹整体复制到剪映专业版草稿目录后，重新打开剪映即可继续精修：',
-    '- macOS：~/Movies/JianyingPro Drafts/',
+    '使用方法：将本草稿文件夹整体复制到剪映专业版草稿目录（或在 timeline.output 中设置 nleInstall: true 自动写入）后，重新打开剪映即可继续精修：',
+    '- macOS（新版）：~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft/',
+    '- macOS（旧版）：~/Movies/JianyingPro Drafts/',
     '- Windows：%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\',
     '',
     `包含轨道：主视频 1 轨，画中画/透明叠加 ${overlayLanes.length} 轨，配音 ${dubLanes.length} 轨，音效 ${sfxLanes.length} 轨，BGM ${bgmLanes.length} 轨，文字/花字 ${textLanes.length} 轨，字幕 ${subtitleLanes.length} 轨。`,

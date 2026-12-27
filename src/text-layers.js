@@ -32,6 +32,8 @@ export function normalizeTexts(texts, totalDuration) {
     for (const k of ['x', 'y']) if (t[k] != null) need(Number(t[k]) >= 0 && Number(t[k]) <= 1, `${where}.${k} 须在 0–1（画面比例）`);
     if (t.size != null) need(Number(t.size) >= 8 && Number(t.size) <= 400, `${where}.size 须在 8–400 像素`);
     if (t.rotate != null) need(Math.abs(Number(t.rotate)) <= 45, `${where}.rotate 须在 -45–45 度`);
+    if (t.vertical != null) need(typeof t.vertical === 'boolean', `${where}.vertical 须为布尔值`);
+    if (t.letterSpacing != null) need(Number.isFinite(Number(t.letterSpacing)) && Number(t.letterSpacing) >= 0 && Number(t.letterSpacing) <= 80, `${where}.letterSpacing 须在 0–80 像素`);
     for (const k of ['color', 'bg', 'accent', 'font']) {
       if (t[k] != null) need(typeof t[k] === 'string' && /^[\w\s#(),.%"'-]{1,80}$/u.test(t[k]), `${where}.${k} 格式无效`);
     }
@@ -52,6 +54,8 @@ export function normalizeTexts(texts, totalDuration) {
       accent: t.accent || null,
       font: t.font || null,
       rotate: Number(t.rotate) || 0,
+      vertical: Boolean(t.vertical),
+      letterSpacing: t.letterSpacing == null ? null : Number(t.letterSpacing),
       animation,
       fade: animation === 'none' ? 0 : Math.min(dur / 3, Math.max(0.05, Number(t.fade ?? 0.3))),
       valid: dur > 0.04
@@ -97,9 +101,13 @@ export function textHtml(t, W, H) {
     huazi: `color:${color};font-weight:900;-webkit-text-stroke:${px(7)} #161616;paint-order:stroke fill;text-shadow:${px(6)} ${px(8)} 0 ${accent};letter-spacing:0.02em;`,
     plain: `color:${color};font-weight:700;text-shadow:0 ${px(2)} ${px(8)} rgba(0,0,0,.9);${t.bg ? `background:${t.bg};padding:${px(8)} ${px(18)};border-radius:${px(8)};` : ''}`
   }[t.style];
+  const extraCss = [
+    t.vertical ? 'writing-mode:vertical-rl;text-orientation:upright;' : '',
+    t.letterSpacing != null ? `letter-spacing:${Math.round(t.letterSpacing)}px;` : ''
+  ].join('');
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;width:${W}px;height:${H}px;background:transparent;overflow:hidden;}
-.t{position:absolute;${pos}width:max-content;max-width:${Math.round(W * 0.88)}px;font:${size}/1.3 ${font};${styleCss}white-space:pre-wrap;word-break:break-word;}
+.t{position:absolute;${pos}width:max-content;max-width:${Math.round(W * 0.88)}px;font:${size}/1.3 ${font};${styleCss}${extraCss}white-space:pre-wrap;word-break:break-word;}
 .l1{font-weight:800;}.l2{font-size:0.7em;opacity:.9;margin-top:0.15em;}
 </style></head><body><div class="t">${body}</div></body></html>`;
 }

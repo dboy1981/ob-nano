@@ -9,8 +9,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildProductionList,
+  inferOutputTitle,
   inferProjectLayout,
   inspectProjectDir,
+  isOpaqueProjectName,
   makeProductionSlug,
   mergeProductionRecord,
   parseProductionBody,
@@ -713,6 +715,14 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
   };
 }
 
+// Return compact user preference summaries for ob_env so agents never overlook active user workflow defaults.
+export function listPreferenceSummaries(wikiDir = defaultUserWikiDir(), { limit = 12 } = {}) {
+  const cap = Math.max(1, Math.min(50, Math.floor(Number(limit) || 12)));
+  return listWikiPages(wikiDir, 'user', { allowedCategories: ['preferences'] })
+    .slice(0, cap)
+    .map(p => ({ key: p.key, title: p.title, summary: p.summary }));
+}
+
 // Auto-log a production milestone into the user's writable wiki (productions/<slug>.md).
 // Best-effort & safe: never touches system-wiki, skips os.tmpdir() unless OB_AUTO_LOG=1, blocks secrets.
 export function recordProductionEvent(event = {}, {
@@ -746,11 +756,22 @@ export function recordProductionEvent(event = {}, {
     : null;
 
   const disk = inspectProjectDir(projectDir, { env });
+  const inferredOutTitle = inferOutputTitle(event.outputPath);
+  const existingTitle = existingParsed?.title;
+  const diskTitle = disk?.title;
+  const resolvedTitle = [
+    event.title,
+    existingTitle && !isOpaqueProjectName(existingTitle) ? existingTitle : null,
+    diskTitle && !isOpaqueProjectName(diskTitle) ? diskTitle : null,
+    inferredOutTitle,
+    existingTitle,
+    diskTitle
+  ].find(Boolean);
   const mergedInput = {
     ...event,
     projectDir,
     episode: event.episode || layout?.episode || 'main',
-    title: event.title || existingParsed?.title || disk?.title,
+    title: resolvedTitle,
     storyPath: event.storyPath || existingParsed?.storyPath || disk?.storyPath,
     castPath: event.castPath || existingParsed?.castPath || disk?.castPath,
     characters: [...new Set([...(disk?.characters || []), ...(event.characters || [])])]

@@ -164,3 +164,158 @@ export function trimPhoto(photo, bounds) {
   }
   return { data, width, height };
 }
+
+function pointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    const intersect = (yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInHole(x, y, hole) {
+  if (Array.isArray(hole)) {
+    // [x0, y0, x1, y1] ellipse bounding box, or [[x, y], ...] polygon
+    if (hole.length === 4 && hole.every(v => typeof v === 'number')) {
+      const [x0, y0, x1, y1] = hole;
+      const rx = Math.abs(x1 - x0) / 2;
+      const ry = Math.abs(y1 - y0) / 2;
+      if (rx <= 0 || ry <= 0) return false;
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
+    }
+    return hole.length >= 3 && pointInPolygon(x, y, hole);
+  }
+  if (hole && typeof hole === 'object') {
+    const rx = Number(hole.rx ?? hole.r);
+    const ry = Number(hole.ry ?? hole.r);
+    if (!(rx > 0 && ry > 0)) return false;
+    return ((x - Number(hole.cx)) / rx) ** 2 + ((y - Number(hole.cy)) / ry) ** 2 <= 1;
+  }
+  return false;
+}
+
+function boxBlurChannel(src, w, h, radius) {
+  const r = Math.max(1, Math.min(12, Math.round(radius)));
+  const tmp = new Float32Array(w * h);
+  const dst = new Uint8Array(w * h);
+  const win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[row + Math.max(0, Math.min(w - 1, k))];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / win;
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += tmp[Math.max(0, Math.min(h - 1, k)) * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = byte(sum / win);
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return dst;
+}
+
+// Rasterize an explicit polygon outline and optional inner holes (polygons or ellipses) into an RGBA mask plate.
+export function rasterizeMask(width, height, { polygon = null, holes = [], maskFeather = 0 } = {}) {
+  let alpha = new Uint8Array(width * height);
+  const hasPoly = Array.isArray(polygon) && polygon.length >= 3;
+  for (let y = 0, idx = 0; y < height; y++) {
+    const py = y + 0.5;
+    for (let x = 0; x < width; x++, idx++) {
+      const px = x + 0.5;
+      let keep = hasPoly ? pointInPolygon(px, py, polygon) : true;
+      if (keep && holes.length) {
+        for (const h of holes) {
+          if (pointInHole(px, py, h)) { keep = false; break; }
+        }
+      }
+      alpha[idx] = keep ? 255 : 0;
+    }
+  }
+  if (maskFeather > 0) {
+    alpha = boxBlurChannel(alpha, width, height, maskFeather);
+  }
+  const data = Buffer.alloc(width * height * 4);
+  for (let i = 0, p = 0; i < alpha.length; i++, p += 4) {
+    const v = alpha[i];
+    data[p] = v;
+    data[p + 1] = v;
+    data[p + 2] = v;
+    data[p + 3] = 255;
+  }
+  return { data, width, height };
+}
+
+// Rectify a quadrilateral patch (top-left, top-right, bottom-right, bottom-left) into a flat RGBA strip,
+// optionally mirror-tiled and rotated 90 degrees for wrap-around edge textures.
+export function warpQuad(photo, quad, [outW, outH], { tileMirror = 1, rotate90 = false, gains = [1, 1, 1] } = {}) {
+  const [tl, tr, br, bl] = quad;
+  const { data: src, width: sw, height: sh } = photo;
+  const base = Buffer.alloc(outW * outH * 4);
+  for (let y = 0, p = 0; y < outH; y++) {
+    const v = outH > 1 ? y / (outH - 1) : 0;
+    for (let x = 0; x < outW; x++, p += 4) {
+      const u = outW > 1 ? x / (outW - 1) : 0;
+      const sx = (1 - u) * (1 - v) * tl[0] + u * (1 - v) * tr[0] + u * v * br[0] + (1 - u) * v * bl[0];
+      const sy = (1 - u) * (1 - v) * tl[1] + u * (1 - v) * tr[1] + u * v * br[1] + (1 - u) * v * bl[1];
+      const cx = Math.max(0, Math.min(sw - 1.001, sx));
+      const cy = Math.max(0, Math.min(sh - 1.001, sy));
+      const ix = Math.floor(cx), iy = Math.floor(cy);
+      const fx = cx - ix, fy = cy - iy;
+      const i00 = pixel(sw, ix, iy);
+      const i10 = pixel(sw, ix + 1, iy);
+      const i01 = pixel(sw, ix, iy + 1);
+      const i11 = pixel(sw, ix + 1, iy + 1);
+      for (let c = 0; c < 4; c++) {
+        const val =
+          (1 - fx) * (1 - fy) * src[i00 + c] +
+          fx * (1 - fy) * src[i10 + c] +
+          (1 - fx) * fy * src[i01 + c] +
+          fx * fy * src[i11 + c];
+        base[p + c] = c < 3 ? byte(val * gains[c]) : byte(val);
+      }
+    }
+  }
+
+  const tiles = Math.max(1, Math.min(8, Math.floor(Number(tileMirror) || 1)));
+  let tiled = base;
+  let tw = outW;
+  let th = outH * tiles;
+  if (tiles > 1) {
+    tiled = Buffer.alloc(tw * th * 4);
+    for (let k = 0; k < tiles; k++) {
+      const flip = k % 2 === 1;
+      for (let y = 0; y < outH; y++) {
+        const srcY = flip ? outH - 1 - y : y;
+        const srcOff = srcY * outW * 4;
+        const dstOff = (k * outH + y) * outW * 4;
+        base.copy(tiled, dstOff, srcOff, srcOff + outW * 4);
+      }
+    }
+  }
+
+  if (!rotate90) return { data: tiled, width: tw, height: th };
+  const rot = Buffer.alloc(tw * th * 4);
+  for (let y = 0; y < th; y++) {
+    for (let x = 0; x < tw; x++) {
+      const sOff = (y * tw + x) * 4;
+      const rx = y;
+      const ry = tw - 1 - x;
+      const dOff = (ry * th + rx) * 4;
+      rot[dOff] = tiled[sOff];
+      rot[dOff + 1] = tiled[sOff + 1];
+      rot[dOff + 2] = tiled[sOff + 2];
+      rot[dOff + 3] = tiled[sOff + 3];
+    }
+  }
+  return { data: rot, width: th, height: tw };
+}

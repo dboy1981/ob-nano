@@ -47,8 +47,9 @@ export const TOOLS = Object.freeze([
       ffprobe: any('ffprobe path, or null'),
       hwEncoder: any('Encoder that renders will use'),
       userWikiDir: str('Writable user wiki folder'),
+      userPreferences: list('Active user wiki preference summaries [{key, title, summary}]', 'object'),
       roots: any('Only folders allowed, or null'),
-      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync, subtitleFont'),
+      optional: obj('whisper, whisperModel, chrome, tts, faceCheck, lipSync, subtitleFont, jianyingDraftRoot'),
       missingHint: any('How to install FFmpeg, or null')
     }),
     annotations: hints(false, true)
@@ -276,7 +277,7 @@ export const TOOLS = Object.freeze([
         mode: oneOf(['product', '25d', 'html', 'animatic', 'ppt', 'tts', 'score', 'sfx'], 'What to create'),
         out: str('Output file (.mp4/.mov/.webm/.pptx/.html/.json/.wav/.m4a/.mp3), or folder for tts batch'),
         image: str('25d/product source'),
-        product: obj('preset or keys,back,edge,depth,light,thickness,relief,background,color,particles,beam,reflection. See ob-nano://skills/ob-nano-product-cinematography'),
+        product: obj('preset or keys,back,edge,depth,light,thickness,relief,background(path or museum_dark/obsidian/warm_slate),color,particles,beam,reflection,vignette,bottomScrim. See ob-nano://skills/ob-nano-product-cinematography'),
         sound: obj('score/sfx: events[{at,kind,pan,gain,frequency,decay}],room,delay,bed'),
         hwAccel: oneOf(['auto','cpu','none'],'product encoder'),
         audio: str('25d/product audio'),
@@ -293,12 +294,14 @@ export const TOOLS = Object.freeze([
         deckPath: str('ppt: deck.json, shots.json, or .pptx'),
         deck: obj('ppt: inline {title, theme, aspect, slides:[...]}'),
         text: str('tts: text, one sentence per line (max 200)'),
+        srtOut: str('tts: optional .srt path to write per-line timed subtitles'),
+        verifyTranscript: bool('tts: verify pronunciation via local Whisper and flag mismatches'),
         shotsPath: str('tts/ppt: shots.json for batch dubs or storyboard deck'),
         castPath: str('tts/ppt: cast.json for voices or cast sheet'),
         voice: str('tts/ppt: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural'),
         style: oneOf(['suspense', 'guofeng', 'cinematic', 'lofi', 'piano'], 'score: mood (default cinematic)'),
         bpm: num('score: tempo, 50-180 (default 96)'),
-        sfxKind: oneOf(['metal','jade','stone','wood','drum','pluck','heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
+        sfxKind: oneOf(['metal','jade','stone','wood','drum','pluck','guqin','bow','heartbeat', 'whoosh', 'impact', 'chime', 'rain'], 'sfx: sound (default impact)')
       },
       required: ['mode', 'out']
     },

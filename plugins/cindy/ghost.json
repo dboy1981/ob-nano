@@ -609,7 +609,7 @@
           },
           "product": {
             "type": "object",
-            "description": "preset or keys,back,edge,depth,light,thickness,relief,background,color,particles,beam,reflection. See ob-nano://skills/ob-nano-product-cinematography"
+            "description": "preset or keys,back,edge,depth,light,thickness,relief,background(path or museum_dark/obsidian/warm_slate),color,particles,beam,reflection,vignette,bottomScrim. See ob-nano://skills/ob-nano-product-cinematography"
           },
           "sound": {
             "type": "object",
@@ -701,6 +701,14 @@
             "type": "string",
             "description": "tts: text, one sentence per line (max 200)"
           },
+          "srtOut": {
+            "type": "string",
+            "description": "tts: optional .srt path to write per-line timed subtitles"
+          },
+          "verifyTranscript": {
+            "type": "boolean",
+            "description": "tts: verify pronunciation via local Whisper and flag mismatches"
+          },
           "shotsPath": {
             "type": "string",
             "description": "tts/ppt: shots.json for batch dubs or storyboard deck"
@@ -735,6 +743,8 @@
               "wood",
               "drum",
               "pluck",
+              "guqin",
+              "bow",
               "heartbeat",
               "whoosh",
               "impact",

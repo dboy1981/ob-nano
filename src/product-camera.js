@@ -191,8 +191,46 @@ function silhouette(plate) {
   return segments;
 }
 
+export const BACKGROUND_PRESETS = Object.freeze(['museum_dark', 'obsidian', 'warm_slate']);
+
+function fillBackdropSky(sky, W, H, defaultBg, preset, grain) {
+  const palettes = {
+    museum_dark: { base: [5, 7, 8], mid: [12, 20, 19], key: [56, 40, 22], rim: [10, 16, 15] },
+    obsidian: { base: [4, 5, 8], mid: [10, 14, 22], key: [26, 34, 48], rim: [8, 11, 18] },
+    warm_slate: { base: [12, 11, 10], mid: [26, 22, 18], key: [58, 44, 28], rim: [18, 16, 14] }
+  };
+  const pal = preset && palettes[preset];
+  for (let j = 0, k = 0; j < H; j++)
+    for (let i = 0; i < W; i++, k += 3) {
+      const x = i / W,
+        y = j / H;
+      if (pal) {
+        const gMid = Math.exp(-(((x - 0.44) / 0.46) ** 2 + ((y - 0.5) / 0.48) ** 2));
+        const gKey = Math.exp(-(((x - 0.2) / 0.34) ** 2 + ((y - 0.22) / 0.3) ** 2));
+        const gRim = Math.exp(-(((x - 0.78) / 0.3) ** 2 + ((y - 0.68) / 0.36) ** 2));
+        const n = (grain(k + 17) - 0.5) * 3.2;
+        for (let c = 0; c < 3; c++) {
+          sky[k + c] = clamp(pal.base[c] + pal.mid[c] * gMid + pal.key[c] * gKey + pal.rim[c] * gRim + n, 0, 255);
+        }
+      } else {
+        const glow = 0.32 + 0.85 * Math.exp(-((x - 0.38) ** 2 * 3.4 + (y - 0.39) ** 2 * 4.6));
+        for (let c = 0; c < 3; c++) sky[k + c] = clamp(defaultBg[c] * glow, 0, 255);
+      }
+    }
+}
+
 export function productRenderer({ front, back, depth, wall, background, width: W, height: H, options: o }) {
-  const { thickness = 0.035, relief = 0.025, light = 'soft', particles = 0, reflection = 0, beam = 0 } = o;
+  const {
+    thickness = 0.035,
+    relief = 0.025,
+    light = 'soft',
+    particles = 0,
+    reflection = 0,
+    beam = 0,
+    vignette = 0,
+    bottomScrim = 0,
+    backgroundPreset = null
+  } = o;
   const fg = surface(front, depth),
     bg = back ? surface(back) : null;
   const outline = thickness ? silhouette(front) : [];
@@ -207,13 +245,20 @@ export function productRenderer({ front, back, depth, wall, background, width: W
   const sky = Buffer.alloc(W * H * 3);
   const strength = light === 'soft' ? 0.14 : light === 'raking' ? 0.84 : 0.51;
   const grain = (i) => ((((i * 16807) % 2147483647) * 48271) % 2147483647) / 2147483647;
-  for (let j = 0, k = 0; j < H; j++)
-    for (let i = 0; i < W; i++, k += 3) {
-      const x = i / W,
-        y = j / H;
-      const glow = 0.32 + 0.85 * Math.exp(-((x - 0.38) ** 2 * 3.4 + (y - 0.39) ** 2 * 4.6));
-      for (let c = 0; c < 3; c++) sky[k + c] = clamp(defaultBg[c] * glow, 0, 255);
+  fillBackdropSky(sky, W, H, defaultBg, backgroundPreset, grain);
+  const postMask = vignette > 0 || bottomScrim > 0 ? new Float32Array(W * H) : null;
+  if (postMask) {
+    for (let j = 0, idx = 0; j < H; j++) {
+      const yn = j / H;
+      const scrim = bottomScrim > 0 ? 1 - bottomScrim * 0.82 * Math.exp(-(((yn - 0.85) / 0.16) ** 2)) : 1;
+      for (let i = 0; i < W; i++, idx++) {
+        const xn = i / W;
+        const r2 = ((xn - 0.5) * 1.65) ** 2 + ((yn - 0.48) * 1.45) ** 2;
+        const vig = vignette > 0 ? clamp(1 - vignette * 0.48 * r2, 0.25, 1) : 1;
+        postMask[idx] = clamp(vig * scrim, 0.08, 1);
+      }
     }
+  }
   function backdrop(dst, p, time) {
     sky.copy(dst);
     if (background || beam) {
@@ -387,6 +432,16 @@ export function productRenderer({ front, back, depth, wall, background, width: W
           const k = ((bottom + y) * W + x) * 3;
           for (let n = 0; n < 3; n++) dst[k + n] = lerp(dst[k + n], dst[3 * i + n], reflection * (1 - y / size) ** 2);
         }
+    }
+    if (postMask) {
+      for (let idx = 0, k = 0; idx < postMask.length; idx++, k += 3) {
+        const m = postMask[idx];
+        if (m < 0.999) {
+          dst[k] = Math.round(dst[k] * m);
+          dst[k + 1] = Math.round(dst[k + 1] * m);
+          dst[k + 2] = Math.round(dst[k + 2] * m);
+        }
+      }
     }
     return dst;
   };

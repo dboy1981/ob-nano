@@ -12,7 +12,7 @@ import {
 } from './security.js';
 import { readPlate, rgbColor } from './photo.js';
 import { subjectBounds } from './photo-core.js';
-import { cameraPath, cameraAt, productRenderer } from './product-camera.js';
+import { BACKGROUND_PRESETS, cameraPath, cameraAt, productRenderer } from './product-camera.js';
 
 export async function shootProduct(input, out, { width, height }) {
   const { product: o = {}, duration = 3.5, fps = 24 } = input;
@@ -45,12 +45,14 @@ export async function shootProduct(input, out, { width, height }) {
           'light',
           'particles',
           'beam',
-          'reflection'
+          'reflection',
+          'vignette',
+          'bottomScrim'
         ].includes(k)
       ),
     'product 参数无效，请查阅实物摄影 Skill'
   );
-  for (const [key, max] of Object.entries({ thickness: 0.5, relief: 0.2, particles: 500, beam: 1, reflection: 1 })) {
+  for (const [key, max] of Object.entries({ thickness: 0.5, relief: 0.2, particles: 500, beam: 1, reflection: 1, vignette: 1, bottomScrim: 1 })) {
     if (Object.hasOwn(o, key))
       need(
         Number.isFinite(o[key]) && o[key] >= 0 && o[key] <= max && (key !== 'particles' || Number.isInteger(o[key])),
@@ -67,10 +69,11 @@ export async function shootProduct(input, out, { width, height }) {
   need(o.back || !keys.some((k) => Math.abs(k.yaw) > 90), '翻面请提供 product.back 背面照片');
   need(['auto', 'none', 'cpu'].includes(input.hwAccel ?? 'auto'), 'hwAccel 无效');
   const color = rgbColor(o.color ?? '#0e1217');
+  const backgroundPreset = typeof o.background === 'string' && BACKGROUND_PRESETS.includes(o.background) ? o.background : null;
   const source = (p) => resolveSafePath(p, { mustExist: true });
   const [img, back, edge, depth, background, audio] = [
     source(input.image),
-    ...[o.back, o.edge, o.depth, o.background, input.audio].map((p) => (p == null ? null : source(p)))
+    ...[o.back, o.edge, o.depth, backgroundPreset ? null : o.background, input.audio].map((p) => (p == null ? null : source(p)))
   ];
   assertDistinctOutput(out, [img, back, edge, depth, background, audio]);
   const front = await readPlate(img);
@@ -84,9 +87,9 @@ export async function shootProduct(input, out, { width, height }) {
     front,
     back: reverse,
     depth: depth && (await readPlate(depth, front)),
-    wall: edge && (await readPlate(edge)),
+    wall: edge && (await readPlate(edge, null, 16777216, 4)),
     background: background && (await readPlate(background)),
-    options: { ...o, color }
+    options: { ...o, color, backgroundPreset }
   });
   const frames = Math.round(duration * fps),
     res = width + 'x' + height;

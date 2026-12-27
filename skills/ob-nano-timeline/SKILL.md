@@ -57,8 +57,11 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | `maxMB` | Hard cap on the final MP4, decimal MB. Over budget, retry video at a lower bitrate up to three times with the original mixed audio and dimensions. `SIZE_LIMIT` leaves prior output intact. Preview ignores the byte cap. |
 | `maxTruePeakDb` | Check the finished track against this true peak ceiling in dBTP. This is a measurement target, not a limiter setting. |
 | `hwAccel` | `auto` (default), `none`/`cpu` for libx264 |
-| `exportNle` | `fcpxml`, `otio` or `jianying`: also writes an editable project (not for previews). `fcpxml` and `otio` carry only the clips and cut points, no transitions, sound layers or text. `jianying` writes a ready-to-open `<stem>_jianying_draft/` multi-track package (main video, overlays/PiP, dub, SFX, BGM, rich text/花字, subtitles, transitions, `draft_info.json`, `draft_content.json`, `draft_meta_info.json`, `Resources/`, `subtitles.srt`) |
-| `nleCopyMedia` | `true` copies referenced media into `Resources/` with portable draft path placeholders (recommended for macOS Jianying sandbox or sharing); default `false` references local paths |
+| `exportNle` | `fcpxml`, `otio` or `jianying`: also writes an editable project (not for previews). `jianying` writes a ready-to-open `<stem>_jianying_draft/` multi-track package with semantic track names (main video, overlays/PiP, dub/voiceover, SFX, BGM, rich text/花字, native editable subtitles, transitions, `draft_info.json`, `draft_content.json`, `draft_meta_info.json`, `Resources/`, `subtitles.srt`). Keep base clips clean and declare titles in `texts` + captions in `subtitles` so one render delivers both the final MP4 and editable Jianying tracks. |
+| `nleCopyMedia` | `true` copies referenced media into `Resources/` with portable draft path placeholders (recommended for macOS Jianying sandbox or sharing; auto-enabled when `nleInstall` is set); default `false` references local paths |
+| `nleInstall` | For `exportNle: "jianying"`: `true` copies the draft into the detected local Jianying Pro library (macOS modern `~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft` or legacy `~/Movies/JianyingPro Drafts`, Windows `%LOCALAPPDATA%\JianyingPro\User Data\Projects\com.lveditor.draft`, or `OB_JIANYING_DRAFT_DIR`), resolves placeholders, never overwrites existing drafts, and atomically registers `root_meta_info.json`; or pass a custom folder path |
+| `nleCover` | Optional cover image path copied into the Jianying draft as `draft_cover.jpg` |
+| `nleDraftName` | Optional display name when installing into the local Jianying draft library |
 
 ## clips[]
 
@@ -170,6 +173,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `animation` | `fade` (default), `slide_up`, `none`; `fade` sets the seconds (default 0.3) |
 | `size` | Font size in output pixels (default scales with the frame) |
 | `color`, `bg`, `accent`, `font`, `rotate` | Text colour, box colour, accent (lower-third bar, 花字 shadow, tag box), font family, rotation −45–45° |
+| `vertical`, `letterSpacing` | `vertical: true` sets vertical CJK layout (`writing-mode: vertical-rl` and line-per-char in Jianying); `letterSpacing` adds 0–80 px character tracking |
 | `html` | Instead of `text`: your own HTML laid out on the full frame |
 
 - Needs Chrome or Chromium (`ob_env` reports it; set `OB_NANO_CHROME` if it is installed elsewhere). Without it the render still finishes and warns that texts were skipped.
@@ -180,23 +184,27 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 
 | Field | Meaning |
 | --- | --- |
-| `bgm` | `{ "src", "volume": 0.14, "ducking": true, "from": 0, "fadeIn": 0, "fadeOut": 1 }` — loops to length; ducks under dialogue; `from` starts that many seconds into the music (e.g. the first bar of the chorus); fades in/out in seconds (max 10, default 1 s fade-out at the end) |
-| `voiceEnhance` | `true`: high-pass, denoise and gentle compression on dialogue clips |
+| `voiceover` (or `narration`) | Full-film narration file path, `{ "src", "at": 0, "volume": 1, "fadeIn": 0, "fadeOut": 0, "name": "旁白" }`, or array of them — mixed into the dialogue bus so BGM `ducking` responds automatically, used for subtitle VAD/transcript alignment, and exported as a dedicated dub/voiceover track in NLE projects |
+| `bgm` | `{ "src", "volume": 0.14, "ducking": true, "from": 0, "fadeIn": 0, "fadeOut": 1, "name": "配乐" }` — loops to length; ducks under dialogue & voiceover; `from` starts that many seconds into the music; fades in/out in seconds (max 10, default 1 s fade-out at the end) |
+| `bgmTracks` | Optional array of multiple layered music tracks (same fields as `bgm`, plus optional `start`/`end` in output seconds), each exported onto its own named NLE music track |
+| `voiceEnhance` | `true`: high-pass, denoise and gentle compression on dialogue and voiceover |
 | `levelMatch` | `true`: one constant gain per clip (up to +18 dB, never into clipping) brings speech to a common level before the final loudness pass. Only clips with `dialogue` or a cached transcript; ambience is left alone. Off by default: a spread above 8 dB is only reported in `qcWarnings`. Not carried into NLE exports |
 | `loudnorm` | Target LUFS, default −16; `false` to skip |
 | `crossfadeMs` | Micro-fade at every audio cut, default 20 (max 100) |
 | `roomTone` | `quiet_room` or `night_wind` bed under everything |
 
-`sfx` (top level): `[{ "src": "sfx/whoosh.wav", "at": 3.2, "volume": 0.7 }]`, `at` in output seconds.
+`sfx` (top level): `[{ "src": "sfx/whoosh.wav", "at": 3.2, "volume": 0.7, "name": "金属音效" }]`, `at` in output seconds.
 
 ## subtitles
 
 | Field | Meaning |
 | --- | --- |
-| `mode` | `soft_srt` (default, writes .srt), `burn_in`, `ass_karaoke`, `none` |
+| `mode` | `soft_srt` (default, writes .srt), `burn_in`, `ass_karaoke`, `none` (warns if `exportNle: "jianying"` has speech/dialogue) |
 | `source` | `auto` (default: `dialogue`, else transcript), `dialogue`, `transcript` |
-| `fontSize` | Pixels; default scales with the frame |
-| `vadAlign` | Default `true`: `dialogue` follows the detected speech, and a pause of 0.5 s or more at punctuation starts a new cue when the speaker resumes, so no manual split is needed. `false` spreads it evenly |
+| `cues` | Optional explicit `[{ "start", "end", "text" }]` array (e.g. from `ob_synth(mode="tts")` reply) |
+| `srtPath` | Optional existing `.srt` file path to import directly for burn-in and Jianying native subtitle tracks |
+| `fontSize`, `color`, `y`, `marginBottom` | Subtitle size (px), hex `#RRGGBB` colour, vertical position (`y` 0–1 top-to-bottom or `marginBottom` 0–0.9 from bottom — e.g. `y: 0.76` for Douyin safe zone); applied consistently to burn-in and Jianying native subtitles |
+| `vadAlign` | Default `true`: `dialogue` follows the detected speech (clip audio or top-level `voiceover`), and a pause of 0.5 s or more at punctuation starts a new cue when the speaker resumes. `false` spreads it evenly |
 | `avoidEdgePunctuation` | `false` to allow punctuation at line starts |
 
 ## Choosing sentences

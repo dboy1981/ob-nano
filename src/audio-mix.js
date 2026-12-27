@@ -11,7 +11,9 @@ function buildAtempo(speed) {
 }
 
 export async function mixAudioGraph(ctx, outFile) {
-  const { clips, tl, bgmSpec, sfxList, totalDuration } = ctx;
+  const { clips, tl, bgmSpec, bgmList: rawBgmList, voiceoverList: rawVoList, sfxList, totalDuration } = ctx;
+  const bgmList = Array.isArray(rawBgmList) && rawBgmList.length ? rawBgmList : (bgmSpec ? [bgmSpec] : []);
+  const voiceoverList = Array.isArray(rawVoList) ? rawVoList : [];
   const audioOnly = Boolean(ctx.audioEncoder);
   const inputs = [];
   const addInput = (file, extraArgs = []) => {
@@ -65,29 +67,61 @@ export async function mixAudioGraph(ctx, outFile) {
     dialogue = 'adlg';
   }
 
+  // Merge top-level voiceover/narration tracks into the dialogue bus so BGM ducking responds to narration.
+  if (voiceoverList.length) {
+    const voLabels = [`[${dialogue}]`];
+    voiceoverList.forEach((v, i) => {
+      const vIn = addInput(v.absSrc, ['-vn']);
+      const at = Math.max(0, Number(v.at) || 0);
+      const ms = Math.round(at * 1000);
+      const maxDur = Math.max(0.05, totalDuration - at);
+      const fadeIn = Math.min(Number(v.fadeIn) || 0, maxDur / 2);
+      const fadeOut = Math.min(Number(v.fadeOut) || 0, maxDur / 2);
+      const fades = (fadeIn > 0 ? `,afade=t=in:st=0:d=${fadeIn.toFixed(3)}` : '') +
+        (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, maxDur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : '');
+      const delay = ms > 0 ? `,adelay=${ms}|${ms}` : '';
+      parts.push(`[${vIn}:a]aresample=48000,aformat=channel_layouts=stereo${cleanup},volume=${Number(v.volume ?? 1).toFixed(3)}${fades}${delay},apad=whole_dur=${totalDuration.toFixed(3)},atrim=end=${totalDuration.toFixed(3)}[avo${i}]`);
+      voLabels.push(`[avo${i}]`);
+    });
+    parts.push(`${voLabels.join('')}amix=inputs=${voLabels.length}:duration=first:dropout_transition=0:normalize=0[adlg_vo]`);
+    dialogue = 'adlg_vo';
+  }
+
   const mix = [`[${dialogue}]`];
   if (tl.audio?.roomTone && tl.audio.roomTone !== 'none') {
     const amp = tl.audio.roomTone === 'night_wind' ? 0.008 : 0.003;
     parts.push(`anoisesrc=color=brown:a=${amp}:r=48000:d=${totalDuration.toFixed(3)},lowpass=f=900[aroom]`);
     mix.push('[aroom]');
   }
-  if (bgmSpec) {
-    const bIn = addInput(bgmSpec.absSrc, ['-stream_loop', '-1', '-vn']);
-    // from: start point inside the music; fades are clamped to half the programme each.
-    const fadeIn = Math.min(bgmSpec.fadeIn, totalDuration / 2);
-    const fadeOut = Math.min(bgmSpec.fadeOut, totalDuration / 2);
-    const fades = (fadeIn > 0 ? `,afade=t=in:st=0:d=${fadeIn.toFixed(3)}` : '') +
-      (fadeOut > 0 ? `,afade=t=out:st=${(totalDuration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : '');
-    parts.push(`[${bIn}:a]atrim=start=${bgmSpec.from.toFixed(3)}:duration=${totalDuration.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${bgmSpec.volume.toFixed(3)}${fades}[abgm_raw]`);
-    if (bgmSpec.ducking) {
-      parts.push(`[${dialogue}]asplit=2[adlg_keep][adlg_sc]`);
-      mix[0] = '[adlg_keep]';
-      parts.push('[abgm_raw][adlg_sc]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=260[abgm]');
-    } else {
-      parts.push('[abgm_raw]anull[abgm]');
-    }
-    mix.push('[abgm]');
+  const duckedCount = bgmList.filter(b => b.ducking).length;
+  let scIndex = 0;
+  if (duckedCount > 0) {
+    const splitOuts = ['[adlg_keep]', ...Array.from({ length: duckedCount }, (_, k) => `[adlg_sc${k}]`)];
+    parts.push(`[${dialogue}]asplit=${splitOuts.length}${splitOuts.join('')}`);
+    mix[0] = '[adlg_keep]';
   }
+  bgmList.forEach((b, idx) => {
+    const bIn = addInput(b.absSrc, ['-stream_loop', '-1', '-vn']);
+    const startAt = Math.max(0, Math.min(totalDuration, Number(b.start ?? 0)));
+    const endAt = b.end != null ? Math.max(startAt + 0.05, Math.min(totalDuration, Number(b.end))) : totalDuration;
+    const dur = Math.max(0.05, endAt - startAt);
+    // from: start point inside the music; fades are clamped to half the track segment each.
+    const fadeIn = Math.min(Number(b.fadeIn) || 0, dur / 2);
+    const fadeOut = Math.min(Number(b.fadeOut) || 0, dur / 2);
+    const fades = (fadeIn > 0 ? `,afade=t=in:st=0:d=${fadeIn.toFixed(3)}` : '') +
+      (fadeOut > 0 ? `,afade=t=out:st=${(dur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : '');
+    const delayMs = Math.round(startAt * 1000);
+    const delay = delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : '';
+    const rawLabel = `abgm_raw${idx}`;
+    const outLabel = `abgm${idx}`;
+    parts.push(`[${bIn}:a]atrim=start=${(Number(b.from) || 0).toFixed(3)}:duration=${dur.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume=${Number(b.volume ?? 0.14).toFixed(3)}${fades}${delay}[${rawLabel}]`);
+    if (b.ducking) {
+      parts.push(`[${rawLabel}][adlg_sc${scIndex++}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=260[${outLabel}]`);
+    } else {
+      parts.push(`[${rawLabel}]anull[${outLabel}]`);
+    }
+    mix.push(`[${outLabel}]`);
+  });
   sfxList.forEach((s, i) => {
     const sIn = addInput(s.absSrc, ['-vn']);
     const ms = Math.round(s.at * 1000);

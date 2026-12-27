@@ -17,7 +17,7 @@ import { reviewCut } from './cut-review.js';
 import { NanoError, need, resolveSafePath, withBaseDir } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { TOOLS } from './tool-defs.js';
-import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, readMarkdown, runWiki } from './wiki.js';
+import { defaultSystemWikiDir, defaultUserWikiDir, listPreferenceSummaries, recordProductionFromTool, readMarkdown, runWiki } from './wiki.js';
 
 export const PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
@@ -28,7 +28,14 @@ export { TOOLS };
 const DETAILS = ['full', 'summary', 'handoff', 'compact'];
 
 const HANDLERS = {
-  ob_env: () => inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() }),
+  ob_env: () => {
+    const userWiki = defaultUserWikiDir();
+    return inspectEnv({
+      wikiDir: userWiki,
+      systemWikiDir: defaultSystemWikiDir(),
+      userPreferences: listPreferenceSummaries(userWiki)
+    });
+  },
   ob_wiki: args => {
     // Tool-only clients can read the same immutable resource without installing Skills separately.
     if (typeof args.key !== 'string' || !args.key.startsWith('ob-nano://')) return runWiki(args);

@@ -24,9 +24,9 @@ import { deliveryChecks } from './delivery.js';
 import { analyzeFilm, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
-import { exportNle } from './nle-export.js';
+import { exportNle, installJianyingDraft } from './nle-export.js';
 import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
-import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
+import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
 import { normalizePathKey } from './productions.js';
 import { reviewLayout, repeatedRanges } from './visual-review.js';
@@ -38,19 +38,25 @@ function htmlEscape(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function subtitlePngHtml(cueText, { width, height, fontSize, fontName, avoidEdgePunctuation, maxChars }) {
+function subtitlePngHtml(cueText, { width, height, fontSize, fontName, color = null, y = null, marginBottom = null, avoidEdgePunctuation, maxChars }) {
   const cleanFont = String(fontName || '').replace(/[\r\n;{}]+/g, ' ').trim();
   const cssFont = cleanFont ? `${JSON.stringify(cleanFont)},` : '';
+  const safeColor = /^#[0-9a-f]{3,8}$/i.test(String(color || '').trim()) ? String(color).trim() : '#fff';
   const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(cueText, maxChars) : cueText)
     .split(/\r?\n/)
     .map(htmlEscape)
     .join('<br>');
-  const marginBottom = Math.round(height * 0.11);
+  const ratio = Number.isFinite(Number(y)) && y != null
+    ? Math.max(0.02, Math.min(0.95, 1 - Number(y)))
+    : (Number.isFinite(Number(marginBottom)) && marginBottom != null
+      ? Math.max(0.02, Math.min(0.9, Number(marginBottom)))
+      : 0.11);
+  const marginBottomPx = Math.round(height * ratio);
   return `<!doctype html><html><head><meta charset="utf-8"><style>
       html,body{margin:0;padding:0;width:${width}px;height:${height}px;background:transparent;overflow:hidden;}
-      .wrap{position:absolute;left:36px;right:36px;bottom:${marginBottom}px;text-align:center;}
+      .wrap{position:absolute;left:36px;right:36px;bottom:${marginBottomPx}px;text-align:center;}
       .txt{display:inline-block;padding:8px 18px;border-radius:10px;background:rgba(0,0,0,0.42);
-        color:#fff;font:700 ${fontSize}px/1.35 ${cssFont}"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+        color:${safeColor};font:700 ${fontSize}px/1.35 ${cssFont}"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
         text-shadow:0 2px 6px rgba(0,0,0,0.9);}
     </style></head><body><div class="wrap"><span class="txt">${text}</span></div></body></html>`;
 }
@@ -563,10 +569,20 @@ async function mixAudio(ctx, outFile) {
 
 // Name every missing file at once, not one per attempt.
 export function assertAssets(tl, cwd) {
-  const all = list => (Array.isArray(list) ? list : []).map(x => x?.src);
+  const all = list => (Array.isArray(list) ? list : []).map(x => (typeof x === 'string' ? x : x?.src));
+  const voRaw = tl.audio?.voiceover ?? tl.audio?.narration;
+  const voFiles = Array.isArray(voRaw) ? all(voRaw) : (typeof voRaw === 'string' ? [voRaw] : [voRaw?.src]);
+  const bgmRaw = tl.audio?.bgm;
+  const bgmFiles = Array.isArray(bgmRaw) ? all(bgmRaw) : [bgmRaw?.src];
   const files = [
     ...tl.clips.flatMap(c => [c?.src, c?.audio?.mode === 'dub' && c.audio.dubSrc, c?.look?.lut, ...all(c?.overlays)]),
-    tl.look?.lut, tl.audio?.bgm?.src, ...all(tl.sfx)
+    tl.look?.lut,
+    ...voFiles,
+    ...bgmFiles,
+    ...all(tl.audio?.bgmTracks),
+    ...all(tl.sfx),
+    tl.subtitles?.srtPath,
+    tl.output?.nleCover
   ];
   const missing = [...new Set(files)].filter(p => p && typeof p === 'string' && !fs.existsSync(resolveSafePath(p, { cwd })));
   if (missing.length > 1) throw new NanoError('NOT_FOUND', `找不到 ${missing.length} 个文件：${missing.slice(0, 20).join('、')}`, { missing });
@@ -765,15 +781,40 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       needsChoice: true, estimatedDuration: totalDuration, maxSeconds,
       next: '超出时长上限，先用 ob_compile 复查并按句选择，或缩短时间线' };
   }
-  const bgmSpec = tl.audio?.bgm?.src ? {
-    absSrc: resolveRel(tl.audio.bgm.src, true),
-    volume: Math.max(0.01, Math.min(1.0, Number(tl.audio.bgm.volume ?? 0.14))),
-    ducking: tl.audio.bgm.ducking !== false,
-    from: Math.max(0, Number(tl.audio.bgm.from) || 0),
-    fadeIn: Math.max(0, Math.min(10, Number(tl.audio.bgm.fadeIn) || 0)),
-    fadeOut: Math.max(0, Math.min(10, Number(tl.audio.bgm.fadeOut ?? 1) || 0))
+  const normBgm = item => item?.src ? {
+    absSrc: resolveRel(item.src, true),
+    name: item.name ? String(item.name) : null,
+    volume: Math.max(0.01, Math.min(1.5, Number(item.volume ?? 0.14))),
+    ducking: item.ducking !== false,
+    from: Math.max(0, Number(item.from) || 0),
+    start: Math.max(0, Math.min(totalDuration, Number(item.start ?? item.at ?? 0) || 0)),
+    end: item.end != null ? Math.max(0, Math.min(totalDuration, Number(item.end))) : null,
+    fadeIn: Math.max(0, Math.min(10, Number(item.fadeIn) || 0)),
+    fadeOut: Math.max(0, Math.min(10, Number(item.fadeOut ?? 1) || 0))
   } : null;
-  if (bgmSpec) allInputPaths.push(bgmSpec.absSrc);
+
+  const rawBgmItems = [
+    ...(Array.isArray(tl.audio?.bgm) ? tl.audio.bgm : (tl.audio?.bgm ? [tl.audio.bgm] : [])),
+    ...(Array.isArray(tl.audio?.bgmTracks) ? tl.audio.bgmTracks : [])
+  ];
+  const bgmList = rawBgmItems.map(normBgm).filter(Boolean);
+  const bgmSpec = bgmList[0] || null;
+  for (const b of bgmList) allInputPaths.push(b.absSrc);
+
+  const rawVo = tl.audio?.voiceover ?? tl.audio?.narration;
+  const rawVoItems = Array.isArray(rawVo) ? rawVo : (rawVo ? [rawVo] : []);
+  const voiceoverList = rawVoItems
+    .map(item => (typeof item === 'string' ? { src: item } : item))
+    .filter(item => item?.src)
+    .map(item => ({
+      absSrc: resolveRel(item.src, true),
+      name: item.name ? String(item.name) : null,
+      at: Math.max(0, Math.min(totalDuration, Number(item.at ?? item.start ?? 0) || 0)),
+      volume: Math.max(0.05, Math.min(3.0, Number(item.volume ?? 1))),
+      fadeIn: Math.max(0, Math.min(5, Number(item.fadeIn) || 0)),
+      fadeOut: Math.max(0, Math.min(5, Number(item.fadeOut) || 0))
+    }));
+  for (const v of voiceoverList) allInputPaths.push(v.absSrc);
 
   const sfxList = [];
   for (const s of Array.isArray(tl.sfx) ? tl.sfx : []) {
@@ -782,10 +823,14 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     allInputPaths.push(absSfx);
     sfxList.push({
       absSrc: absSfx,
+      name: s.name || s.label || null,
       at: Math.max(0, Math.min(totalDuration, Number(s.at) || 0)),
       volume: Math.max(0.05, Math.min(2.0, Number(s.volume ?? 0.7)))
     });
   }
+
+  const nleCoverAbs = outSpec.nleCover ? resolveRel(outSpec.nleCover, true) : null;
+  if (nleCoverAbs) allInputPaths.push(nleCoverAbs);
 
   const texts = normalizeTexts(tl.texts, totalDuration);
   const visualIssues = visualReview ? reviewLayout(texts) : null;
@@ -800,40 +845,91 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   });
 
 
-  // Subtitle cues (VAD alignment cached per source file).
+  // Subtitle cues (explicit cues / SRT, voiceover transcript/VAD, or per-clip dialogue/VAD).
   const subSpec = tl.subtitles || {};
   const subMode = subSpec.mode || 'soft_srt';
   const maxChars = wide ? 24 : 16;
   const allCues = [];
-  // Subtitle text: written dialogue, else the cached ob_inspect transcript of what is heard.
   const subSource = subSpec.source || 'auto';
   let transcriptClips = 0;
+  let voVadRanges = null;
+  const getVoiceoverSpeech = async () => {
+    if (voVadRanges !== null) return voVadRanges;
+    if (!voiceoverList.length) return (voVadRanges = []);
+    const vo = voiceoverList[0];
+    const info = await probeMedia(vo.absSrc);
+    const dur = info.duration || totalDuration;
+    const raw = await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(vo.absSrc), duration: dur },
+      () => detectSpeechRanges(vo.absSrc, dur));
+    voVadRanges = raw.map(([s, e]) => [s + vo.at, e + vo.at]);
+    return voVadRanges;
+  };
   if (subMode !== 'none') {
-    for (const c of resolvedClips) {
-      // The part of the file that is heard, and where its seconds land in the clip.
-      const length = c.lead + c.clipDuration + c.tail;
-      const heard = c.absDub ? { file: c.absDub, from: 0, to: length, map: t => t - c.lead }
-        : c.hasAudio ? { file: c.absSrc, from: c.trimStart - c.lead * c.speed, to: c.trimEnd + c.tail * c.speed, map: c.map.out } : null;
-      if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
-        const spoken = c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent);
-        const tr = spoken ? readCachedTranscript(heard.file) : null;
-        if (tr) {
-          const words = tr.segments.flatMap(s => s.words || []);
-          const cues = transcriptCues(words, { ...heard, offset: c.timelineStart, maxChars });
-          if (cues.length) transcriptClips++;
-          allCues.push(...cues);
-          continue;
+    if (Array.isArray(subSpec.cues) && subSpec.cues.length) {
+      for (const cue of subSpec.cues) {
+        const text = String(cue?.text || '').trim();
+        const start = Number(cue?.start);
+        const end = Number(cue?.end);
+        if (text && Number.isFinite(start) && Number.isFinite(end) && end > start) {
+          allCues.push({ start: Math.max(0, start), end: Math.min(totalDuration, end), text });
         }
       }
-      if (!c.dialogue) continue;
-      const ranges = subSpec.vadAlign === false || !heard ? []
-        : c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
-          () => detectSpeechRanges(c.absSrc, c.sourceDuration));
-      const speechRanges = ranges
-        .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
-        .filter(([s, e]) => e > s + 0.08);
-      allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, length, c.timelineStart - c.lead, { maxChars }));
+    } else if (subSpec.srtPath) {
+      const absSrt = resolveRel(subSpec.srtPath, true);
+      allInputPaths.push(absSrt);
+      allCues.push(...parseSrt(fs.readFileSync(absSrt, 'utf8')).filter(c => c.start < totalDuration));
+    } else if (voiceoverList.length && (subSource === 'transcript' || !resolvedClips.some(c => c.dialogue))) {
+      for (const vo of voiceoverList) {
+        const tr = readCachedTranscript(vo.absSrc);
+        if (!tr) continue;
+        const words = tr.segments.flatMap(s => s.words || []);
+        const cues = transcriptCues(words, { file: vo.absSrc, from: 0, to: totalDuration - vo.at, map: t => t, offset: vo.at, maxChars });
+        if (cues.length) transcriptClips++;
+        allCues.push(...cues);
+      }
     }
+    if (!allCues.length) {
+      for (const c of resolvedClips) {
+        // The part of the file that is heard, and where its seconds land in the clip.
+        const length = c.lead + c.clipDuration + c.tail;
+        const heard = c.absDub ? { file: c.absDub, from: 0, to: length, map: t => t - c.lead }
+          : c.hasAudio ? { file: c.absSrc, from: c.trimStart - c.lead * c.speed, to: c.trimEnd + c.tail * c.speed, map: c.map.out } : null;
+        if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
+          const spoken = c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent);
+          const tr = spoken ? readCachedTranscript(heard.file) : null;
+          if (tr) {
+            const words = tr.segments.flatMap(s => s.words || []);
+            const cues = transcriptCues(words, { ...heard, offset: c.timelineStart, maxChars });
+            if (cues.length) transcriptClips++;
+            allCues.push(...cues);
+            continue;
+          }
+        }
+        if (!c.dialogue) continue;
+        let speechRanges = [];
+        if (subSpec.vadAlign !== false) {
+          if (heard) {
+            const ranges = c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
+              () => detectSpeechRanges(c.absSrc, c.sourceDuration));
+            speechRanges = ranges
+              .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
+              .filter(([s, e]) => e > s + 0.08);
+          } else if (voiceoverList.length) {
+            const voSpeech = await getVoiceoverSpeech();
+            const winStart = c.timelineStart - c.lead;
+            const winEnd = winStart + length;
+            speechRanges = voSpeech
+              .map(([s, e]) => [Math.max(0, s - winStart), Math.min(length, e - winStart)])
+              .filter(([s, e]) => e > s + 0.08);
+          }
+        }
+        allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, length, c.timelineStart - c.lead, { maxChars }));
+      }
+    }
+  }
+  const hasSpokenAudio = Boolean(voiceoverList.length || resolvedClips.some(c => c.absDub || c.dialogue));
+  if (String(outSpec.exportNle || '').toLowerCase() === 'jianying' && subMode === 'none' && hasSpokenAudio) {
+    warnings.push('exportNle="jianying" 且 subtitles.mode="none"，剪映草稿将不包含独立可编辑字幕轨；如需在剪映逐句修改字幕，请使用 soft_srt 或传入 subtitles.cues / srtPath');
   }
   const pieces = resolvedClips.map((c, i) => ({
     clip: tl.clips[i], absSrc: c.absSrc, a: c.trimStart, b: c.trimEnd, sourceDuration: c.sourceDuration,
@@ -880,11 +976,18 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   if (cutOff.length) warnings.push(cutOffText(cutOff));
   const fontSize = Number(subSpec.fontSize) || (height >= 1600 ? 52 : 42);
   const fontName = String(subSpec.fontName || '').trim() || detectSubtitleFont();
+  const subtitleStyle = {
+    ...(subSpec.color ? { color: String(subSpec.color) } : {}),
+    ...(subSpec.fontSize != null ? { fontSize } : {}),
+    ...(subSpec.y != null ? { y: Number(subSpec.y) } : {}),
+    ...(subSpec.marginBottom != null ? { marginBottom: Number(subSpec.marginBottom) } : {}),
+    ...(subSpec.lineMaxWidth != null ? { lineMaxWidth: Number(subSpec.lineMaxWidth) } : {})
+  };
   const subtitle = {
     mode: subMode,
     burn,
-    assOptions: { width, height, fontSize, fontName, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
-    pngOptions: { width, height, fontSize, fontName, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
+    assOptions: { width, height, fontSize, fontName, color: subSpec.color || null, y: subSpec.y ?? null, marginBottom: subSpec.marginBottom ?? null, karaoke: subMode === 'ass_karaoke', avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars },
+    pngOptions: { width, height, fontSize, fontName, color: subSpec.color || null, y: subSpec.y ?? null, marginBottom: subSpec.marginBottom ?? null, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
   };
 
   // Cache layout: one directory per output file; segment files are named by content hash.
@@ -909,7 +1012,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   const ctx = {
     settings, voiceChain,
-    clips: resolvedClips, tl, bgmSpec, sfxList, totalDuration, width, height, fps, preview,
+    clips: resolvedClips, tl, bgmSpec, bgmList, voiceoverList, sfxList, totalDuration, width, height, fps, preview,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
   };
@@ -987,8 +1090,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.lead, l: c.tail, x: c.dissolveDur })),
       audio: tl.audio || null,
       ...(gains.some(Boolean) ? { gains } : {}),
-      bgm: bgmSpec ? { src: fp(bgmSpec.absSrc), volume: bgmSpec.volume, ducking: bgmSpec.ducking,
-        from: bgmSpec.from, fadeIn: bgmSpec.fadeIn, fadeOut: bgmSpec.fadeOut } : null,
+      bgm: bgmList.map(b => ({ src: fp(b.absSrc), volume: b.volume, ducking: b.ducking,
+        from: b.from, start: b.start, end: b.end, fadeIn: b.fadeIn, fadeOut: b.fadeOut })),
+      voiceover: voiceoverList.map(v => ({ src: fp(v.absSrc), at: v.at, volume: v.volume, fadeIn: v.fadeIn, fadeOut: v.fadeOut })),
       sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
     });
     const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);
@@ -1115,13 +1219,20 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     atomicWriteFile(srtPath, srtText);
   }
   let nlePath = null;
+  let nleInstalledPath = null;
   if (outSpec.exportNle && !preview) {
     const isJianying = String(outSpec.exportNle).toLowerCase() === 'jianying';
     const probeDur = async file => {
       try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
     };
     const nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
-    const nleBgm = bgmSpec?.absSrc ? { ...bgmSpec, duration: await probeDur(bgmSpec.absSrc) } : bgmSpec;
+    const nleVoiceover = voiceoverList.length
+      ? await Promise.all(voiceoverList.map(async v => ({ ...v, duration: await probeDur(v.absSrc) })))
+      : null;
+    const nleBgmTracks = bgmList.length
+      ? await Promise.all(bgmList.map(async b => ({ ...b, duration: await probeDur(b.absSrc) })))
+      : null;
+    const nleBgm = nleBgmTracks?.[0] || null;
     const nleSfx = sfxList.length
       ? await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })))
       : sfxList;
@@ -1139,13 +1250,28 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       height,
       fps,
       totalDuration,
+      voiceover: nleVoiceover,
       bgm: nleBgm,
+      bgmTracks: nleBgmTracks,
       sfx: nleSfx,
       texts: nleTexts,
       cues: subMode !== 'none' ? allCues : [],
+      subtitleStyle: Object.keys(subtitleStyle).length ? subtitleStyle : null,
       srtText,
-      copyMedia: Boolean(outSpec.nleCopyMedia)
+      coverSrc: nleCoverAbs,
+      copyMedia: Boolean(outSpec.nleCopyMedia || outSpec.nleInstall)
     });
+    if (isJianying && nlePath && outSpec.nleInstall) {
+      const targetRoot = typeof outSpec.nleInstall === 'string'
+        ? resolveSafePath(outSpec.nleInstall, { cwd: baseDir })
+        : null;
+      const installed = installJianyingDraft(nlePath, {
+        targetRoot,
+        draftName: outSpec.nleDraftName ? String(outSpec.nleDraftName) : null
+      });
+      if (installed.installed) nleInstalledPath = installed.installedDir;
+      else if (installed.warnings?.length) warnings.push(...installed.warnings);
+    }
   }
 
   // Post-flight verification
@@ -1184,7 +1310,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           mute: c.audioMode === 'mute', dipIn: c.transitionIn?.type === 'dipblack' || c.transitionIn?.type === 'fadeblack'
         })),
         texts,
-        expectsAudio: Boolean(bgmSpec || sfxList.length || resolvedClips.some(c => c.absDub || (c.hasAudio && c.audioMode !== 'mute')))
+        expectsAudio: Boolean(bgmList.length || voiceoverList.length || sfxList.length || resolvedClips.some(c => c.absDub || (c.hasAudio && c.audioMode !== 'mute')))
       });
       qcWarnings.push(...analyzed.warnings);
       filmAlerts = analyzed.alerts;
@@ -1243,6 +1369,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     outputPath: outPath,
     srtPath,
     nlePath,
+    ...(nleInstalledPath ? { nleInstalledPath } : {}),
     ...(verifySheet ? { verifySheet } : {}),
     ...(visualReview && { visualIssues }),
     duration: Number((finalInfo.duration || 0).toFixed(3)),

@@ -9,9 +9,11 @@ import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg,
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
-import { NanoError, assertDistinctOutput, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { LAST_BREATH, measureDub } from './sound.js';
+import { formatSrt } from './subtitles.js';
 import { fileNameOf, loadShots } from './takes.js';
+import { transcribeMedia } from './transcribe.js';
 
 export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
   const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
@@ -78,13 +80,45 @@ function buildScoreExpr(style, dur, bpm = 96) {
     piano: [261.63, 329.63, 392, 523.25]
   };
   const notes = chords[style] || chords.cinematic;
-  const expr = [
-    `0.24*sin(2*PI*${notes[0]}*t)*(0.6+0.4*sin(2*PI*t/${(beat * 4).toFixed(3)}))`,
-    `0.18*sin(2*PI*${notes[1]}*t)*exp(-1.5*mod(t,${(beat * 2).toFixed(3)}))`,
-    `0.14*sin(2*PI*${notes[2]}*t)*exp(-2.2*mod(t+${beat.toFixed(3)},${(beat * 2).toFixed(3)}))`,
+  const sub = (notes[0] / 2).toFixed(2);
+  const terms = [
+    `0.22*sin(2*PI*${notes[0]}*t)*(0.6+0.4*sin(2*PI*t/${(beat * 4).toFixed(3)}))`,
+    `0.16*sin(2*PI*${notes[1]}*t)*exp(-1.5*mod(t,${(beat * 2).toFixed(3)}))`,
+    `0.13*sin(2*PI*${notes[2]}*t)*exp(-2.2*mod(t+${beat.toFixed(3)},${(beat * 2).toFixed(3)}))`,
     `0.10*sin(2*PI*${notes[3]}*t)*(0.5+0.5*cos(2*PI*t/${(beat * 8).toFixed(3)}))`
-  ].join('+');
+  ];
+  if (style === 'guofeng' || style === 'cinematic' || style === 'suspense') {
+    // Low bowed drone + gentle fifth overtone gives documentary warmth without external samples.
+    terms.push(
+      `0.16*sin(2*PI*${sub}*t+0.07*sin(2*PI*4.6*t))*(0.55+0.45*sin(2*PI*t/${(beat * 12).toFixed(3)}))`,
+      `0.07*sin(2*PI*${(notes[0] * 1.5).toFixed(2)}*t+0.05*sin(2*PI*4.8*t))*(0.5+0.5*sin(2*PI*t/${(beat * 10).toFixed(3)}))`
+    );
+  }
+  const expr = terms.join('+');
   return `aevalsrc='${expr}':s=48000:d=${d},lowpass=f=2400,afade=t=in:st=0:d=0.6,afade=t=out:st=${Math.max(0, d - 1.0).toFixed(2)}:d=1.0`;
+}
+
+function normalizeVerifyText(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function charEditDistance(a, b) {
+  const xs = [...a];
+  const ys = [...b];
+  if (!xs.length) return ys.length;
+  if (!ys.length) return xs.length;
+  let prev = Array.from({ length: ys.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= xs.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= ys.length; j++) {
+      const cost = xs[i - 1] === ys[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = cur;
+  }
+  return prev[ys.length];
 }
 
 const TTS_PAUSE = 0.3;
@@ -844,10 +878,47 @@ export async function synthesizeLocal(input = {}) {
       });
       commitTempOutput(tmp, out);
       const outInfo = await probeMedia(out);
+      const duration = Number((outInfo.duration || 0).toFixed(3));
+      const cues = segments && segments.length === lines.length
+        ? segments.map(([a, b], idx) => ({ start: Number(a.toFixed(3)), end: Number(b.toFixed(3)), text: lines[idx] }))
+        : (lines.length === 1 && duration > 0 ? [{ start: 0, end: duration, text: lines[0] }] : []);
+      let srtOut = null;
+      if (input.srtOut && cues.length) {
+        srtOut = resolveSafePath(input.srtOut);
+        assertDistinctOutput(srtOut, [out]);
+        atomicWriteFile(srtOut, formatSrt(cues));
+      }
+      let transcriptCheck = null;
+      const warnings = [];
+      if (input.verifyTranscript === true) {
+        try {
+          const tr = await transcribeMedia(out, { duration });
+          const heard = (tr?.segments || []).map(s => s.text || '').join('').trim();
+          const expectedNorm = normalizeVerifyText(lines.join(''));
+          const heardNorm = normalizeVerifyText(heard);
+          const dist = charEditDistance(expectedNorm, heardNorm);
+          const diffRatio = expectedNorm.length ? Number((dist / expectedNorm.length).toFixed(3)) : 0;
+          transcriptCheck = {
+            ok: diffRatio <= 0.15,
+            heard,
+            diffRatio,
+            mismatchChars: dist
+          };
+          if (!transcriptCheck.ok) {
+            warnings.push(`语音回读与原稿差异较大（约 ${(diffRatio * 100).toFixed(0)}%），请检查多音字或生僻词读音`);
+          }
+        } catch (err) {
+          warnings.push(`未执行语音回读校验：${err.message}`);
+        }
+      }
       return {
         mode: 'tts', out, engine, ...(voice ? { voice } : {}),
-        duration: Number((outInfo.duration || 0).toFixed(3)),
-        ...(segments && lines.length > 1 ? { segments: segments.map(([a, b]) => [Number(a.toFixed(3)), Number(b.toFixed(3))]) } : {})
+        duration,
+        ...(segments && lines.length > 1 ? { segments: segments.map(([a, b]) => [Number(a.toFixed(3)), Number(b.toFixed(3))]) } : {}),
+        ...(cues.length ? { cues } : {}),
+        ...(srtOut ? { srtOut } : {}),
+        ...(transcriptCheck ? { transcriptCheck } : {}),
+        ...(warnings.length ? { warnings } : {})
       };
     } catch (err) {
       try { removeSafe(tmp); } catch {}

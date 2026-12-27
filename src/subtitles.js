@@ -343,6 +343,40 @@ export function formatSrt(cues, { avoidEdgePunctuation = true, maxChars = 16 } =
   }).join('\n');
 }
 
+function parseSrtTimestamp(raw) {
+  const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const [, h, min, sec, ms] = m;
+  return Number(h) * 3600 + Number(min) * 60 + Number(sec) + Number(ms.padEnd(3, '0')) / 1000;
+}
+
+export function parseSrt(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const blocks = text.split(/\r?\n\s*\r?\n/);
+  const cues = [];
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    const timeIdx = lines.findIndex(l => l.includes('-->'));
+    if (timeIdx < 0) continue;
+    const [rawStart, rawEnd] = lines[timeIdx].split('-->').map(s => s.trim().split(/\s+/)[0]);
+    const start = parseSrtTimestamp(rawStart);
+    const end = parseSrtTimestamp(rawEnd);
+    const body = lines.slice(timeIdx + 1).join('\n').trim();
+    if (start != null && end != null && end > start && body) {
+      cues.push({ start: Number(start.toFixed(3)), end: Number(end.toFixed(3)), text: body });
+    }
+  }
+  return cues;
+}
+
+function cssHexToAssColor(color) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(color || '').trim());
+  if (!m) return '&H00FFFFFF';
+  const hex = m[1].toUpperCase();
+  return `&H00${hex.slice(4, 6)}${hex.slice(2, 4)}${hex.slice(0, 2)}`;
+}
+
 function fmtAssTime(sec) {
   const cs = Math.max(0, Math.round(sec * 100));
   const h = Math.floor(cs / 360000);
@@ -357,12 +391,21 @@ export function formatAss(cues, {
   height = 1920,
   fontSize = 46,
   fontName = detectSubtitleFont(),
+  color = null,
+  y = null,
+  marginBottom = null,
   karaoke = false,
   avoidEdgePunctuation = true,
   maxChars = 16
 } = {}) {
   const safeFont = String(fontName || '').replace(/[\r\n,]+/g, ' ').trim() || detectSubtitleFont();
-  const marginV = Math.round(height * 0.12);
+  const ratio = Number.isFinite(Number(y)) && y != null
+    ? Math.max(0.02, Math.min(0.95, 1 - Number(y)))
+    : (Number.isFinite(Number(marginBottom)) && marginBottom != null
+      ? Math.max(0.02, Math.min(0.9, Number(marginBottom)))
+      : 0.12);
+  const marginV = Math.round(height * ratio);
+  const primary = color ? cssHexToAssColor(color) : '&H00FFFFFF';
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -372,7 +415,7 @@ export function formatAss(cues, {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${safeFont},${fontSize},&H00FFFFFF,&H0000E5FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${marginV},1`,
+    `Style: Default,${safeFont},${fontSize},${primary},&H0000E5FF,&H00121212,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,40,40,${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'

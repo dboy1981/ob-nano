@@ -14,7 +14,8 @@ updated: 2026-12-25
 
 ## Voiceover
 - Engines: Kokoro (offline, `zf_xiaobei` / `zm_yunxi` / `af_heart`) > edge-tts (online, `zh-CN-YunxiNeural`) > macOS `say`. The voice name picks the engine.
-- Write one sentence per line. The reply's `segments` give `[start, end]` per line for subtitles and shot lengths.
+- Write one sentence per line. Pass `srtOut` to write a timed `.srt` alongside the audio (and use `cues` or `subtitles.srtPath` directly in `timeline.json`). Put full-film narration in `timeline.audio.voiceover` (not `sfx`) so BGM ducking, subtitle alignment and NLE dub tracks work automatically.
+- For Chinese scripts with polyphonic words (多音字), pass `verifyTranscript: true` to cross-check pronunciation via local Whisper and rewrite ambiguous phrases when flagged.
 - A dub is cut off where its clip ends. `audio.lCutSec` carries it on over the next clips; `ob_render(dryRun=true)` names dubs that would be cut off and suggests the value.
 - Storyboards: `ob_synth(mode="tts", shotsPath, castPath, out="dubs")` writes one file per shot and names lines longer than their shot. `{op:"from_shots", shotsPath, dubs:"dubs"}` puts every voice on its shot.
 - See the `ob-nano-playbooks` skill for full montage, promo and voiceover recipes.
