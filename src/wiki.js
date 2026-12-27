@@ -293,6 +293,21 @@ function extractSection(markdown, headingQuery) {
   return out.length ? out.join('\n').trim() : null;
 }
 
+export function readMarkdown(body, key, input) {
+  let content = body;
+  if (input.section) {
+    const extracted = extractSection(content, input.section);
+    if (!extracted) {
+      throw new NanoError('NOT_FOUND', `页面 ${key} 中找不到章节：${input.section}`, { key, section: input.section });
+    }
+    content = extracted;
+  }
+  const maxChars = Math.max(200, Math.min(32000, Number(input.maxChars) || 4000));
+  const truncated = content.length > maxChars;
+  if (truncated) content = content.slice(0, maxChars) + '\n... [truncated]';
+  return { truncated, body: content };
+}
+
 function compileMatcher(query, useRegex) {
   const q = String(query || '').trim();
   if (!q) return { mode: 'all', terms: [] };
@@ -445,17 +460,6 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     const page = loadMergedPages().find(p => p.key === key);
     if (!page) throw new NanoError('NOT_FOUND', `Wiki 中找不到页面：${key}`, { key });
 
-    let content = page.body.trim();
-    if (input.section) {
-      const extracted = extractSection(content, input.section);
-      if (!extracted) {
-        throw new NanoError('NOT_FOUND', `页面 ${key} 中找不到章节：${input.section}`, { key, section: input.section });
-      }
-      content = extracted;
-    }
-    const maxChars = Math.max(200, Math.min(32000, Number(input.maxChars) || 4000));
-    const truncated = content.length > maxChars;
-    if (truncated) content = content.slice(0, maxChars) + '\n... [truncated]';
     return {
       action: 'read',
       key: page.key,
@@ -468,8 +472,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       summary: page.summary,
       updated: page.updated,
       links: page.links,
-      truncated,
-      body: content
+      ...readMarkdown(page.body.trim(), key, input)
     };
   }
 

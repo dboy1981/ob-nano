@@ -5,6 +5,7 @@ description: On-demand prompt craft guidelines for AI video generation models (S
 
 # OB-Nano Prompt Craft Quick Reference
 
+- **Narrated explainers and presenters**: use `ob-nano://skills/ob-nano-visual-director` first. Derive the shot from the claim and evidence. Reserve a clear region for annotations and keep text, data and UI in editable layers.
 - **First-Frame vs Video Split**: Keep `visual` strictly static (subject placement, foreground/midground/background depth, lighting, gaze headroom). Put kinetic motion and beats into `action`; without it the motion text also lands in the first-frame prompt (`ob_compile` warns `MISSING_ACTION`).
 - **Physics Over Literature**: Rewrite abstract literary moves ("凌空一剑") into clear body-silhouette mechanics ("steps forward, pivots hips, slashes diagonally from upper-right to lower-left, coat hem whips back").
 - **Complex Moves**: When blocking or camera path decides the shot (fights, chases, orbits), make a 3D clay previs first and use it as a blocking and camera reference, not a gait reference: `ob-nano-playbooks` recipe 11.

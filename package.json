@@ -29,6 +29,7 @@
     "./sentence-edit": "./src/sentence-edit.js",
     "./framing": "./src/framing.js",
     "./delivery": "./src/delivery.js",
+    "./visual-review": "./src/visual-review.js",
     "./stillness": "./src/stillness.js",
     "./html-motion": "./src/html-motion.js",
     "./pptx": "./src/pptx.js"

@@ -48,6 +48,8 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | `resolution` | `1080p` (default), `720p`, `540p` (short side) |
 | `fps` | 12–60, default 24 |
 | `fit` | Default framing for every clip: `contain`, `cover`, `blur` (see Framing) |
+| `visualReview` | Set to `true` for timed visual review hints. Off by default. See Visual review below. |
+| `verifySheet` | `true` makes a JPEG when there are alerts, or give a separate output image path. Technical alerts take priority in the first 12 tiles. |
 | `maxSeconds` | Positive limit in seconds. When the planned duration exceeds it, a final render returns `phase:"review"`, `needsChoice:true` without writing the video. Dry run warns. Check the measured duration too. |
 | `maxMB` | Hard cap on the final MP4, decimal MB. Over budget, retry video at a lower bitrate up to three times with the original mixed audio and dimensions. `SIZE_LIMIT` leaves prior output intact. Preview ignores the byte cap. |
 | `maxTruePeakDb` | Check the finished track against this true peak ceiling in dBTP. This is a measurement target, not a limiter setting. |
@@ -71,7 +73,7 @@ Select audio by `output.path` ending in .mp3, .wav, .flac, .m4a or .aac. For a s
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
 | `dialogue` | Subtitle text for this clip; without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
 | `audio` | `{ "mode": "original" \| "dub" \| "mute", "dubSrc", "jCutSec", "lCutSec", "levelMatch" }` — `levelMatch: false` keeps this clip out of level matching (a whisper, a shout). `jCutSec` starts the sound that many seconds before the picture, `lCutSec` lets it run on over the next clips. The take's own sound stays in step with the picture, so it can only give what lies outside `trim`. A `dub` starts with its clip and is cut off where the clip ends, unless `lCutSec` carries it on |
-| `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred). Images stay up from `start` to `end`; a video overlay plays from its first frame at `start` and ends when it runs out |
+| `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred). Images stay up from `start` to `end`; a video overlay plays from its first frame at `start` and ends when it runs out. Optional `widthRatio` (number >0 to 1) scales either kind proportionally to that fraction of canvas width, rounded to even pixels. Omit for native size. Use `x:"W*0.94-w",y:"H*0.12"` to anchor against the scaled size. Tall overlays can extend beyond the frame. Check preview. |
 
 ## Transitions
 
@@ -91,6 +93,13 @@ Use transitions sparingly: hard cuts for dialogue, `dissolve` for time passing, 
 For `cover`, specify `focus:{"x":0.25,"y":0.5}` to centre the original quarter-width point as closely as the edges allow. Both coordinates are 0–1. For a moving subject, use up to 64 points such as `[{"at":0,"x":0.2,"y":0.5},{"at":3,"x":0.7,"y":0.5}]`. Times are increasing clip-local output seconds. The frame holds outside the points and interpolates between them. Recheck after trimming or retiming.
 
 For one continuous talking-head shot use `focus:"auto"` without motion. The optional local YuNet/SFace setup samples up to 64 images per clip. Ambiguous, missing or oversized faces cause a full-picture blur fit and warning. `framing` reports the fit, sample count and missed clip seconds. Sampling cannot certify every frame or tell who is speaking. Split at scene changes and check a preview.
+
+## Visual review
+
+For designed speech videos follow `ob-nano://skills/ob-nano-visual-director`. Enable `output.visualReview:true` on video timelines. Full `ob_render` replies include `visualIssues` with output seconds and 1-based layer or clip numbers. Summary returns a count. Read rows with `ob_compile({reportPath,section:"visualIssues",limit:12})`. These are review cues. They do not change edits, delivery checks or the speech score.
+
+- Dry run, preview and final check the plan. `REUSED_RANGE` repeats a source and exact trim even if the grade or overlays differ. `TEXT_ANCHOR` flags simultaneous text layers sharing an anchor. `TEXT_STACK` calls attention to three or more simultaneous layers. Only the first three active layers are listed. `TEXT_LOAD` means more than three lines, over 32 units, or over eight units per second with an eight-unit allowance for short labels. Non-whitespace ASCII counts half, other code points one. These estimates exclude HTML content, subtitles and text baked into footage. Verify actual spacing by eye.
+- Preview and final also sample the existing film scan twice per second. `LOW_CHANGE` marks at least six seconds within six mean absolute luma levels of the anchor on a 64×64 grid. Colour-only changes and quick events may be missed. Check whether the hold is purposeful. `UNMEASURED` means the film scan was unavailable. `verifySheet` adds HOLD, REUSE or TEXT tiles when there is room.
 
 ## Delivery checks
 

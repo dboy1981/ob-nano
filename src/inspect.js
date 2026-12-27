@@ -7,6 +7,7 @@ import { mapConcurrent, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
 import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
+import { createVisualReader } from './visual-review.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, need, resolveSafePath } from './security.js';
@@ -93,10 +94,11 @@ export function lumaChanges(samples) {
 // Damage that the decoder paints over: FFmpeg shows smeared blocks and, depending on its version, still reports success.
 const DAMAGED = /error while decoding MB|Invalid NAL unit size|concealing \d+ DC/;
 
-export async function measureVideoSignals(file, info, { film = false, timeoutMs = 90_000 } = {}) {
+export async function measureVideoSignals(file, info, { film = false, visualReview = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
-  const grid = createStillReader({ fps });
+  const visual = visualReview ? createVisualReader() : null;
+  const grid = createStillReader({ fps, onFrame: visual?.push });
   const vf = [
     ...(film ? ['scale=480:-2:flags=fast_bilinear'] : []),
     'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
@@ -144,6 +146,7 @@ export async function measureVideoSignals(file, info, { film = false, timeoutMs 
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
     freezeIntervals: still,
+    ...(visual && { visualIssues: visual.finish(dur) }),
     silenceIntervals: pauses,
     soundGaps: gaps,
     lufs,

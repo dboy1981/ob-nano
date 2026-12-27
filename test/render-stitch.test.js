@@ -1,6 +1,6 @@
 // Regression: hard cuts mixed with overlapping transitions in one render window, and still-image overlays.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,7 +66,8 @@ function callOverStdio(name, args) {
     const send = m => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
     send({ id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
     send({ method: 'notifications/initialized', params: {} });
-    send({ id: 2, method: 'tools/call', params: { name, arguments: args } });
+    send(name === 'resources/read' ? { id: 2, method: name, params: args }
+      : { id: 2, method: 'tools/call', params: { name, arguments: args } });
   });
 }
 
@@ -334,7 +335,6 @@ test('stdio MCP: numbered speech edit rejects changed words, respects locks and 
 });
 
 test('stdio MCP and CLI: time strip follows source seconds, ambiguous auto framing preserves the picture', async t => {
-  const { spawnSync } = await import('node:child_process');
   const dir = workspace(t);
   const src = path.join(dir, 'red blue.mp4');
   await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i',
@@ -398,4 +398,84 @@ test('stdio MCP: flashes and tones agree across mixed-rate cuts and reveal a two
   }
   assert.ok((await offsets(0)).every(frames => frames === 0));
   assert.deepEqual(await offsets(83), [2, 2]);
+});
+
+test('视觉导演 Skill 的分镜与插镜实例通过标准 MCP，预览和正片等比，缩放使缓存失效', async t => {
+  const dir = workspace(t);
+  const uri = 'ob-nano://skills/ob-nano-visual-director';
+  const resource = await callOverStdio('resources/read', { uri });
+  const text = resource.contents[0].text;
+  const [board, timeline] = [...text.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map(m => JSON.parse(m[1]));
+  assert.ok((await callOverStdio('ob_compile', board)).structuredContent.ok);
+  const timelinePath = path.join(dir, 'timeline.json');
+  const save = () => fs.writeFileSync(timelinePath, JSON.stringify(timeline));
+  const render = async args => {
+    save();
+    const reply = await callOverStdio('ob_render', { timelinePath, finish: true, ...args });
+    assert.ok(!reply.isError, JSON.stringify(reply));
+    return reply.structuredContent;
+  };
+  const clip = timeline.clips[0];
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=180x320:r=24:d=8',
+    '-f', 'lavfi', '-i', 'sine=f=440:d=8', '-c:v', 'libx264', '-c:a', 'aac', path.join(dir, clip.src)]);
+  const ov = clip.overlays[0];
+  await solid(path.join(dir, ov.src), 'red', 3);
+  const before = fs.readFileSync(path.join(dir, ov.src));
+  timeline.output.hwAccel = 'none';
+  const preview = await render({ preview: true });
+  assert.ok(preview.verified);
+  assert.ok(isBlue(await rgbAt(preview.outputPath, 1, 300, 132)));
+  assert.ok(isRed(await rgbAt(preview.outputPath, 3, 300, 132)));
+  assert.ok(isBlue(await rgbAt(preview.outputPath, 3, 235, 132)));
+  timeline.output.exportNle = 'jianying';
+  const film = await render({});
+  assert.ok(isRed(await rgbAt(film.outputPath, 3, 600, 264)));
+  assert.ok(isBlue(await rgbAt(film.outputPath, 3, 470, 264)));
+  assert.ok(isBlue(await rgbAt(film.outputPath, 6, 600, 264)));
+  const draft = JSON.parse(fs.readFileSync(path.join(film.nlePath, 'draft_content.json'), 'utf8'));
+  const pip = draft.tracks.filter(tr => tr.type === 'video')[1].segments[0];
+  assert.ok(Math.abs(pip.clip.scale.x - 0.46) < 0.002);
+  assert.ok(Math.abs(pip.clip.transform.x - 0.42) < 0.002);
+  ov.widthRatio = 0.2;
+  const smaller = await render({ preview: true });
+  assert.ok(isBlue(await rgbAt(smaller.outputPath, 3, 300, 132)));
+  assert.ok(smaller.visualIssues.some(i => i.code === 'LOW_CHANGE'));
+  assert.ok(smaller.verifySheet);
+  const badge = path.join(dir, '证据.png');
+  await image(badge, 'lime');
+  ov.src = path.basename(badge);
+  ov.widthRatio = 0.46;
+  const still = await render({ preview: true });
+  assert.ok(isGreen(await rgbAt(still.outputPath, 3, 300, 132)));
+  ov.widthRatio = 1.01;
+  save();
+  assert.ok((await callOverStdio('ob_render', { timelinePath, dryRun: true })).isError);
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'proof.mp4')), before);
+});
+
+test('视觉提示按需开启，MCP、CLI、分页报告和 compact 等价', async t => {
+  const dir = workspace(t);
+  const timelinePath = path.join(dir, 'timeline.json');
+  await solid(path.join(dir, '底色.mp4'), 'blue', 1);
+  const timeline = { output: { path: 'out.mp4' }, clips: [{ src: '底色.mp4' }, { src: '底色.mp4' }],
+    texts: [{ text: '标题' }, { text: '同位置的文字多得来不及读', end: 1 }] };
+  const args = { timelinePath, dryRun: true };
+  const check = async detail => (await callOverStdio('ob_render', { ...args, detail })).structuredContent;
+  fs.writeFileSync(timelinePath, JSON.stringify(timeline));
+  assert.equal((await check('full')).visualIssues, undefined);
+  timeline.output.visualReview = true;
+  fs.writeFileSync(timelinePath, JSON.stringify(timeline));
+  const full = await check('full');
+  assert.deepEqual(full.visualIssues.map(i => i.code), ['TEXT_LOAD', 'TEXT_ANCHOR', 'REUSED_RANGE']);
+  const summary = await check('summary');
+  assert.equal(summary.visualIssues, 3);
+  const page = await callOverStdio('ob_compile', { reportPath: summary.reportPath, section: 'visualIssues', limit: 5 });
+  assert.deepEqual(page.structuredContent.items, full.visualIssues);
+  const compact = await check('compact');
+  assert.ok(Buffer.byteLength(JSON.stringify(compact)) <= 4096);
+  assert.deepEqual(compact.visualIssues, full.visualIssues);
+  const cli = spawnSync(process.execPath, [BIN, 'call', 'ob_render', '-'], { encoding: 'utf8', input: JSON.stringify(args) });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.deepEqual(JSON.parse(cli.stdout).visualIssues, full.visualIssues);
+  assert.ok(!fs.existsSync(path.join(dir, 'out.mp4')));
 });

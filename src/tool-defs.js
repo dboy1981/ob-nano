@@ -56,7 +56,7 @@ export const TOOLS = Object.freeze([
     name: 'ob_wiki',
     title: 'Search and edit local notes',
     description: 'Search, read and edit local Markdown notes (preferences, config, productions, skills, entities). ' +
-      'Use productions to list/find recorded or local projects across sessions (compile/render log automatically); use index/search for notes and write to save lasting ones. ' +
+      'productions lists local projects across sessions. index/search finds notes. ' +
       'read/write/forget need category + slug (read also accepts key); write needs body (mode=append keeps existing text), forget deletes permanently. ' +
       'Reads merge project > user > read-only system. Secret-like text is blocked.',
     inputSchema: {
@@ -66,7 +66,7 @@ export const TOOLS = Object.freeze([
         action: oneOf(['index', 'search', 'read', 'write', 'forget', 'lint', 'productions'], 'index lists pages; productions lists projects; lint checks links & rebuilds INDEX.md'),
         category: oneOf([...WIKI_CATEGORIES], 'Page category; a filter for index and search'),
         slug: str('Page name: lowercase letters, digits, - or _ (max 64)'),
-        key: str('For read: "category/slug" instead of both fields'),
+        key: str('Read category/slug or ob-nano://skills/<name>'),
         query: str('Search words (any may match), or a pattern when regex=true; empty lists all'),
         regex: bool('Treat query as a case-insensitive regular expression'),
         tags: list('Tags to store, or tags a search result must all have', 'string'),
@@ -324,9 +324,9 @@ export const TOOLS = Object.freeze([
     title: 'Edit and render timeline',
     description: 'Edit or render video or audio (.mp3/.wav/.flac/.m4a/.aac). Pass timelinePath or timeline, then:\n' +
       '- ops: edit without rendering (preview and dryRun are ignored). The batch is all-or-nothing and saved to timelinePath; undo reverts it. ops=[] only reads the clips and rev; from_shots builds a first cut from a storyboard. Never repeat an edit that succeeded.\n' +
-      '- dryRun=true: list faults before rendering (bars, dead edges, missing voice, open QC) and suggestedOps. preview=true: quick 540p draft beside the final file. Neither: final render, replacing output.path.\n' +
+      '- dryRun=true: check faults and suggestedOps. preview=true: 540p draft. Neither: replace output.path.\n' +
       'If a render returns pending=true, call again with the same arguments until done=true; finished segments are reused. phase=review: see blocked checks or needsChoice (maxSeconds). ' +
-      'To find what to edit, review the cut with ob_compile; repair single clips with ob_fix. Source clips are never changed. ' +
+      'Explainers: ob_wiki read key=ob-nano://skills/ob-nano-visual-director maxChars=16000. Sources stay intact. ' +
       'Timeline fields and ops: resource ob-nano://skills/ob-nano-timeline.',
     inputSchema: {
       type: 'object',
@@ -354,6 +354,7 @@ export const TOOLS = Object.freeze([
       nlePath: any('Exported editor project, or null'),
       duration: num('Length in seconds'),
       delivery: obj('Final spec result, failed and unmeasured fields; page deliveryChecks'),
+      visualIssues: any('output.visualReview: timed layout and low-change hints; summary count'),
       qcWarnings: any('Problems in the finished video, and takes used with open QC findings; a count in summary'),
       blockedClip: int('Pipeline: first blocked clip, from 1'),
       checks: any('Pipeline: result per clip; blocked says why'),

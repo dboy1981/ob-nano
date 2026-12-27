@@ -161,16 +161,20 @@ function evalSimpleExpr(expr, vars) {
 
 // Convert overlay position/size to Jianying clip transform (center=0,0; range [-1,1]; +y is up).
 function overlayClipSettings(ov, canvasW, canvasH) {
-  const ovW = Number(ov.width) > 0 ? Number(ov.width) : canvasW;
-  const ovH = Number(ov.height) > 0 ? Number(ov.height) : canvasH;
+  const srcW = Number(ov.width) > 0 ? Number(ov.width) : canvasW;
+  const srcH = Number(ov.height) > 0 ? Number(ov.height) : canvasH;
+  const ovW = ov.displayWidth || srcW;
+  const ovH = ov.displayWidth ? Math.max(2, 2 * Math.round(ovW * srcH / srcW / 2)) : srcH;
+  // The editor first fits the source to its canvas. Keep native material dimensions.
+  const fitScale = ov.displayWidth ? ovW / Math.min(canvasW, canvasH * srcW / srcH) : 1;
   const px = evalSimpleExpr(ov.x, { W: canvasW, H: canvasH, w: ovW, h: ovH });
   const py = evalSimpleExpr(ov.y, { W: canvasW, H: canvasH, w: ovW, h: ovH });
   const cx = px == null ? canvasW / 2 : px + ovW / 2;
   const cy = py == null ? canvasH / 2 : py + ovH / 2;
   const tx = Number(((cx - canvasW / 2) / (canvasW / 2)).toFixed(4));
   const ty = Number(((canvasH / 2 - cy) / (canvasH / 2)).toFixed(4));
-  const scaleX = Number(ov.scaleX ?? ov.scale ?? 1);
-  const scaleY = Number(ov.scaleY ?? ov.scale ?? 1);
+  const scaleX = Number(ov.scaleX ?? ov.scale ?? fitScale);
+  const scaleY = Number(ov.scaleY ?? ov.scale ?? fitScale);
   const alpha = ov.alpha == null ? 1 : Math.max(0, Math.min(1, Number(ov.alpha)));
   const rotation = Number(ov.rotation ?? 0) || 0;
   return {
@@ -808,7 +812,7 @@ export function buildJianyingDraft({
           sourceRange: { start: 0, duration: ovDurUs },
           targetRange: { start: ovStartUs, duration: ovDurUs },
           speed: 1,
-          volume: ov.hasAudio ? 1 : 0,
+          volume: ov.hasAudio && !ov.displayWidth ? 1 : 0,
           clip: overlayClipSettings(ov, width, height),
           extraRefs: [addSpeed(1), addCanvas('contain'), addSoundChannel(), addVocalSep()],
           renderIndex

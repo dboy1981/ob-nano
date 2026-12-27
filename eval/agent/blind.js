@@ -1,0 +1,43 @@
+// Prepare a local blind viewing folder. Only the organizer gets the randomization key.
+import { randomInt } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runFfmpeg } from '../../src/ffmpeg.js';
+import { samePath } from '../../src/security.js';
+
+const questions = [
+  '前三秒能看出问题吗？', '第一眼能找到主体吗？', '画面提供了什么额外证据？', '静音后能复述观点吗？',
+  '哪个镜头重复或停留得不合适？', '动作和口播的时机有助于理解吗？', '构图、字体和颜色是否连贯？', '结尾还记得哪个画面？'
+];
+
+export async function blindPair(first, second, folder) {
+  const sources = [first, second].map(file => fs.realpathSync(file));
+  if (samePath(...sources)) throw new Error('需要两份独立成片');
+  const root = path.resolve(folder);
+  fs.mkdirSync(root); // exclusive, never reuse a previous review
+  try {
+    const review = path.join(root, 'review');
+    fs.mkdirSync(review);
+    const a = randomInt(2);
+    const order = { A: a, B: 1 - a };
+    for (const [label, index] of Object.entries(order)) {
+      await runFfmpeg(['-nostdin', '-n', '-v', 'error', '-i', sources[index], '-map', '0:v:0', '-map', '0:a:0?',
+        '-map_metadata', '-1', '-map_chapters', '-1', '-c', 'copy', path.join(review, label + '.mp4')]);
+    }
+    const sheet = ['# 口播盲评', '', '先在手机宽度静音各看一次，先写下理解的观点。再开声音复看。每项选 A、B 或持平，注明时间点和可见依据。',
+      '', '| 观察项 | 选择 | 时间点与理由 |', '|---|---|---|', ...questions.map(q => `| ${q} | | |`),
+      '', '总体更愿意看完哪一版？为什么？', ''];
+    fs.writeFileSync(path.join(review, 'review.md'), sheet.join('\n'));
+    fs.writeFileSync(path.join(root, 'key.json'), JSON.stringify({ A: order.A + 1, B: order.B + 1 }));
+    return review;
+  } catch (err) {
+    fs.rmSync(root, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.length !== 5) throw new Error('用法：node eval/agent/blind.js 旧版.mp4 新版.mp4 新目录');
+  console.log(await blindPair(...process.argv.slice(2)));
+}

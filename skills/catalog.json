@@ -10,6 +10,11 @@
     "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, raw-footage triage, 3D clay previs, picture-synced sound effects."
   },
   {
+    "dir": "ob-nano-visual-director",
+    "name": "ob-nano-visual-director",
+    "description": "Direct talking heads, digital presenters and narrated explainers (口播画面、数字人、知识科普、商业分析). Plan visual beats, prompts, cutaways and graphics, then review the preview for clarity and rhythm."
+  },
+  {
     "dir": "ob-nano-music-video",
     "name": "ob-nano-music-video",
     "description": "Plan and edit vocal or dance MVs (演唱、唱跳、编舞、歌唱口型) with reference audio, native lip motion, beat cues and shot review."

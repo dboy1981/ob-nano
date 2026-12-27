@@ -93,6 +93,16 @@ Save this as `timeline.json`, then call `ob_render` with `{"timelinePath":"timel
 - Over the time limit, the final render stops with `needsChoice`. Run `ob_inspect` with Whisper, review the timeline with `ob_compile`, then pass `expect` equal to its `rev` and one op `{"op":"keep_sentences","ids":[1,3],"scriptRev":"<from review>"}` to `ob_render`. This edits the timeline. Render again to export.
 - The final MP4 must fit the decimal MB cap or the previous output is preserved. Look at `delivery.result` and `deliveryChecks` for measured targets, separately from track and decode status (`verified`). See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
 
+## Direct the visuals of a spoken video
+
+For talking heads, digital presenters and narrated explainers, read [Visual direction](skills/ob-nano-visual-director/SKILL.md) (`ob-nano://skills/ob-nano-visual-director`). Plan around claims and evidence, try key frames, watch a muted preview, then check timing against speech. Keep the original design for cleanup-only edits.
+
+Use `ob-nano skills read ob-nano-visual-director` in the CLI. Tool-only clients can read the same guide via `ob_wiki` with `{"action":"read","key":"ob-nano://skills/ob-nano-visual-director","maxChars":16000}`.
+
+Set `"visualReview":true` in video `output`. Run `ob_render` with `dryRun:true` for crowded text and reused ranges. Preview and final renders also flag low visual change lasting at least six seconds. Add `"verifySheet":true` for alert frames. Read `visualIssues` directly or page the summary count via `ob_compile` with that section name. These hints leave the edit and score unchanged.
+
+Add `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}` to a clip’s `overlays`. Images and video scale with canvas width across preview and final. Omit the ratio for native pixels. See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
+
 ## Long productions and compact replies
 
 Use `detail:"summary"` with `ob_compile`, `ob_inspect` and `ob_render`. Omit it or use `"full"` for the full response. The exception is a long storyboard compiled from a file: without `detail`, an `ob_compile` result over 16 KB comes back as a summary, and `next` says how to read the rows (pass `"full"` for everything, or set `OB_AUTO_SUMMARY_BYTES=0` to turn this off). Prefer file paths. Summaries carry counts, exception positions or deliverable paths. Detailed snapshots live under the project's `.ob-cache/reports/`.

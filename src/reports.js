@@ -5,7 +5,7 @@ import { hashKey, writeJsonCache } from './cache.js';
 import { detectSecrets, need, readJsonFile, resolveSafePath, samePath } from './security.js';
 
 const SECTIONS = new Set(['compiled', 'waves', 'errors', 'warnings', 'items', 'issues', 'script',
-  'framing', 'deliveryChecks', 'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks', 'delta', 'scenes', 'cuts', 'matches', 'frames', 'panels']);
+  'framing', 'visualIssues', 'deliveryChecks', 'suggestedOps', 'transcriptsMissing', 'clips', 'qcWarnings', 'checks', 'delta', 'scenes', 'cuts', 'matches', 'frames', 'panels']);
 const MAX_BYTES = 32 * 1024 * 1024;
 
 function reportDir(base, create) {
@@ -103,9 +103,9 @@ function summarize(data, tool) {
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
     return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(faceCheck && { faceCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
   }
-  const { clips, timeline, checks, deliveryChecks, framing, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
+  const { clips, timeline, checks, deliveryChecks, framing, visualIssues, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
   const blockedClips = (checks || []).filter(check => check.blocked).map(check => check.clip);
-  return { ...rest, ...(framing && { framing: framing.length }), ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
+  return { ...rest, ...(visualIssues && { visualIssues: visualIssues.length }), ...(framing && { framing: framing.length }), ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
     flaggedChecks: checks.filter(check => check.issues.length > 0).length }), ...(blockedClips.length > 1 && { blockedClips }),
     ...(suggestedOps && { suggestedOps: suggestedOps.length }),
     ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };

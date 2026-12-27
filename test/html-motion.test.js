@@ -538,3 +538,26 @@ test('planHtmlMotionWorkers 与多 Tab 并发抓帧：有序写出到 FFmpeg 且
     assert.ok(sampled[i] > sampled[i - 1] + 25, `frames must increase monotonically: ${JSON.stringify(sampled)}`);
   }
 });
+
+test('口播视觉导演的 HTML 示例可通过标准 MCP 生成，回访和未回访圆片正确分离', async t => {
+  if (!locateTools().chrome) return t.skip('requires Chrome');
+  const dir = mkTmp(t);
+  const skill = fs.readFileSync(path.join(ROOT, 'skills', 'ob-nano-visual-director', 'SKILL.md'), 'utf8');
+  const html = skill.match(/```html\r?\n([\s\S]*?)\r?\n```/)[1];
+  const out = path.join(dir, 'proof.mp4');
+  const replies = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ob_synth', arguments: {
+      mode: 'html', html, out, duration: 4, aspect: '9:16', resolution: '720p', fps: 12
+    } } }
+  ]);
+  const res = replies.find(r => r.id === 2).result;
+  assert.ok(res.structuredContent?.animated, JSON.stringify(res));
+  const pixel = async (time, x, y) => (await runFfmpeg(['-v', 'error', '-ss', String(time), '-i', out, '-frames:v', '1',
+    '-vf', `crop=8:8:${x}:${y},scale=1:1,format=rgb24`, '-f', 'rawvideo', '-'])).stdout;
+  const initial = await pixel(1, 415, 505);
+  const retained = await pixel(3, 145, 505);
+  const moved = await pixel(3, 415, 850);
+  assert.ok(initial[1] > initial[0] + 45 && retained[1] > retained[0] + 45);
+  assert.ok(moved[0] > moved[1] + 45);
+});

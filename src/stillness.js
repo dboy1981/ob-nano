@@ -17,7 +17,7 @@ function differs(frame, settled, step) {
 }
 
 // Feed it the bytes of STILL_FILTER frames at a constant rate, in chunks of any size.
-export function createStillReader({ fps }) {
+export function createStillReader({ fps, onFrame }) {
   const size = STILL_GRID * STILL_GRID;
   const samples = []; // brightness of every frame: { t, y }
   const found = [];
@@ -36,6 +36,7 @@ export function createStillReader({ fps }) {
       for (; bytes.length - at >= size; at += size) {
         const frame = bytes.slice(at, at + size);
         const t = samples.length / fps;
+        onFrame?.(frame, t);
         for (const watch of watches) {
           if (watch.settled && !differs(frame, watch.settled, watch.step)) continue;
           close(watch, t);

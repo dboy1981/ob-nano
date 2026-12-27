@@ -25,6 +25,9 @@ const SOLVED = {
   'focus-export': () => ({ timeline: { output: { ...output, maxMB: 0.25 },
     clips: [{ src: 'wide.mp4', fit: 'cover', focus: { x: 0.2, y: 0.5 } }] } }),
   'talking-head': ({ spans }) => ({ timeline: { output, clips: [0, 1, 3, 4].map(i => ({ src: 'take.mp4', trim: spans[i], dialogue: `第 ${i} 句` })), subtitles: { mode: 'burn_in' } } }),
+  'visual-direction': ({ spans }) => ({ timeline: { output, clips: [{ src: 'presenter.mp4',
+    overlays: ['entry.mp4', 'return.mp4'].map((src, i) => ({ src, start: spans[i + 1][0], end: spans[i + 1][1],
+      widthRatio: 0.46, x: 'W*0.94-w', y: 'H*0.12' })) }] } }),
   'short-drama': () => ({ timeline: { output, clips: Array.from({ length: 10 }, (_, i) => ({ src: `takes/s${i + 1}.mp4`, trim: [0, 2], dialogue: '' })) } }),
   'bad-takes': () => ({ timeline: { output, clips: [1, 3, 4, 6, 8].map(i => ({ src: `takes/s${i}.mp4`, dialogue: '' })) }, files: { 'retake.json': ['s2', 's5', 's7'] } }),
   'one-shot': () => ({ ops: [{ op: 'set', clip: 7, src: 'takes/s7b.mp4' }] }),
@@ -38,7 +41,7 @@ test('Agent 任务集：没做时不合格，用工具做完后合格，原素�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 任务 '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const jobs = await prepare(root, { size: 180, speak });
-  assert.equal(jobs.length, 10);
+  assert.equal(jobs.length, 11);
   assert.match(jobs.find(j => j.id === 'resume').prompt, /handoff-/);
   assert.ok((await score(root)).every(r => !r.passed && r.failures.length), '没做的任务不能合格');
 
@@ -80,6 +83,15 @@ test('Agent 任务集：没做时不合格，用工具做完后合格，原素�
   }
   const rows = await score(root);
   assert.deepEqual(rows.filter(r => !r.passed).map(r => r.id), ['resume'], JSON.stringify(rows.flatMap(r => r.failures)));
+
+  const visual = jobs.find(j => j.id === 'visual-direction').dir;
+  const timelinePath = path.join(visual, 'timeline.json');
+  const tl = JSON.parse(fs.readFileSync(timelinePath));
+  const [entry, back] = tl.clips[0].overlays;
+  [entry.src, back.src] = [back.src, entry.src];
+  fs.writeFileSync(timelinePath, JSON.stringify(tl));
+  await callTool('ob_render', { timelinePath, finish: true });
+  assert.deepEqual((await score(root)).find(r => r.id === 'visual-direction').failures, ['两段证据与口播顺序一致']);
 
   fs.appendFileSync(path.join(jobs.find(j => j.id === 'export').dir, 'takes', 'a.mp4'), 'x');
   assert.deepEqual((await score(root)).find(r => r.id === 'export').failures, ['原素材没被改动']);
@@ -126,4 +138,28 @@ test('只有命令行时也查得到参数；写法不对时说清楚该怎么�
   const fail = (tool, args) => run(['call', tool, '-'], JSON.stringify(args)).stderr;
   assert.match(fail('ob_inspect', { src: 'a.mp4' }), /"inputs":\[\{"path"/);
   assert.match(fail('ob_inspect', { inputs: [{ src: 'a.mp4' }] }), /inputs\[0\] 须为文件路径或/);
+});
+
+test('口播盲评生成独立匿名成片和问卷，答案留在评审目录外，重复运行不覆盖', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "口播盲评 # % ' "));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sources = ['旧版', '新版'].map(name => path.join(root, name + '.mp4'));
+  for (const [i, file] of sources.entries()) {
+    await runFfmpeg(['-v', 'error', '-f', 'lavfi', '-i', `color=c=${i ? 'red' : 'blue'}:s=90x160:d=0.5`,
+      '-metadata', 'title=private-variant', '-c:v', 'libx264', file]);
+  }
+  const target = path.join(root, 'pair');
+  const { blindPair } = await import('../eval/agent/blind.js');
+  await assert.rejects(blindPair(sources[0], sources[0], target), /两份/);
+  const review = await blindPair(...sources, target);
+  assert.deepEqual(fs.readdirSync(review).sort(), ['A.mp4', 'B.mp4', 'review.md']);
+  const order = JSON.parse(fs.readFileSync(path.join(target, 'key.json'), 'utf8'));
+  assert.deepEqual(Object.values(order).sort(), [1, 2]);
+  for (const [label, index] of Object.entries(order)) {
+    const video = path.join(review, label + '.mp4');
+    assert.ok(!fs.readFileSync(video).includes('private-variant'));
+    const { stdout } = await runFfmpeg(['-v', 'error', '-i', video, '-frames:v', '1', '-vf', 'scale=1:1,format=rgb24', '-f', 'rawvideo', '-']);
+    assert.equal(stdout[0] > stdout[2], index === 2);
+  }
+  await assert.rejects(blindPair(...sources, target), { code: 'EEXIST' });
 });

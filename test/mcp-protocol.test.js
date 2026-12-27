@@ -117,6 +117,18 @@ test('标准 MCP 客户端（newline 帧）：initialize / tools/list / resource
   const resList = await rpc.request('resources/list');
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano'));
   assert.ok(resList.result.resources.some(r => r.uri === 'ob-nano://skills/ob-nano-setup'));
+  const director = 'ob-nano://skills/ob-nano-visual-director';
+  assert.ok(resList.result.resources.some(r => r.uri === director));
+  const viaWiki = args => rpc.request('tools/call', { name: 'ob_wiki', arguments: { action: 'read', key: director, ...args } });
+  const resource = await rpc.request('resources/read', { uri: director });
+  assert.equal((await viaWiki({ maxChars: 16000 })).result.structuredContent.body, resource.result.contents[0].text);
+  assert.equal((await viaWiki({ maxChars: 200 })).result.structuredContent.truncated, true);
+  assert.ok((await viaWiki({ key: director + '/../private' })).result.isError);
+  assert.ok((await viaWiki({ action: 'forget' })).result.isError);
+  for (const name of ['ob-nano', 'ob-nano-playbooks', 'ob-nano-prompt-craft']) {
+    const skill = await rpc.request('resources/read', { uri: `ob-nano://skills/${name}` });
+    assert.ok(skill.result.contents[0].text.includes(director));
+  }
   const resRead = await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano-wiki' });
   assert.match(resRead.result.contents[0].text, /ob_wiki/);
 

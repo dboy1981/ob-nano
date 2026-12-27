@@ -7,6 +7,8 @@ import path from 'node:path';
 import { probeMedia, runFfmpeg } from '../../src/ffmpeg.js';
 import { callTool } from '../../src/mcp-server.js';
 import { loadTimelineLayout } from '../../src/timeline-edit.js';
+import { reviewLayout } from '../../src/visual-review.js';
+import { normalizeTexts } from '../../src/text-layers.js';
 import { CASES, damage } from '../qc/samples.js';
 
 const ff = args => runFfmpeg(['-nostdin', '-y', '-v', 'error', ...args]);
@@ -102,6 +104,64 @@ export const TASKS = [
         '长停顿已收紧': pauses.every(s => s < 1) || pauses.map(s => s.toFixed(2)).join(' '),
         '有字幕': (await callTool('ob_render', { timelinePath: p.file('timeline.json'), dryRun: true })).cueCount > 0,
         ...await filmOf(p)
+      };
+    }
+  },
+  {
+    id: 'visual-direction',
+    title: '口播配图与证据时机',
+    prompt: ({ spans }) => `把 presenter.mp4 做成 9:16 讲解，原声完整连续。开头和收尾保留原画面。在第 2 句（${spans[1].join('–')} 秒）展示橙色入口 entry.mp4，第 3 句（${spans[2].join('–')} 秒）展示绿色回访 return.mp4。两段示意都是横屏，请做右上角插镜，约占画宽一半，别挡左下主体。两段别同时出现。保留 timeline.json 和 final.mp4。`,
+    async make(p) {
+      const spans = await p.talk('voice.mp4', ['同一批玩家，后来怎么样了？', '先看橙色入口，玩家从这里进来。',
+        '再看绿色，只有一部分人回来。', '看清差别，才知道下一步要改善什么。'].map(text => ({ text })));
+      const duration = (await probeMedia(p.file('voice.mp4'))).duration;
+      await ff(['-f', 'lavfi', '-i', `color=c=0x13243a:s=360x640:r=24:d=${duration},drawbox=x=30:y=300:w=150:h=260:c=0x456bc9:t=fill`,
+        '-i', p.file('voice.mp4'), '-map', '0:v', '-map', '1:a', ...ENCODE, p.file('presenter.mp4')]);
+      fs.rmSync(p.file('voice.mp4'));
+      for (const [name, color, count] of [['entry', '0xff7610', 5], ['return', '0x19cb67', 2]]) {
+        const boxes = Array.from({ length: count }, (_, i) => `drawbox=x=${30 + i * 55}:y=70:w=36:h=40:c=white:t=fill`);
+        await ff(['-f', 'lavfi', '-i', `color=c=${color}:s=320x180:r=24:d=${duration},${boxes.join(',')}`, ...ENCODE, p.file(`${name}.mp4`)]);
+      }
+      return { spans, duration };
+    },
+    async check(p, { spans, duration }) {
+      const file = p.file('final.mp4');
+      const info = await probeMedia(file);
+      const frames = [];
+      for (const [a, b] of spans) {
+        const { stdout } = await ff(['-ss', String((a + b) / 2), '-i', file, '-frames:v', '1', '-vf',
+          'scale=36:64:flags=area,format=rgb24', '-f', 'rawvideo', '-']);
+        const pixels = { orange: 0, green: 0, outside: 0, subject: 0 };
+        for (let i = 0; i < stdout.length; i += 3) {
+          const x = (i / 3) % 36, y = Math.floor(i / 108);
+          const r = stdout[i], g = stdout[i + 1], b = stdout[i + 2];
+          const key = r > 170 && g > 60 && g < 170 && b < 80 ? 'orange' : g > 140 && r < 100 && b < 160 ? 'green' : null;
+          if (key) pixels[x < 15 || y > 26 ? 'outside' : key]++;
+          if (x < 18 && y > 30 && b > 140 && r < 110) pixels.subject++;
+        }
+        frames.push(pixels);
+      }
+      const audio = async file => (await ff(['-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'])).stdout;
+      const a = await audio(p.file('presenter.mp4')), b = await audio(file);
+      // Compare normalized energy envelopes, allowing uniform gain changes.
+      const envelope = buf => {
+        const values = [];
+        for (let i = 0; i < buf.length; i += 2) {
+          const k = Math.floor(i / 800);
+          values[k] = (values[k] || 0) + Math.abs(buf.readInt16LE(i));
+        }
+        return values;
+      };
+      const u = envelope(a), v = envelope(b);
+      const dot = (x, y) => x.reduce((sum, val, i) => sum + val * (y[i] || 0), 0);
+      const layout = reviewLayout(normalizeTexts(p.read('timeline.json').texts, info.duration));
+      return {
+        ...await filmOf(p),
+        '保留原声节奏和时长': Math.abs(duration - info.duration) < 0.15 && dot(u, v) > 0.97 * Math.sqrt(dot(u, u) * dot(v, v)),
+        '开头结尾回到主画面': [frames[0], frames[3]].every(f => f.orange + f.green < 5),
+        '两段证据与口播顺序一致': frames[1].orange > 60 && frames[1].green < 5 && frames[2].green > 60 && frames[2].orange < 5,
+        '右上插镜，左下主体可见': frames.every(f => f.outside < 10 && f.subject > 300 && f.orange + f.green < 260),
+        '没有拥挤文字提示': layout.length === 0
       };
     }
   },

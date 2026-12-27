@@ -70,6 +70,6 @@ export function filmFindings(signals, opts) {
   return analyzeFilm(signals, opts).warnings;
 }
 
-export async function scanFilm(file, { timeoutMs }) {
-  return measureVideoSignals(file, await probeMedia(file), { film: true, timeoutMs });
+export async function scanFilm(file, { timeoutMs, visualReview }) {
+  return measureVideoSignals(file, await probeMedia(file), { film: true, timeoutMs, visualReview });
 }

@@ -93,6 +93,16 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 - 预计超时会停止正式渲染并返回 `needsChoice`。用配置好 Whisper 的 `ob_inspect` 转写，再用 `ob_compile` 复查时间线。将返回的 `rev` 传给 `ob_render` 的 `expect`，单独提交 `ops:[{"op":"keep_sentences","ids":[1,3],"scriptRev":"复查返回的值"}]`。选句只修改时间线，再调用一次渲染即可。
 - 成片限容按十进制 MB 计算，无法满足时保留原输出。用 `delivery.result` 和 `deliveryChecks` 查看规格是否达标。`verified` 仅反映轨道和解码状态。详见[时间线参考](skills/ob-nano-timeline/SKILL.md)。
 
+## 口播视觉导演
+
+需要为真人、数字人、科普或商业解说设计画面时，读取 [口播视觉导演](skills/ob-nano-visual-director/SKILL.md)（`ob-nano://skills/ob-nano-visual-director`）。先根据观点和证据设计分镜，再试关键画面、静音预览、核对口播时机。只剪口误时保留原设计。
+
+CLI 可用 `ob-nano skills read ob-nano-visual-director`。只支持工具调用的客户端可用 `ob_wiki` 读取同一份只读手册，参数为 `{"action":"read","key":"ob-nano://skills/ob-nano-visual-director","maxChars":16000}`。
+
+在视频时间线的 `output` 加上 `"visualReview":true`。用 `ob_render` 的 `dryRun:true` 看文字拥挤和重复使用的素材段，用 `preview:true` 或正式渲染检查成片中连续 6 秒以上变化较小的画面。可加 `"verifySheet":true` 查看提示位置截图。详情在 `visualIssues`，精简回执给出数量，可用 `ob_compile` 按同名 section 分页。提示供复看，不会自动删镜或给审美打分。
+
+插镜可写成 `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}`，放进片段的 `overlays`。图片或视频按画幅宽度等比缩放，预览与成片保持相对构图。省略比例沿用素材原始像素尺寸。详见[时间线手册](skills/ob-nano-timeline/SKILL.md)。
+
 ## 长视频制作与精简回执
 
 `ob_compile`、`ob_inspect` 和 `ob_render` 支持 `detail:"summary"`。省略或传 `"full"` 得到完整回执；例外是从文件编译的长分镜：省略 `detail` 且结果超过 16 KB 时，`ob_compile` 自动改回摘要，`next` 写明明细怎么读（需要全部时传 `"full"`，设 `OB_AUTO_SUMMARY_BYTES=0` 可关闭）。优先传文件路径。摘要包含计数、异常位置或交付路径，明细保存在项目的 `.ob-cache/reports/`。按以下顺序传入工具参数。

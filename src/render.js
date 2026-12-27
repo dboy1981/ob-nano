@@ -26,6 +26,8 @@ import { exportNle } from './nle-export.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { resolveCanvasSize } from './synth.js';
+import { normalizePathKey } from './productions.js';
+import { reviewLayout, repeatedRanges } from './visual-review.js';
 import { preflight } from './preflight.js';
 import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { unresolvedTakeWarnings } from './take-findings.js';
@@ -459,6 +461,10 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
           parts.push(`[${ovLabel}]setpts=PTS-STARTPTS,fps=${fps}:start_time=0,trim=start_frame=${skipFrames},setpts=PTS-STARTPTS+${Math.max(0, s).toFixed(6)}/TB[ovs${ovN}]`);
           ovLabel = `ovs${ovN}`;
         }
+        if (ov.displayWidth) {
+          parts.push(`[${ovLabel}]scale=${ov.displayWidth}:-2,setsar=1[ovsize${ovN}]`);
+          ovLabel = `ovsize${ovN}`;
+        }
         ovN++;
         // A still image is a single frame: hold it until `end`. A video overlay disappears when it runs out.
         const eof = ov.still ? 'repeat' : 'pass';
@@ -624,6 +630,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     if (value != null) need(Number.isFinite(value) && value > 0, `output.${key} 须为正数`);
   }
   if (maxTruePeakDb != null) need(Number.isFinite(maxTruePeakDb), 'output.maxTruePeakDb 须为数字');
+  const visualReview = outSpec.visualReview === true;
+  need(outSpec.visualReview == null || typeof outSpec.visualReview === 'boolean', 'output.visualReview 须为布尔值');
   const wide = aspect === '16:9' || aspect === '21:9';
 
   // Resolve and probe every input asset
@@ -687,8 +695,17 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       const absOv = resolveRel(ov.src, true);
       allInputPaths.push(absOv);
       const ovInfo = await probeMedia(absOv);
+      let displayWidth;
+      if (ov.widthRatio != null) {
+        need(Number.isFinite(ov.widthRatio) && ov.widthRatio > 0 && ov.widthRatio <= 1,
+          `clips[${i}].overlays.widthRatio 须大于 0 且不超过 1`);
+        displayWidth = Math.max(2, Math.round(width * ov.widthRatio / 2) * 2);
+        need(ovInfo.video?.width && ovInfo.video.height && displayWidth * ovInfo.video.height / ovInfo.video.width <= height * 4,
+          '叠加素材尺寸无效或过高，请减小 widthRatio');
+      }
       overlays.push({
         absSrc: absOv,
+        ...(displayWidth && { displayWidth }),
         still: ovInfo.kind === 'image',
         width: ovInfo.video?.width ?? null,
         height: ovInfo.video?.height ?? null,
@@ -768,6 +785,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
 
   const texts = normalizeTexts(tl.texts, totalDuration);
+  const visualIssues = visualReview ? reviewLayout(texts) : null;
+  if (visualReview) {
+    const ranges = resolvedClips.map(c => ({ ...c, sourceId: normalizePathKey(c.absSrc) }));
+    visualIssues.push(...repeatedRanges(ranges));
+  }
 
   assertDistinctOutput(outPath, allInputPaths);
   const windows = planRenderWindows(resolvedClips, totalDuration, fps, {
@@ -828,6 +850,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview });
     return {
       dryRun: true,
+      ...(visualReview && { visualIssues }),
       ok: true,
       outputPath: outPath,
       clipCount: resolvedClips.length,
@@ -903,7 +926,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
         dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, focus: c.focus && [c.focus, c.focus.length > 1 ? p.localFrom : 0],
         motion: c.motion ? { ...c.motion, localFrom: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
-        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
+        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
       };
     }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
@@ -1144,8 +1167,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
-      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 4, compressed: compressed ? fileFingerprint(outPath) : false, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
-        const seen = await scanFilm(outPath, { timeoutMs: finish ? 15 * 60_000 : 90_000 });
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 4, ...(visualReview && { visualReview: 1 }), compressed: compressed ? fileFingerprint(outPath) : false, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+        const seen = await scanFilm(outPath, { visualReview, timeoutMs: finish ? 15 * 60_000 : 90_000 });
         decodeOk = seen.decodeOk;
         need(decodeOk, seen.decodeError); // never cache a broken file
         return seen;
@@ -1165,12 +1188,21 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
     }
   }
+  if (visualReview) {
+    if (measured?.visualIssues) visualIssues.push(...measured.visualIssues);
+    else visualIssues.push({ code: 'UNMEASURED' });
+    for (const issue of visualIssues) {
+      if (issue.start == null) continue;
+      filmAlerts.push({ label: issue.code === 'LOW_CHANGE' ? 'HOLD' : issue.code === 'REUSED_RANGE' ? 'REUSE' : 'TEXT', start: issue.start, end: issue.end,
+        at: (issue.start + issue.end) / 2 });
+    }
+  }
   let verifySheet = null;
   if (outSpec.verifySheet && filmAlerts.length && finalInfo.video && decodeOk) {
     const sheetTarget = typeof outSpec.verifySheet === 'string'
       ? resolveSafePath(outSpec.verifySheet, { cwd: projectDir })
       : resolveSafePath(`${outPath.slice(0, outPath.length - path.extname(outPath).length)}.alerts.jpg`, { cwd: projectDir });
-    assertDistinctOutput(sheetTarget, [outPath, ...resolvedClips.map(c => c.absSrc)]);
+    assertDistinctOutput(sheetTarget, [outPath, ...allInputPaths, ...[srtPath, nlePath].filter(Boolean)]);
     verifySheet = await buildAlertContactSheet(outPath, filmAlerts, sheetTarget, {
       width: finalInfo.video.width || width,
       height: finalInfo.video.height || height
@@ -1196,6 +1228,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     srtPath,
     nlePath,
     ...(verifySheet ? { verifySheet } : {}),
+    ...(visualReview && { visualIssues }),
     duration: Number((finalInfo.duration || 0).toFixed(3)),
     res: finalInfo.video ? `${finalInfo.video.width}x${finalInfo.video.height}` : `${width}x${height}`,
     fps: finalInfo.video?.fps ?? fps,

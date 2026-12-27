@@ -78,7 +78,7 @@ const ghost = {
   id: 'ob-nano',
   name: 'OpenBacklot Nano',
   description: 'Stateless, zero-database, zero-dependency MCP video engine & lightweight grep/LLM wiki memory.',
-  whenToUse: 'Use when the user says OB-Nano, obnano, ob nano, OB Nano, OpenBacklot Nano, 轻量片场 or Nano 片场 (this plugin, not the full OpenBacklot/开放片场), or wants MP3 editing, batch video QC, contact sheets, tail frames, grid slicing, FFmpeg clip repair, 2.5D motion, timeline render, or local wiki memory.',
+  whenToUse: 'Use when the user says OB-Nano, obnano, ob nano, OB Nano, OpenBacklot Nano, 轻量片场 or Nano 片场 (this plugin, not the full OpenBacklot/开放片场), or wants 口播画面设计, MP3 editing, batch QC, contact sheets, tail frames, grid slicing, FFmpeg repair, 2.5D motion, timeline render or local wiki.',
   icon: 'assets/icon.png',
   readme: { en: 'README.md', 'zh-CN': 'README.zh-CN.md' },
   locales: { en: 'locales/en.json', 'zh-CN': 'locales/zh-CN.json' },
@@ -111,7 +111,7 @@ const zhDescriptions = {
   ob_frame: '确定性提取尾帧、指定时刻/裁切帧、24kHz 音色样本、宫格切分、A/B 对照、切点微切片或整集角色比脸总检图 cast_sheet；strip 时间色带；分析镜头切换、相似镜头、多机位音频对齐与音乐节拍，music_video 生成唱跳分镜与剪辑模板。compact 压缩批量结果。',
   ob_fix: '纯音频裁剪、删段、拼接、变速、降噪、音量、淡入淡出和转码（MP3/WAV/FLAC/M4A/AAC）。零费用本机 FFmpeg 微创救镜（护语音 autoTrim、裁切、跨版拼镜、变速、推进、色彩拉齐、音画偏移 audioShift、配音贴合 dub/dubFit 与可选外部对口型桥接，dubRange 按镜选歌声），绝不覆写原片。',
   ob_synth: '零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡、Animatic、TTS（Kokoro/edge-tts/say，支持多行逐句时间与按 shotsPath+castPath 角色音色批量配音）、程序化配乐与音效）。',
-  ob_render: '支持纯音频时间线拼接、配乐、定时混音与导出。声明式 timeline.json 分段可续接硬件加速渲染（maxMB 限容、maxSeconds 时长检查、focus 主体取景、转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 keep_sentences 按句选片、beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。'
+  ob_render: '设计口播画面先用 ob_wiki 读取 key=ob-nano://skills/ob-nano-visual-director，maxChars=16000。output.visualReview 标注视觉复审点。支持纯音频时间线拼接、配乐、定时混音与导出。声明式 timeline.json 分段可续接硬件加速渲染（maxMB 限容、maxSeconds 时长检查、focus 主体取景、转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 keep_sentences 按句选片、beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。'
 };
 
 fs.writeFileSync(path.join(PLUGIN_DIR, 'locales/en.json'), JSON.stringify({

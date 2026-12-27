@@ -18,8 +18,8 @@ Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano
 2. Draft `timeline.json` with one clip per take, `audio.voiceEnhance: true`, and `subtitles: {mode:"burn_in"}` if the user wants captions.
 3. `ob_compile({timelinePath})` lists long pauses, fillers, stutters, restarted sentences and cuts inside words. Summarise these for the user, then apply `suggestedOps`.
 4. For a time limit set `output.maxSeconds`. After any cleanup edits, review again, select numbered `script` lines within the brief and pass `expect:rev` with `ops:[{op:"keep_sentences",ids:[1,3],scriptRev}]`. Check the duration again.
-5. Hide jump cuts with a slow push-in on alternate clips: `motion` `1 → 1.08`, or `set_all` with a `motion` and override every second clip.
-6. Optional: add `texts` for a `lower_third` name card at 1–4 s and a quiet `bgm` (volume 0.08–0.12, ducking on). Then preview and render.
+5. For visual storytelling (口播画面), read `ob-nano://skills/ob-nano-visual-director` after the speech cut. Place evidence on the words it explains and keep reactions on camera. For cleanup alone preserve the framing. Cover a distracting jump with a relevant cutaway or a motivated change of scale. Never pair `focus:"auto"` with `motion`.
+6. When a name matters, put a short `lower_third` in free space on first appearance. Review a muted preview for clarity and again with sound for lip sync and timing. Check the final framing.
 
 ## 2. Beat-synced montage (卡点混剪)
 
@@ -58,8 +58,8 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 ## 6. Voiceover and dubbing (配音)
 
 1. Write the script one sentence per line. Run `ob_synth({mode:"tts", text, voice, out:"vo/vo.wav"})`. Kokoro voices (`zf_xiaobei`, `zm_yunxi`, …) work offline once set up, edge-tts voices (`zh-CN-YunxiNeural`…) need the network, and macOS `say` is the fallback. `ob_env` lists what is installed.
-2. For multi-line text the reply includes `segments`, one `[start, end]` per line. These give subtitle times (`dialogue` per clip) and cut points: make each shot last as long as its line.
-3. Lay picture clips to the line lengths. Put the VO on the first clip: `audio:{mode:"dub", dubSrc:"vo/vo.wav", lCutSec:<length of the clips after it>}`, its whole text as `dialogue`, and `dialogue:""` or `audio:{mode:"mute"}` on the clips it runs over. A dub is cut off where its clip ends unless `lCutSec` carries it on; `dryRun:true` names what would be lost and suggests the value. Set `bgm` with ducking on.
+2. For multi-line text the reply includes `segments`, one `[start, end]` per line. Use these for subtitle timing. For illustrated narration use `ob-nano://skills/ob-nano-visual-director` to group lines by idea. Cut on the reveal or action even inside a sentence.
+3. Lay picture clips over the full narration, accounting for transition overlaps. Put the VO on the first clip: `audio:{mode:"dub", dubSrc:"vo/vo.wav", lCutSec:<length of the clips after it>}`, its whole text as `dialogue`, and `dialogue:""` or `audio:{mode:"mute"}` on the clips it runs over. A dub is cut off where its clip ends unless `lCutSec` carries it on; `dryRun:true` names what would be lost and suggests the value. Set `bgm` with ducking on.
 4. To replace the voice in a clip (dubbing), synthesise one line per sentence. Then set each clip's `audio` to `dub` with its line file and `jCutSec` 0.1–0.2 if the line should lead the picture.
 5. With a storyboard, `ob_synth({mode:"tts", shotsPath, castPath, out:"dubs"})` writes one file per shot and `{op:"from_shots", shotsPath, dubs:"dubs"}` puts every voice on its shot.
 

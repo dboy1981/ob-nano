@@ -24,7 +24,7 @@
       "description": "零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡、Animatic、TTS（Kokoro/edge-tts/say，支持多行逐句时间与按 shotsPath+castPath 角色音色批量配音）、程序化配乐与音效）。"
     },
     "ob_render": {
-      "description": "支持纯音频时间线拼接、配乐、定时混音与导出。声明式 timeline.json 分段可续接硬件加速渲染（maxMB 限容、maxSeconds 时长检查、focus 主体取景、转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 keep_sentences 按句选片、beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。"
+      "description": "设计口播画面先用 ob_wiki 读取 key=ob-nano://skills/ob-nano-visual-director，maxChars=16000。output.visualReview 标注视觉复审点。支持纯音频时间线拼接、配乐、定时混音与导出。声明式 timeline.json 分段可续接硬件加速渲染（maxMB 限容、maxSeconds 时长检查、focus 主体取景、转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 keep_sentences 按句选片、beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。"
     }
   }
 }

@@ -179,7 +179,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_frame', { mode: 'music_video', src: file('score.wav'), out: file('mv.json') });
 
   const timelinePath = writeJson('timeline.json', {
-    output: { path: 'film.mp4', resolution: '540p' },
+    output: { path: 'film.mp4', resolution: '540p', visualReview: true },
     clips: [{ src: 'a.mp4', trim: [0, 1], dialogue: 'Hello' }, { src: 'a.mp4', trim: [1, 2] }]
   });
   for (const detail of ['full', 'summary', 'compact']) await call('ob_compile', { timelinePath, detail });
@@ -187,7 +187,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_render', { timelinePath, ops: [{ op: 'set', clip: 1, end: 0.8 }], expect: rev, detail: 'compact' });
   await call('ob_render', { timelinePath, ops: [{ op: 'undo' }] });
   await call('ob_render', { timelinePath, ops: [], expect: 'stale' }, true);
-  await call('ob_render', { timelinePath, dryRun: true });
+  assert.deepEqual((await call('ob_render', { timelinePath, dryRun: true })).visualIssues, []);
   const barsPath = writeJson('bars.json', { output: { path: 'bars.mp4', aspect: '16:9' }, clips: [{ src: 'a.mp4' }] });
   for (const detail of ['full', 'summary', 'compact']) await call('ob_render', { timelinePath: barsPath, dryRun: true, detail });
   // No time budget: every call renders one segment and asks to be repeated.

@@ -2,6 +2,7 @@
 // Chrome as a transparent full-frame PNG (cached), then faded / slid in by FFmpeg over the picture.
 import fs from 'node:fs';
 import path from 'node:path';
+import { TEXT_ANCHORS } from './visual-review.js';
 import { hashKey } from './cache.js';
 import { pathToFileURL } from 'node:url';
 import { locateTools, runBinary } from './ffmpeg.js';
@@ -12,7 +13,6 @@ export const TEXT_STYLES = ['title', 'subtitle', 'lower_third', 'tag', 'huazi', 
 export const TEXT_POSITIONS = ['center', 'top', 'bottom', 'top_left', 'top_right', 'bottom_left', 'bottom_right'];
 export const TEXT_ANIMATIONS = ['fade', 'slide_up', 'none'];
 
-const DEFAULT_POSITION = { title: 'center', subtitle: [0.5, 0.6], lower_third: 'bottom_left', tag: 'top_right', huazi: [0.5, 0.34], plain: 'bottom' };
 const FONT = '"PingFang SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif';
 
 export function normalizeTexts(texts, totalDuration) {
@@ -73,7 +73,7 @@ export function textHtml(t, W, H) {
   const rot = t.rotate || (t.style === 'huazi' ? -4 : 0);
 
   let pos;
-  const p = t.x != null || t.y != null ? [t.x ?? 0.5, t.y ?? 0.5] : (t.position || DEFAULT_POSITION[t.style]);
+  const p = t.x != null || t.y != null ? [t.x ?? 0.5, t.y ?? 0.5] : (t.position || TEXT_ANCHORS[t.style]);
   if (Array.isArray(p)) pos = `left:${Math.round(p[0] * W)}px;top:${Math.round(p[1] * H)}px;transform:translate(-50%,-50%) rotate(${rot}deg);text-align:center;`;
   else pos = {
     center: `left:50%;top:50%;transform:translate(-50%,-50%) rotate(${rot}deg);text-align:center;`,

@@ -17,7 +17,7 @@ import { reviewCut } from './cut-review.js';
 import { NanoError, need, withBaseDir } from './security.js';
 import { synthesizeLocal } from './synth.js';
 import { TOOLS } from './tool-defs.js';
-import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, runWiki } from './wiki.js';
+import { defaultSystemWikiDir, defaultUserWikiDir, recordProductionFromTool, readMarkdown, runWiki } from './wiki.js';
 
 export const PROTOCOL_VERSION = '2025-06-18';
 const SUPPORTED_VERSIONS = new Set(['2025-06-18', '2025-03-26', '2024-11-05']);
@@ -29,7 +29,14 @@ const DETAILS = ['full', 'summary', 'handoff', 'compact'];
 
 const HANDLERS = {
   ob_env: () => inspectEnv({ wikiDir: defaultUserWikiDir(), systemWikiDir: defaultSystemWikiDir() }),
-  ob_wiki: args => runWiki(args),
+  ob_wiki: args => {
+    // Tool-only clients can read the same immutable resource without installing Skills separately.
+    if (typeof args.key !== 'string' || !args.key.startsWith('ob-nano://')) return runWiki(args);
+    need(args.action === 'read' && [undefined, 'all', 'system'].includes(args.scope), 'Skill 资源仅支持只读访问');
+    const body = skillText(args.key);
+    if (body == null) throw new NanoError('NOT_FOUND', '未知 Skill 资源');
+    return { action: 'read', key: args.key, readOnly: true, ...readMarkdown(body, args.key, args) };
+  },
   ob_compile: args => (args.timelinePath || args.timeline ? reviewCut(args) : compileStoryboard(args)),
   ob_inspect: args => inspectBatch(args, { deadline: Date.now() + callBudgetMs({ knob: 'OB_INSPECT_BUDGET_SEC' }) }),
   ob_frame: args => extractFrame(args),
@@ -46,6 +53,12 @@ function loadSkillCatalog() {
   } catch {
     return [];
   }
+}
+
+function skillText(uri) {
+  const m = /^ob-nano:\/\/skills\/([a-z0-9-]+)$/.exec(uri);
+  const entry = m && loadSkillCatalog().find(x => x.dir === m[1]);
+  return entry ? fs.readFileSync(path.join(REPO_ROOT, 'skills', entry.dir, 'SKILL.md'), 'utf8') : null;
 }
 
 function toolError(err) {
@@ -275,14 +288,10 @@ export async function handleRpcMessage(msg) {
 
   if (method === 'resources/read') {
     const uri = String(params.uri || '');
-    const m = /^ob-nano:\/\/skills\/([a-z0-9-]+)$/.exec(uri);
-    const catalog = loadSkillCatalog();
-    const entry = m ? catalog.find(x => x.dir === m[1]) : null;
-    if (!entry) {
+    const text = skillText(uri);
+    if (text == null) {
       return { jsonrpc: '2.0', id: msg.id, error: { code: -32602, message: `Unknown resource: ${uri}` } };
     }
-    const file = path.join(REPO_ROOT, 'skills', entry.dir, 'SKILL.md');
-    const text = fs.readFileSync(file, 'utf8');
     return {
       jsonrpc: '2.0',
       id: msg.id,
