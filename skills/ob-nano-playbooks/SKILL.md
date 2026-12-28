@@ -1,6 +1,6 @@
 ---
 name: ob-nano-playbooks
-description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds.
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, translated subtitles (字幕翻译、本地化), raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds.
 ---
 
 # OB-Nano Playbooks
@@ -62,6 +62,15 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 3. Lay picture clips over the full narration, accounting for transition overlaps. Put the VO on the first clip: `audio:{mode:"dub", dubSrc:"vo/vo.wav", lCutSec:<length of the clips after it>}`, its whole text as `dialogue`, and `dialogue:""` or `audio:{mode:"mute"}` on the clips it runs over. A dub is cut off where its clip ends unless `lCutSec` carries it on; `dryRun:true` names what would be lost and suggests the value. Set `bgm` with ducking on.
 4. To replace the voice in a clip (dubbing), synthesise one line per sentence. Then set each clip's `audio` to `dub` with its line file and `jCutSec` 0.1–0.2 if the line should lead the picture.
 5. With a storyboard, `ob_synth({mode:"tts", shotsPath, castPath, out:"dubs"})` writes one file per shot and `{op:"from_shots", shotsPath, dubs:"dubs"}` puts every voice on its shot.
+
+### Translated subtitles (字幕翻译、本地化)
+
+1. Run `ob_inspect({path, transcribe:"true"})` on every source first, also when it was transcribed long ago: this measures when each word is said, which the translated line needs.
+2. Translate sentence by sentence: the same number of sentences in the same order, each closed with its own `.`, `?` or `!`. Split or join sentences only when the language demands it. Write the translation into the clip's `dialogue`; OB-Nano sets the times and line breaks. Never work out timestamps yourself.
+3. One clip with a long take is fine. A line stays on the first piece of a take that was cut, and runs on over the next pieces.
+4. With a finished `.srt`, translate the text only, load it with `subtitles.srtPath` and set `subtitles.sync:true`. Do the same when the voice was replaced or the cut has changed since.
+5. New voice in the other language: put the translated text in `dialogue` and the voice in the clip's `dub`, or mute the clips and use `audio.voiceover`. Subtitles then follow the new voice.
+6. `dryRun:true` reports subtitles that miss the speech. Check the first, a middle and the last line in the preview.
 
 ## 7. Raw-footage triage (素材整理)
 

@@ -1,5 +1,8 @@
 // Deterministic FFmpeg VAD dialogue alignment, edge-punctuation-safe line wrapping, and SRT / ASS generation.
 import { detectSubtitleFont, runFfmpeg } from './ffmpeg.js';
+import { lineLimit } from './subtitle-align.js';
+
+export { alignDialogueToRanges, splitDialogueClauses } from './subtitle-align.js';
 
 const NO_LINE_START = new Set([...'，。！？；：、）》」』】”’〉〕…—,.!?;:)]}']);
 const NO_LINE_END = new Set([...'（《「『【“‘〈〔([{']);
@@ -7,34 +10,6 @@ const BREAK_AFTER = new Set([...'。！？；，、：…—.!?;,:']);
 const isAsciiWord = ch => ch != null && /[A-Za-z0-9]/.test(ch);
 const isSpace = ch => ch != null && /\s/.test(ch);
 const visibleCount = arr => arr.filter(ch => !NO_LINE_START.has(ch) && !NO_LINE_END.has(ch) && !isSpace(ch)).length;
-
-export function splitDialogueClauses(text, maxChars = 16) {
-  const clean = String(text || '').replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!clean) return [];
-  // Keep sentence-ending punctuation (including paired ellipsis "……" and closing quotes) attached to its own clause.
-  const rawSentences = clean.split(/(?<=[。！？!?；;…][”’"'」』）)】》]*)(?![。！？!?；;…—”’"'」』）)】》])/u).map(s => s.trim()).filter(Boolean);
-  const clauses = [];
-  for (const sent of rawSentences) {
-    if ([...sent].length <= maxChars) {
-      clauses.push(sent);
-      continue;
-    }
-    const subParts = sent.split(/(?<=[，,、：:])(?<!\d[,:])(?![，,、：:”’"'」』）)】》])/u).map(s => s.trim()).filter(Boolean);
-    let buf = '';
-    for (const part of subParts) {
-      if (!buf) {
-        buf = part;
-      } else if ([...(buf + part)].length <= maxChars) {
-        buf += part;
-      } else {
-        clauses.push(buf);
-        buf = part;
-      }
-    }
-    if (buf) clauses.push(buf);
-  }
-  return clauses.filter(c => c.replace(/[，。！？；：、…—,.!?;:"'“”‘’「」『』（）()【】《》\s]/g, '').length > 0);
-}
 
 function fitsOneLine(chars, start, limit) {
   const rem = chars.length - start;
@@ -215,118 +190,6 @@ export async function detectSpeechRanges(file, duration, { noiseDb = null, minSi
   }
 }
 
-const PAUSE_SEC = 0.5;        // a silence this long separates two stretches of speech
-const NOISE_SEC = 0.6;        // only a sound shorter than this may be a prop or a breath, not speech
-const PAUSE_INSIDE_COST = 0.7;
-const RATE_WEIGHT = 4;        // characters after which a phrase stops weighing more: people never speak at one exact rate
-const MIN_CUE_SEC = 0.6;
-const MAX_ALIGN_CELLS = 4000; // phrases x blocks; longer lines keep the even spread
-
-const spokenLength = text => (text.match(/[\p{L}\p{N}]/gu) || []).length;
-
-// Every place a speaker may pause, including commas inside a short sentence. Numbers stay whole (1,000 or 10:30).
-function splitPhrases(text) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  const phrases = [];
-  let lead = '';
-  for (const part of clean.split(/(?<=[，,、：:；;。！？!?…—]\s*)(?<!\d[,:])(?![，,、：:；;。！？!?…—”’"'」』）)】》\s])/u)) {
-    if (spokenLength(part)) {
-      phrases.push(lead + part);
-      lead = '';
-    } else if (phrases.length) phrases[phrases.length - 1] += part;
-    else lead += part;
-  }
-  return phrases;
-}
-
-// Match phrases to the stretches of speech between pauses, in order. The best match keeps the speaking
-// rate even; a pause inside a phrase or a skipped short noise costs extra.
-function matchPhrases(phrases, blocks) {
-  const n = phrases.length;
-  const m = blocks.length;
-  const chars = [0];
-  const secs = [0];
-  for (const p of phrases) chars.push(chars.at(-1) + spokenLength(p));
-  for (const [a, b] of blocks) secs.push(secs.at(-1) + b - a);
-  const rate = chars[n] / secs[m];
-  const best = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(null));
-  best[0][0] = { cost: 0 };
-  const offer = (i, j, cost, from, group) => {
-    if (!best[i][j] || cost < best[i][j].cost) best[i][j] = { cost, from, group };
-  };
-  for (let i = 0; i <= n; i++) {
-    for (let j = 0; j < m; j++) {
-      const here = best[i][j];
-      if (!here) continue;
-      const sec = secs[j + 1] - secs[j];
-      if (sec <= NOISE_SEC) offer(i, j + 1, here.cost + 0.2 + sec / 2, here, null);
-      for (let i2 = i + 1; i2 <= n; i2++) {
-        for (let j2 = j + 1; j2 <= m; j2++) {
-          const count = chars[i2] - chars[i];
-          const off = Math.log(count / (secs[j2] - secs[j]) / rate);
-          offer(i2, j2, here.cost + Math.min(count, RATE_WEIGHT) * off * off + PAUSE_INSIDE_COST * (j2 - j - 1), here, { phrases: [i, i2], blocks: [j, j2] });
-        }
-      }
-    }
-  }
-  const groups = [];
-  for (let at = best[n][m]; at?.from; at = at.from) if (at.group) groups.unshift(at.group);
-  return groups.map(g => ({ text: phrases.slice(...g.phrases).join('').trim(), blocks: blocks.slice(...g.blocks) }));
-}
-
-// Spread the clauses of one group over its speech by length, stepping over the pauses in between.
-function spreadClauses(clauses, blocks) {
-  const weights = clauses.map(c => Math.max(1, [...c.replace(/\s+/g, '')].length));
-  const totalWeight = weights.reduce((a, b) => a + b, 0);
-  const total = blocks.reduce((sum, [a, b]) => sum + b - a, 0);
-  const at = (spoken, isStart) => {
-    for (const [a, b] of blocks) {
-      if (spoken < b - a - 1e-6 || (!isStart && spoken <= b - a + 1e-6)) return a + spoken;
-      spoken -= b - a;
-    }
-    return blocks.at(-1)[1];
-  };
-  let done = 0;
-  return clauses.map((text, i) => {
-    const start = at((done / totalWeight) * total, true);
-    done += weights[i];
-    return { start, end: at((done / totalWeight) * total, false), text };
-  });
-}
-
-export function alignDialogueToRanges(text, speechRanges, clipDuration, timelineOffset = 0, { maxChars = 16 } = {}) {
-  const clauses = splitDialogueClauses(text, maxChars);
-  if (!clauses.length || !(clipDuration > 0)) return [];
-
-  // Stretches of speech, joined across silences too short to be a pause.
-  let blocks = [];
-  for (const [s, e] of Array.isArray(speechRanges) ? speechRanges : []) {
-    const start = Math.max(0, s);
-    const end = Math.min(clipDuration, e);
-    if (!(end > start)) continue;
-    if (blocks.length && start - blocks.at(-1)[1] < PAUSE_SEC) blocks.at(-1)[1] = Math.max(blocks.at(-1)[1], end);
-    else blocks.push([start, end]);
-  }
-  if (!blocks.length || blocks.at(-1)[1] - blocks[0][0] < 0.25) blocks = [[0.08, Math.max(0.3, clipDuration - 0.08)]];
-
-  const phrases = blocks.length > 1 ? splitPhrases(text) : [];
-  const groups = phrases.length && phrases.length * blocks.length <= MAX_ALIGN_CELLS ? matchPhrases(phrases, blocks) : [];
-  const cues = groups.length
-    ? groups.flatMap(g => spreadClauses(splitDialogueClauses(g.text, maxChars), g.blocks))
-    : spreadClauses(clauses, [[blocks[0][0], blocks.at(-1)[1]]]);
-
-  // Give short cues time to be read, without overlapping the next one.
-  return cues.map((cue, i) => {
-    const limit = cues[i + 1]?.start ?? clipDuration;
-    const end = Math.max(cue.start + 0.15, cue.end, Math.min(limit, cue.start + MIN_CUE_SEC));
-    return {
-      start: Number((timelineOffset + cue.start).toFixed(3)),
-      end: Number((timelineOffset + end).toFixed(3)),
-      text: cue.text
-    };
-  });
-}
-
 function fmtSrtTime(sec) {
   const ms = Math.max(0, Math.round(sec * 1000));
   const h = Math.floor(ms / 3600000);
@@ -338,7 +201,7 @@ function fmtSrtTime(sec) {
 
 export function formatSrt(cues, { avoidEdgePunctuation = true, maxChars = 16 } = {}) {
   return cues.map((c, idx) => {
-    const body = avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, maxChars) : c.text;
+    const body = avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, lineLimit(c.text, maxChars)) : c.text;
     return `${idx + 1}\n${fmtSrtTime(c.start)} --> ${fmtSrtTime(c.end)}\n${body}\n`;
   }).join('\n');
 }
@@ -421,7 +284,7 @@ export function formatAss(cues, {
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'
   ];
   for (const c of cues) {
-    const wrapped = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, maxChars) : c.text).replace(/\n/g, '\\N');
+    const wrapped = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(c.text, lineLimit(c.text, maxChars)) : c.text).replace(/\n/g, '\\N');
     let payload = wrapped;
     if (karaoke) {
       const durCs = Math.max(10, Math.round((c.end - c.start) * 100));

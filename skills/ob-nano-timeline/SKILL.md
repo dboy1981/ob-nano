@@ -79,7 +79,7 @@ Use `trim:[in,out]` in source seconds. Top-level clip start/end trigger a dry-ru
 | `focus` | Original-image point, timed points or `"auto"` for cover (below). Jianying drafts carry it as position keyframes; FCPXML and OTIO omit it. |
 | `motion` | Push-in / pan keyframes (see Motion) |
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
-| `dialogue` | Subtitle text for this clip; without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
+| `dialogue` | Subtitle text for this clip, in any language: the original line or its translation. Without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
 | `audio` | `{ "mode": "original" \| "dub" \| "mute", "dubSrc", "jCutSec", "lCutSec", "levelMatch" }` — `levelMatch: false` keeps this clip out of level matching (a whisper, a shout). `jCutSec` starts the sound that many seconds before the picture, `lCutSec` lets it run on over the next clips. The take's own sound stays in step with the picture, so it can only give what lies outside `trim`. A `dub` starts with its clip and is cut off where the clip ends, unless `lCutSec` carries it on |
 | `overlays` | `[{ "src": "logo.png", "start": 0, "end": 2, "x": "W-w-40", "y": "40" }]`, times in clip seconds, x/y as FFmpeg expressions (default centred). Images stay up from `start` to `end`; a video overlay plays from its first frame at `start` and ends when it runs out. Optional `widthRatio` (number >0 to 1) scales either kind proportionally to that fraction of canvas width, rounded to even pixels. Omit for native size. Use `x:"W*0.94-w",y:"H*0.12"` to anchor against the scaled size. Tall overlays can extend beyond the frame. Check preview. |
 
@@ -204,7 +204,8 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `cues` | Optional explicit `[{ "start", "end", "text" }]` array (e.g. from `ob_synth(mode="tts")` reply) |
 | `srtPath` | Optional existing `.srt` file path to import directly for burn-in and Jianying native subtitle tracks |
 | `fontSize`, `color`, `y`, `marginBottom` | Subtitle size (px), hex `#RRGGBB` colour, vertical position (`y` 0–1 top-to-bottom or `marginBottom` 0–0.9 from bottom — e.g. `y: 0.76` for Douyin safe zone); applied consistently to burn-in and Jianying native subtitles |
-| `vadAlign` | Default `true`: `dialogue` follows the detected speech (clip audio or top-level `voiceover`), and a pause of 0.5 s or more at punctuation starts a new cue when the speaker resumes. `false` spreads it evenly |
+| `sync` | For `cues` / `srtPath`: `true` moves them onto the speech that is heard, in order and with their text unchanged (`cueSync` counts the moved ones). Left out, the times are kept and a warning names cues that are not on screen when somebody speaks, with the edit that fixes them in `suggestedOps`. `false`: the times are meant that way |
+| `vadAlign` | Default `true`: `dialogue` follows the speech that is heard (the clip's own sound or dub; top-level `voiceover` when the clip is muted). With a cached `ob_inspect` transcript it follows the spoken words, also under music, and a translation follows the original sentence by sentence. Without one it follows the pauses: 0.5 s or more at punctuation starts a new cue. `false` spreads it evenly |
 | `avoidEdgePunctuation` | `false` to allow punctuation at line starts |
 
 ## Choosing sentences

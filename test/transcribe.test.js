@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
-import { dropSoundTags, isSoundTag, parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
+import { dropSoundTags, dtwPreset, dtwWords, isSoundTag, parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
 
 // whisper.cpp writes token text as raw bytes; build fixtures the same way (latin1 = byte-for-byte).
 const bytes = s => Buffer.from(s, 'utf8').toString('latin1');
@@ -71,6 +71,38 @@ test('声音标注不算人声：整段都是标注才去掉，被停顿拆开�
   assert.deepEqual(left('(soft', 'music)', '你好。', '(Bell)'), ['你好。']);
   assert.deepEqual(left('（没有说完', '后面还有话'), ['（没有说完', '后面还有话']);
   assert.deepEqual(left('你好', '再见'), ['你好', '再见']);
+});
+
+test('精确计时：按模型名启用；整句落在真正开口处，句尾最后一个字不拖到下一句', () => {
+  const presets = { 'ggml-base.bin': 'base', 'ggml-small.en.bin': 'small.en', 'ggml-large-v3-turbo-q5_0.bin': 'large.v3.turbo', 'ggml-large-v2.bin': 'large.v2', 'ggml-large.bin': null, 'ggml-fake.bin': null, 'custom.bin': null };
+  for (const [name, preset] of Object.entries(presets)) assert.equal(dtwPreset(path.join('models', name)), preset, name);
+
+  // Measured by whisper base on speech at 1.2-2.24 and 5.05-6.44 s, with music under it. Its usual times came out as 0 and 3.6.
+  const said = [['你', 1.32], ['怎么', 1.64], ['又', 1.86], ['来了?', 2.48], ['我', 5.14], ['说', 5.3], ['过', 5.5], ['这里', 5.84], ['不', 6.04], ['欢', 6.22], ['迎', 6.38], ['你。', 8.4]]
+    .map(([w, d], i) => ({ w, d, s: i / 2, e: i / 2 + 0.5, p: 1, g: 0 }));
+  const music = wordsToSegments(dtwWords(said, [[0, 20]]));
+  assert.deepEqual(music.map(s => s.text), ['你怎么又来了?', '我说过这里不欢迎你。']);
+  [[1.2, 2.24], [5.05, 6.44]].forEach(([a, b], i) => {
+    assert.ok(Math.abs(music[i].start - a) < 0.15 && Math.abs(music[i].end - b) < 0.35, JSON.stringify(music[i]));
+  });
+  const clean = wordsToSegments(dtwWords(said, [[1.2, 2.24], [5.05, 6.44], [8.3, 10]]));
+  assert.deepEqual(clean.map(s => s.end), [2.24, 6.44]);
+  assert.equal(dtwWords(said.map(({ d, ...w }) => w)), null, '没有精确时间就用原来的办法');
+});
+
+test('旧版 whisper-cli 不认识精确计时参数时自动退回，照常转写', { skip: process.platform === 'win32' && '假 whisper-cli 是 shebang 脚本，Windows 不能直接执行' }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 旧版 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = writeFakeWhisper(dir);
+  fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace('const wav =', "if (args.includes('-nfa')) process.exit(0);\nif (args.includes('-dtw')) process.exit(1);\nconst wav ="));
+  fs.writeFileSync(path.join(dir, 'ggml-base.bin'), 'model');
+  withEnv(t, { OB_NANO_WHISPER: bin, OB_NANO_WHISPER_MODEL: path.join(dir, 'ggml-base.bin'), OB_NANO_WHISPER_LANG: undefined, OB_NANO_WHISPER_PROMPT: undefined });
+  const voice = path.join(dir, 'voice.wav');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=5.5', voice]);
+  const { items } = await callTool('ob_inspect', { path: voice, transcribe: 'true' });
+  assert.equal(items[0].segments.length, 4);
+  const calls = fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(calls.map(a => [a.includes('-dtw'), a.includes('-nfa')]), [[true, true], [true, false], [false, false]]);
 });
 
 function writeFakeWhisper(dir) {

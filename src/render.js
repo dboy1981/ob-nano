@@ -26,7 +26,9 @@ import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle, installJianyingDraft } from './nle-export.js';
 import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
-import { alignDialogueToRanges, detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
+import { detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
+import { alignLine, lineLimit, runsOn, settleWords, speechUnits, strayCues, syncCues } from './subtitle-align.js';
+import { estimateSpeechSeconds } from './compile.js';
 import { resolveCanvasSize } from './synth.js';
 import { normalizePathKey } from './productions.js';
 import { reviewLayout, repeatedRanges } from './visual-review.js';
@@ -42,7 +44,7 @@ function subtitlePngHtml(cueText, { width, height, fontSize, fontName, color = n
   const cleanFont = String(fontName || '').replace(/[\r\n;{}]+/g, ' ').trim();
   const cssFont = cleanFont ? `${JSON.stringify(cleanFont)},` : '';
   const safeColor = /^#[0-9a-f]{3,8}$/i.test(String(color || '').trim()) ? String(color).trim() : '#fff';
-  const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(cueText, maxChars) : cueText)
+  const text = (avoidEdgePunctuation ? wrapAvoidEdgePunctuation(cueText, lineLimit(cueText, maxChars)) : cueText)
     .split(/\r?\n/)
     .map(htmlEscape)
     .join('<br>');
@@ -866,17 +868,18 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const allCues = [];
   const subSource = subSpec.source || 'auto';
   let transcriptClips = 0;
-  let voVadRanges = null;
-  const getVoiceoverSpeech = async () => {
-    if (voVadRanges !== null) return voVadRanges;
-    if (!voiceoverList.length) return (voVadRanges = []);
-    const vo = voiceoverList[0];
-    const info = await probeMedia(vo.absSrc);
-    const dur = info.duration || totalDuration;
-    const raw = await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(vo.absSrc), duration: dur },
-      () => detectSpeechRanges(vo.absSrc, dur));
-    voVadRanges = raw.map(([s, e]) => [s + vo.at, e + vo.at]);
-    return voVadRanges;
+  // Where the narration speaks, in programme seconds.
+  let voSpeech = null;
+  const voiceoverSpeech = async () => {
+    if (voSpeech) return voSpeech;
+    voSpeech = [];
+    for (const vo of voiceoverList) {
+      const { duration } = await probeMedia(vo.absSrc);
+      const ranges = await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(vo.absSrc), duration },
+        () => detectSpeechRanges(vo.absSrc, duration));
+      voSpeech.push(ranges.map(range => range.map(t => t + vo.at)));
+    }
+    return voSpeech;
   };
   // The part of the file that is heard with a clip, and where its seconds land in the clip.
   const heardIn = c => (c.absDub ? { file: c.absDub, from: 0, to: c.lead + c.clipDuration + c.tail, map: t => t - c.lead }
@@ -890,6 +893,52 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
       .filter(([s, e]) => e > s + 0.08);
   };
+  const isHeard = c => Boolean(c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent));
+  // Words of a file with a transcript, in programme seconds.
+  const wordsOf = (file, { from, to, map }, offset) => settleWords((readCachedTranscript(file)?.segments ?? []).flatMap(s => s.words || []))
+    .filter(w => w.e > from + 0.02 && w.s < to - 0.02)
+    .map(({ s, e, w }) => ({ w, s: offset + map(Math.max(from, s)), e: offset + map(Math.min(to, e)) }));
+  const narration = async () => {
+    const speech = await voiceoverSpeech();
+    return voiceoverList.map((vo, i) => ({ words: wordsOf(vo.absSrc, { from: 0, to: totalDuration - vo.at, map: t => t }, vo.at), speech: speech[i] }));
+  };
+  // What is said during a clip, in programme seconds. A clip whose own sound is off follows the narration.
+  const voiceOf = async c => {
+    const start = c.timelineStart - c.lead;
+    const end = c.timelineStart + c.clipDuration + c.tail;
+    const heard = isHeard(c) || !voiceoverList.length ? heardIn(c) : null;
+    if (heard) return { start, end, words: wordsOf(heard.file, heard, c.timelineStart), speech: (await speechIn(c, heard)).map(r => r.map(t => t + start)) };
+    const voices = voiceoverList.length ? await narration() : [];
+    return {
+      start, end,
+      words: voices.flatMap(v => v.words).filter(w => (w.s + w.e) / 2 > start && (w.s + w.e) / 2 < end),
+      speech: voices.flatMap(v => v.speech).map(([s, e]) => [Math.max(start, s), Math.min(end, e)]).filter(([s, e]) => e > s + 0.08)
+    };
+  };
+  // Music under a voice hides its pauses: one unbroken sound over the whole clip says nothing about when somebody speaks.
+  const isMasked = (c, voice) => !c.absDub && isHeard(c) && !voice.words.length && voice.speech.length === 1
+    && voice.end - voice.start > 4 && voice.speech[0][1] - voice.speech[0][0] > (voice.end - voice.start) * 0.95;
+  // A take cut into pieces keeps its whole line on the first one: go on into the next pieces where it runs on.
+  const voiceOfLine = async i => {
+    const voice = await voiceOf(resolvedClips[i]);
+    const { dialogue } = resolvedClips[i];
+    const spoken = () => voice.speech.reduce((sum, [s, e]) => sum + e - s, 0);
+    let last = i;
+    for (let k = i + 1; k < resolvedClips.length; k++) {
+      const [prev, next] = [resolvedClips[k - 1], resolvedClips[k]];
+      if (tl.clips[k].dialogue != null || next.absSrc !== prev.absSrc || next.absDub || prev.absDub || !isHeard(prev) || !isHeard(next)
+        || next.trimStart < prev.trimEnd - 0.05) break;
+      const more = await voiceOf(next);
+      if (!runsOn(dialogue, voice.words, more.words, { seconds: estimateSpeechSeconds(dialogue), spoken: spoken() })) break;
+      voice.words.push(...more.words);
+      voice.speech.push(...more.speech);
+      voice.end = more.end;
+      last = k;
+    }
+    return { voice, last };
+  };
+  let cueSync = null;
+  const cueOps = [];
   if (subMode !== 'none') {
     if (Array.isArray(subSpec.cues) && subSpec.cues.length) {
       for (const cue of subSpec.cues) {
@@ -908,21 +957,52 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       for (const vo of voiceoverList) {
         const tr = readCachedTranscript(vo.absSrc);
         if (!tr) continue;
-        const words = tr.segments.flatMap(s => s.words || []);
+        const words = settleWords(tr.segments.flatMap(s => s.words || []));
         const cues = transcriptCues(words, { file: vo.absSrc, from: 0, to: totalDuration - vo.at, map: t => t, offset: vo.at, maxChars });
         if (cues.length) transcriptClips++;
         allCues.push(...cues);
       }
     }
-    if (!allCues.length) {
+    const written = allCues.length > 0 && !transcriptClips;
+    if (written) {
+      // Times that came with the text: check them against the voices, or follow the voices when asked to.
+      const clear = [];
+      const masked = [];
+      const voices = voiceoverList.length ? await narration() : [];
       for (const c of resolvedClips) {
-        const length = c.lead + c.clipDuration + c.tail;
-        const heard = heardIn(c);
+        if (!isHeard(c)) continue;
+        const voice = await voiceOf(c);
+        (isMasked(c, voice) ? masked : voices).push(voice);
+      }
+      for (const v of voices) clear.push(...(v.words.length ? speechUnits(v.words) : v.speech.map(([start, end]) => ({ start, end, final: false }))));
+      clear.sort((x, y) => x.start - y.start);
+      const isClear = c => !masked.some(v => (c.start + c.end) / 2 > v.start && (c.start + c.end) / 2 < v.end);
+      const known = allCues.filter(isClear);
+      if (subSpec.sync === true && known.length && clear.length) {
+        const words = voices.every(v => v.words.length) ? voices.flatMap(v => v.words).sort((x, y) => x.s - y.s) : [];
+        const synced = syncCues(known, { units: clear, words, end: totalDuration });
+        const before = new Set(known.map(c => `${c.start.toFixed(2)} ${c.end.toFixed(2)} ${c.text}`));
+        cueSync = { total: allCues.length, moved: synced.filter(c => !before.has(`${c.start.toFixed(2)} ${c.end.toFixed(2)} ${c.text}`)).length };
+        allCues.splice(0, allCues.length, ...[...synced, ...allCues.filter(c => !isClear(c))].sort((x, y) => x.start - y.start));
+      } else if (subSpec.sync == null) {
+        const stray = strayCues(known, clear);
+        if (stray.length >= 2 || (stray.length && stray.length >= known.length / 4)) {
+          const at = stray.slice(0, 8).map(n => `${known[n - 1].start.toFixed(1)}s`).join('、');
+          warnings.push(`${stray.length} 条字幕和说话时间对不上（${at}${stray.length > 8 ? ' 等' : ''}）。设 subtitles.sync=true 按人声重新对齐，确认时间无误则设为 false`);
+          cueOps.push({ op: 'settings', subtitles: { sync: true } });
+        }
+      }
+      if (subSpec.sync === true && masked.length) warnings.push(`有 ${masked.length} 段背景声盖住了说话的停顿，这些字幕保持原时间。先用 ob_inspect 转写这些素材再渲染，才能对齐`);
+    }
+    if (!allCues.length) {
+      const unclear = [];
+      for (let i = 0; i < resolvedClips.length; i++) {
+        const c = resolvedClips[i];
         if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
-          const spoken = c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent);
-          const tr = spoken ? readCachedTranscript(heard.file) : null;
+          const heard = isHeard(c) ? heardIn(c) : null;
+          const tr = heard ? readCachedTranscript(heard.file) : null;
           if (tr) {
-            const words = tr.segments.flatMap(s => s.words || []);
+            const words = settleWords(tr.segments.flatMap(s => s.words || []));
             const cues = transcriptCues(words, { ...heard, offset: c.timelineStart, maxChars });
             if (cues.length) transcriptClips++;
             allCues.push(...cues);
@@ -930,21 +1010,14 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           }
         }
         if (!c.dialogue) continue;
-        let speechRanges = [];
-        if (subSpec.vadAlign !== false) {
-          if (heard) {
-            speechRanges = await speechIn(c, heard);
-          } else if (voiceoverList.length) {
-            const voSpeech = await getVoiceoverSpeech();
-            const winStart = c.timelineStart - c.lead;
-            const winEnd = winStart + length;
-            speechRanges = voSpeech
-              .map(([s, e]) => [Math.max(0, s - winStart), Math.min(length, e - winStart)])
-              .filter(([s, e]) => e > s + 0.08);
-          }
-        }
-        allCues.push(...alignDialogueToRanges(c.dialogue, speechRanges, length, c.timelineStart - c.lead, { maxChars }));
+        const { voice, last } = subSpec.vadAlign === false
+          ? { voice: { start: c.timelineStart - c.lead, end: c.timelineStart + c.clipDuration + c.tail }, last: i }
+          : await voiceOfLine(i);
+        if (voice.speech && isMasked(c, voice) && estimateSpeechSeconds(c.dialogue) < (voice.end - voice.start) * 0.6) unclear.push(i + 1);
+        allCues.push(...alignLine(c.dialogue, { ...voice, maxChars }));
+        i = last;
       }
+      if (unclear.length) warnings.push(`第 ${unclear.slice(0, 8).join('、')}${unclear.length > 8 ? ` 等 ${unclear.length}` : ''} 段的背景声盖住了说话的停顿，字幕时间只能估算。先用 ob_inspect 转写这些素材再渲染，字幕会按说话时间出现`);
     }
   }
   const hasSpokenAudio = Boolean(voiceoverList.length || resolvedClips.some(c => c.absDub || c.dialogue));
@@ -984,9 +1057,10 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       dialogueClips: resolvedClips.filter(c => c.dialogue).length,
       transcriptClips,
       cueCount: allCues.length,
+      ...(cueSync && { cueSync }),
       warnings: [...warnings, ...found.warnings],
-      ...(found.suggestedOps.length ? {
-        suggestedOps: found.suggestedOps,
+      ...(found.suggestedOps.length || cueOps.length ? {
+        suggestedOps: [...cueOps, ...found.suggestedOps],
         next: '确认后用 ob_render({timelinePath, ops: suggestedOps}) 一次应用，可用 undo 撤销'
       } : {})
     };
@@ -1029,12 +1103,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       const heard = c.absDub || (c.audioMode === 'original' && !c.scriptedSilent) ? heardIn(c) : null;
       if (heard) out.push(...(await speechIn(c, heard)).map(range => range.map(t => t + c.timelineStart - c.lead)));
     }
-    for (const v of voiceoverList) {
-      const { duration } = await probeMedia(v.absSrc);
-      const ranges = await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(v.absSrc), duration },
-        () => detectSpeechRanges(v.absSrc, duration));
-      out.push(...ranges.map(range => range.map(t => t + v.at)));
-    }
+    out.push(...(await voiceoverSpeech()).flat());
     return out;
   };
 
@@ -1136,6 +1205,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       res: `${width}x${height}`,
       fps,
       cueCount: allCues.length,
+      ...(cueSync && { cueSync }),
       ...(framing.length && { framing }),
       qcWarnings: [...warnings, ...(left ? [left] : []), ...unresolvedTakeWarnings(pieces)],
       next: '没有渲染成片，也没有做成片检查。画面和声音请在剪辑软件里看一遍；需要成片时去掉 draftOnly 再调用'
@@ -1487,6 +1557,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     ...(framing.length && { framing }),
     subtitleEngine,
     cueCount: allCues.length,
+    ...(cueSync && { cueSync }),
     segments: { total: segFiles.length, renderedThisCall: rendered, reused: segFiles.length - rendered },
     verified: Boolean(finalInfo.video && finalInfo.audio && measured?.decodeOk),
     qcWarnings

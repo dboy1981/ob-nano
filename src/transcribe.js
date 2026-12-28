@@ -3,17 +3,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cacheDir, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { throwIfCancelled } from './cancel.js';
 import { findWhisperModel, locateTools, runBinary, runFfmpeg } from './ffmpeg.js';
 import { withTempDir } from './security.js';
+import { lineLimit } from './subtitle-align.js';
 import { detectSpeechRanges } from './subtitles.js';
 
 const CACHE_VERSION = 3;
 // Nudges the multilingual models towards Simplified Chinese without hurting other languages.
 const DEFAULT_PROMPT = '以下是普通话的句子，使用简体中文。';
 const SENTENCE_END = /[。！？!?….]$/u;
+const CLAUSE_END = /[，,、；;：:]$/u;
 const PUNCT_ONLY = /^[\s\p{P}\p{S}]+$/u;
 const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_SEGMENT_SEC = 12;
+const DTW_MODELS = /^ggml-(tiny|base|small|medium|large)(?:-(v[123]))?(-turbo)?(\.en)?(?:-q\d\w*)?\.bin$/i;
+const DTW_LAG = 0.1; // the measured moment lies about this far inside the word
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
 function decodeComplete(bytes) {
@@ -37,7 +42,7 @@ export function parseWhisperJson(buffer) {
   const flush = () => {
     if (!cur) return;
     const text = (decodeComplete(Buffer.from(cur.bytes, 'latin1')) ?? Buffer.from(cur.bytes, 'latin1').toString('utf8')).trim();
-    if (text) words.push({ s: sec(cur.from), e: sec(Math.max(cur.from, cur.to)), w: text, p: Math.round(cur.p * 100) / 100, g: group });
+    if (text) words.push({ s: sec(cur.from), e: sec(Math.max(cur.from, cur.to)), w: text, p: Math.round(cur.p * 100) / 100, g: group, ...(cur.d != null && { d: cur.d }) });
     cur = null;
   };
 
@@ -51,6 +56,7 @@ export function parseWhisperJson(buffer) {
       const from = Number(tok.offsets?.from ?? seg.offsets?.from ?? 0);
       const to = Number(tok.offsets?.to ?? from);
       const p = Number.isFinite(tok.p) ? tok.p : 1;
+      const d = Number.isFinite(tok.t_dtw) && tok.t_dtw >= 0 ? tok.t_dtw / 100 : null;
       const text = decodeComplete(Buffer.from(bytes, 'latin1'));
       const curComplete = cur ? decodeComplete(Buffer.from(cur.bytes, 'latin1')) : '';
       const extend = () => {
@@ -64,7 +70,7 @@ export function parseWhisperJson(buffer) {
         extend(); // punctuation belongs to the previous word
       } else if (!cur || bytes.startsWith(' ') || text == null || CJK.test(text) || CJK.test(curComplete)) {
         flush();
-        cur = { bytes, from, to, p };
+        cur = { bytes, from, to, p, d };
       } else {
         extend(); // sub-word continuation such as "timest" + "amps"
       }
@@ -74,6 +80,61 @@ export function parseWhisperJson(buffer) {
   }
   flush();
   return { language, words };
+}
+
+// Name whisper.cpp uses for the alignment heads of a model file, or null when it has none for it.
+export function dtwPreset(modelPath) {
+  const [, size, version, turbo, english] = DTW_MODELS.exec(path.basename(modelPath || '')) ?? [];
+  if (!size || (size.toLowerCase() === 'large') !== Boolean(version)) return null;
+  return [size, version, turbo && 'turbo', english && 'en'].filter(Boolean).join('.').toLowerCase();
+}
+
+const lettersIn = w => (w.w.match(/[\p{L}\p{N}]/gu) || []).length || 1;
+
+// Word times from whisper's own attention (-dtw). Its usual times are spread evenly over a segment and can be off by
+// seconds, above all with music under the voice; these stay within about a tenth of one. Only the last word before a
+// pause is measured too late, anywhere up to the next sentence: it follows the others at their pace instead.
+// speech: [[start, end]] where the pauses are audible. Returns null without such times.
+export function dtwWords(words, speech = []) {
+  if (!words.length || words.filter(w => w.d != null).length < words.length * 0.9) return null;
+  const starts = [];
+  for (const [i, w] of words.entries()) starts.push(Math.max(starts[i - 1] ?? 0, (w.d ?? w.s) - DTW_LAG));
+  const opens = i => i === 0 || words[i - 1].g !== words[i].g || SENTENCE_END.test(words[i - 1].w);
+  const paces = words.slice(1).flatMap((_, i) => (opens(i + 1) || starts[i + 1] - starts[i] > 1 ? [] : [(starts[i + 1] - starts[i]) / lettersIn(words[i])]))
+    .filter(pace => pace > 0).sort((a, b) => a - b);
+  const pace = paces[Math.floor(paces.length / 2)] ?? (CJK.test(words[0].w) ? 0.22 : 0.07);
+  const out = [];
+  words.forEach(({ d: _d, ...w }, i) => {
+    const prev = out[i - 1];
+    const next = starts[i + 1] ?? Infinity;
+    let s = Math.max(starts[i], prev?.s ?? 0);
+    const closes = i === words.length - 1 || opens(i + 1) || CLAUSE_END.test(w.w);
+    if (!opens(i) && (closes || next - s < 0.12)) {
+      const due = prev.s + lettersIn(prev) * pace;
+      if (s - prev.s > Math.max(0.35, lettersIn(prev) * pace * 1.8)) s = due;
+    }
+    const length = lettersIn(w) * pace * (closes || next - s > 0.8 ? 1.3 : 2.5);
+    let e = Math.max(s + 0.04, Math.min(next, s + length));
+    const hits = speech.filter(([a, b]) => b > s + 0.02 && a < e - 0.02);
+    if (hits.length) {
+      s = Math.max(s, hits[0][0]);
+      e = Math.min(e, hits.at(-1)[1]);
+    } else if (opens(i)) {
+      const [from, to] = speech.find(([a]) => a >= e - 0.02 && a < next + 0.3) ?? [s, e];
+      e = Math.min(to, from + e - s);
+      s = from;
+    } else {
+      // Past the end of what is audible: it was the last thing said there.
+      const to = speech.findLast(([, b]) => b <= s + 0.02)?.[1];
+      if (to != null && to > prev.s) {
+        s = Math.max(prev.s, Math.min(prev.e, to - 0.05));
+        prev.e = Math.max(prev.s, Math.min(prev.e, s));
+        e = Math.max(s, to);
+      }
+    }
+    out.push({ ...w, s, e });
+  });
+  return out.map(w => ({ ...w, s: sec(w.s * 1000), e: sec(Math.max(w.e, w.s + 0.04) * 1000) }));
 }
 
 // whisper's token times absorb leading/trailing silence into words; trim each word to the audible
@@ -163,7 +224,6 @@ export function wordsToSegments(words, { pauseSec = 0.6, maxSec = MAX_SEGMENT_SE
   }));
 }
 
-const CLAUSE_END = /[，,、；;：:]$/u;
 const TRAILING_SOFT_PUNCT = /[，,、；;：:。.]+$/u;
 
 // Subtitle cues for the part of a source heard in a clip: words in source range [from, to] are
@@ -172,6 +232,7 @@ export function transcriptCues(words, { from = 0, to = Infinity, speed = 1, map 
   const inside = words.filter(w => w.e > from + 0.02 && w.s < to - 0.02);
   // map: source seconds -> clip seconds (speed ramps); otherwise a constant speed.
   const place = t => { const c = Math.min(to, Math.max(from, t)); return offset + (map ? map(c) : (c - from) / speed); };
+  const limit = lineLimit(joinWords(inside), maxChars);
   const cues = [];
   let cur = [];
   const len = list => [...joinWords(list)].length;
@@ -183,7 +244,7 @@ export function transcriptCues(words, { from = 0, to = Infinity, speed = 1, map 
   };
   for (const w of inside) {
     const prev = cur.at(-1);
-    if (prev && (w.s - prev.e >= pauseSec || len([...cur, w]) > maxChars)) flush();
+    if (prev && (w.s - prev.e >= pauseSec || len([...cur, w]) > limit)) flush();
     cur.push(w);
     if (SENTENCE_END.test(w.w) || (CLAUSE_END.test(w.w) && len(cur) >= 4)) flush();
   }
@@ -288,9 +349,10 @@ export function readCachedTranscript(absPath) {
 export async function transcribeMedia(absPath, { duration = 0 } = {}) {
   const cfg = whisperSettings();
   if (!cfg.ready) return null;
+  const dtw = dtwPreset(cfg.model);
   const key = {
     kind: 'whisper', v: CACHE_VERSION, file: fileFingerprint(absPath),
-    model: fileFingerprint(cfg.model), language: cfg.language, prompt: cfg.prompt
+    model: fileFingerprint(cfg.model), language: cfg.language, prompt: cfg.prompt, ...(dtw && { dtw })
   };
   let cacheFile = null;
   try {
@@ -310,10 +372,24 @@ export async function transcribeMedia(absPath, { duration = 0 } = {}) {
     const args = ['-m', cfg.model, '-f', wav, '-l', cfg.language, '-ojf', '-of', outBase, '-np'];
     if (cfg.prompt) args.push('--prompt', cfg.prompt);
     const timeoutMs = Math.min(30 * 60_000, 60_000 + Math.ceil(Number(duration) || 0) * 2_000);
-    await runBinary(cfg.whisper, args, { step: 'whisper', timeoutMs });
-    const result = parseWhisperJson(fs.readFileSync(`${outBase}.json`));
+    const json = `${outBase}.json`;
+    // Exact word times need a recent whisper.cpp, and flash attention off where that is the default. An older one
+    // stops at the unknown option, some with exit code 0, and then runs again without.
+    const variants = dtw ? [['-dtw', dtw, '-nfa'], ['-dtw', dtw], []] : [[]];
+    for (const [i, extra] of variants.entries()) {
+      const last = i === variants.length - 1;
+      try {
+        await runBinary(cfg.whisper, [...args, ...extra], { step: 'whisper', timeoutMs });
+      } catch (err) {
+        throwIfCancelled();
+        if (last || err.details?.timeoutMs) throw err;
+        fs.rmSync(json, { force: true });
+      }
+      if (fs.existsSync(json)) break;
+    }
+    const result = parseWhisperJson(fs.readFileSync(json));
     const speech = await detectSpeechRanges(wav, Number(duration) || result.words.at(-1)?.e || 0);
-    const words = snapWordsToSpeech(remapDriftedSegments(result.words, speech), speech).map(({ g: _g, ...w }) => w);
+    const words = (dtwWords(result.words, speech) ?? snapWordsToSpeech(remapDriftedSegments(result.words, speech), speech)).map(({ g: _g, d: _d, ...w }) => w);
     return { ...result, words };
   });
 
