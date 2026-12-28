@@ -158,6 +158,16 @@ function sameRealFile(a, b, platform = process.platform) {
   }
 }
 
+function copyDirTreeSync(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const from = path.join(srcDir, entry.name);
+    const to = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) copyDirTreeSync(from, to);
+    else if (entry.isFile()) fs.copyFileSync(from, to);
+  }
+}
+
 function totalDirBytes(dir) {
   if (!fs.existsSync(dir)) return 0;
   let sum = 0;
@@ -280,7 +290,8 @@ export function installJianyingDraft(sourceDraftDir, {
   removeSafe(stageDir);
 
   try {
-    fs.cpSync(srcDir, stageDir, { recursive: true });
+    // Avoid fs.cpSync native fast-path aborts (0xC0000409) on non-ASCII Windows paths (Node.js #63970).
+    copyDirTreeSync(srcDir, stageDir);
     const materialsSizeBytes = totalDirBytes(path.join(stageDir, 'Resources'));
     const coverFile = String(draftMeta.draft_cover || '').trim();
 

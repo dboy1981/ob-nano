@@ -3,7 +3,7 @@ import { need } from './security.js';
 // Keep private editorial metadata readable, but never silently apply an entire clip
 // when a caller explicitly requested an in/out point in the wrong dialect.
 const outputKeys = new Set(
-  'path aspect resolution fps fit visualReview verifySheet maxSeconds maxMB maxTruePeakDb hwAccel exportNle nleCopyMedia crf quality sharpness'.split(
+  'path aspect resolution fps fit visualReview verifySheet maxSeconds maxMB maxTruePeakDb hwAccel exportNle nleCopyMedia nleInstall nleDraftName nleCover crf quality sharpness'.split(
     ' '
   )
 );
@@ -58,6 +58,20 @@ export function videoSettings(tl, preview, dryRun, warnings) {
   need(
     o.hwAccel == null || ['auto', 'cpu', 'none', 'libx264', 'h264_videotoolbox', 'h264_nvenc'].includes(o.hwAccel),
     'output.hwAccel 无效'
+  );
+  need(
+    o.nleInstall == null ||
+      typeof o.nleInstall === 'boolean' ||
+      (typeof o.nleInstall === 'string' && o.nleInstall.trim().length > 0),
+    'output.nleInstall 须为布尔值或目录路径'
+  );
+  need(
+    o.nleDraftName == null || (typeof o.nleDraftName === 'string' && o.nleDraftName.trim().length > 0),
+    'output.nleDraftName 须为非空字符串'
+  );
+  need(
+    o.nleCover == null || (typeof o.nleCover === 'string' && o.nleCover.trim().length > 0),
+    'output.nleCover 须为封面图片路径'
   );
   if (o.crf != null && !preview) {
     need(

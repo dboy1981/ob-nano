@@ -7,6 +7,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { extractFrame } from '../src/frame.js';
+import { inspectBatch } from '../src/inspect.js';
+import { keyPhoto, subjectBounds } from '../src/photo-core.js';
 import { buildJianyingDraft, detectJianyingDraftRoot } from '../src/jianying-draft.js';
 import { installJianyingDraft, writeJianyingDraft } from '../src/nle-export.js';
 import { alignBackPhoto, generateReliefDepth, rasterizeMask, uprightPhoto, warpQuad } from '../src/photo-core.js';
@@ -496,4 +498,156 @@ test('preview 缩放一致化（texts/overlays/subtitles）、topScrim、sfx>30s
   assert.ok(synthTool.inputSchema.properties.speed);
   assert.match(synthTool.inputSchema.properties.product.description, /topScrim/);
   assert.match(synthTool.inputSchema.properties.duration.description, /sfx 0\.2-180/);
+});
+
+test('Issue #69：nleInstall 白名单、silent 跳过转写、product subjectBox、photo isolateSubject 与显式 verifySheet', async t => {
+  const dir = mkTmp(t, 'ob-nano-i69-');
+
+  // 1. photo-core isolateSubject: 去除四角红水印与光滑暗投影，保留中心主体与内部穿孔
+  const w = 180;
+  const h = 240;
+  const buf = Buffer.alloc(w * h * 4);
+  const put = (x, y, r, g, b, a = 255) => {
+    const i = (y * w + x) * 4;
+    buf[i] = r;
+    buf[i + 1] = g;
+    buf[i + 2] = b;
+    buf[i + 3] = a;
+  };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      // Uniform light gray backdrop
+      put(x, y, 175, 176, 182, 255);
+      // Corner red watermarks (top-left & bottom-right)
+      if ((x < 28 && y < 22) || (x >= w - 28 && y >= h - 22)) {
+        put(x, y, 215, 70, 68, 255);
+      }
+      // Smooth cast shadow to the right of coin (darker neutral gray, low texture)
+      if (x >= 122 && x < 146 && y >= 58 && y < 186) {
+        put(x, y, 118, 119, 123, 255);
+      }
+      // Central bronze coin body with a circular center hole
+      if (x >= 56 && x < 122 && y >= 54 && y < 186) {
+        const dx = x - 89;
+        const dy = y - 120;
+        if (dx * dx + dy * dy > 14 * 14) {
+          const grain = ((x * 13 + y * 7) % 19) - 9;
+          put(x, y, 92 + grain, 128 + grain, 84, 255);
+        }
+      }
+    }
+  }
+  const rawPhoto = { data: buf, width: w, height: h };
+  const plainKeyed = keyPhoto(rawPhoto, { key: 'auto', tolerance: 28, feather: 10 });
+  const plainBounds = subjectBounds(plainKeyed);
+  assert.ok(plainBounds.box[0] === 0 && plainBounds.box[1] === 0, '旧 auto 模式会包含角落水印');
+
+  const isolated = keyPhoto(rawPhoto, { key: 'auto', tolerance: 28, feather: 10, isolateSubject: true });
+  const isoBounds = subjectBounds(isolated);
+  assert.ok(isoBounds, 'isolateSubject 应保留中心主体');
+  // Top-left & bottom-right watermarks cleared
+  assert.equal(isolated.data[(8 * w + 8) * 4 + 3], 0, '左上角水印应被清除');
+  assert.equal(isolated.data[((h - 8) * w + (w - 8)) * 4 + 3], 0, '右下角水印应被清除');
+  // Smooth cast shadow suppressed
+  assert.ok(isolated.data[(120 * w + 136) * 4 + 3] < 60, '右侧光滑软阴影应被抑制');
+  // Coin body intact
+  assert.ok(isolated.data[(72 * w + 89) * 4 + 3] > 200, '主体像素应完整保留');
+  // Center hole stays transparent
+  assert.ok(isolated.data[(120 * w + 89) * 4 + 3] < 30, '主体内部穿孔不应被填实');
+  assert.ok(isoBounds.box[0] >= 50 && isoBounds.box[2] <= 80, `主体宽度应紧贴实体而非吞入水印/阴影: ${isoBounds.box}`);
+
+  // 2. Write a clean transparent plate via ob_frame(photo, isolateSubject:true) & render product with subjectBox
+  const rawPng = path.join(dir, 'coin_raw.png');
+  await runFfmpeg(
+    ['-v', 'error', '-y', '-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${w}x${h}`, '-i', 'pipe:0', '-frames:v', '1', rawPng],
+    { step: 'i69_raw_png', input: buf }
+  );
+  const frontPng = path.join(dir, 'coin_front.png');
+  const cutRes = await extractFrame({
+    mode: 'photo',
+    src: rawPng,
+    out: frontPng,
+    photo: { key: 'auto', isolateSubject: true, trim: true, targetWidth: 360 }
+  });
+  assert.ok(fs.existsSync(cutRes.out));
+  assert.ok(cutRes.box[0] >= 50 && cutRes.box[1] >= 48);
+
+  const shotPath = path.join(dir, 's01.mp4');
+  const prodRes = await synthesizeLocal({
+    mode: 'product',
+    image: frontPng,
+    out: shotPath,
+    duration: 0.8,
+    fps: 12,
+    aspect: '9:16',
+    resolution: '540p',
+    hwAccel: 'cpu',
+    product: {
+      background: 'museum_dark',
+      keys: [
+        { at: 0, zoom: 0.78, y: 0.48, yaw: -12 },
+        { at: 0.8, zoom: 0.78, y: 0.48, yaw: 12 }
+      ]
+    }
+  });
+  assert.ok(prodRes.subjectBox, 'ob_synth(product) 应返回归一化 subjectBox');
+  assert.ok(prodRes.subjectBox.top > 0.05 && prodRes.subjectBox.bottom < 0.95, `全景应暴露清晰上下留白: ${JSON.stringify(prodRes.subjectBox)}`);
+  assert.ok(prodRes.subjectBox.w > 0.1 && prodRes.subjectBox.h > 0.1);
+
+  // 3. ob_inspect skips auto Whisper on silent product clips
+  const inspectRes = await inspectBatch({
+    hasPerson: false,
+    inputs: [{ id: 'S01', path: shotPath, hasPerson: false, silent: true }]
+  });
+  assert.equal(inspectRes.summary.ok, 1);
+  assert.equal(inspectRes.items[0].transcriptPath, undefined, 'silent 片段不应触发自动转写并输出 transcriptPath');
+
+  // 4. ob_render dryRun accepts nleInstall / nleDraftName / nleCover with zero unknown-field warnings,
+  //    and explicit string verifySheet generates a contact sheet even with zero film alerts.
+  const coverJpg = path.join(dir, 'cover.jpg');
+  await extractFrame({ mode: 'times', src: shotPath, out: coverJpg, times: [0.4], width: 270 });
+  const jyRoot = path.join(dir, 'jy_root');
+  fs.mkdirSync(jyRoot, { recursive: true });
+  const outMp4 = path.join(dir, 'final.mp4');
+  const sheetPath = path.join(dir, 'qc_sheet.jpg');
+  const tl = {
+    output: {
+      path: outMp4,
+      aspect: '9:16',
+      resolution: '540p',
+      fps: 12,
+      hwAccel: 'cpu',
+      verifySheet: sheetPath,
+      exportNle: 'jianying',
+      nleCopyMedia: true,
+      nleInstall: jyRoot,
+      nleDraftName: '测试桥足布草稿',
+      nleCover: coverJpg
+    },
+    clips: [{ id: 'S01', src: shotPath, dialogue: '', audio: { mode: 'mute' } }],
+    subtitles: { mode: 'none' }
+  };
+
+  const dry = await renderTimeline({ timeline: tl, dryRun: true });
+  assert.equal(dry.ok, true);
+  assert.deepEqual(
+    (dry.warnings || []).filter(w => w.includes('未识别的字段')),
+    [],
+    `nleInstall/nleDraftName/nleCover 不应被报未识别: ${JSON.stringify(dry.warnings)}`
+  );
+
+  const rendered = await renderTimeline({ timeline: tl, finish: true });
+  assert.equal(rendered.done, true);
+  assert.equal(rendered.ok, true);
+  assert.equal(rendered.verifySheet, sheetPath, '显式传入 verifySheet 路径在零告警时也应生成审片图');
+  assert.ok(fs.existsSync(sheetPath), '审片联系表文件应实际存在');
+  assert.ok(rendered.nleInstalledPath && fs.existsSync(rendered.nleInstalledPath), '应自动安装剪映草稿到目标目录');
+  assert.ok(fs.existsSync(path.join(rendered.nleInstalledPath, 'draft_cover.jpg')), '应写入草稿封面图');
+
+  // 5. Standard MCP stdio exposes isolateSubject in ob_frame schema
+  const [listResp] = await mcpCallSequence([
+    { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }
+  ]);
+  const frameTool = listResp.result.tools.find(tool => tool.name === 'ob_frame');
+  assert.match(frameTool.inputSchema.properties.photo.description, /isolateSubject/);
 });

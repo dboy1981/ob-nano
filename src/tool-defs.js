@@ -194,7 +194,7 @@ export const TOOLS = Object.freeze([
         projectDir, budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
         mode: oneOf(['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
-        photo: obj('key,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth'),
+        photo: obj('key,isolateSubject,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth'),
         src: str('Source file (for cast_sheet: shots.json; for sync: reference recording)'),
         out: str('Output file. Several images get _01, _02... before the extension'),
         outPaths: list('One output per time or grid panel, instead of out', 'string'),

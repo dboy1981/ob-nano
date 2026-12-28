@@ -154,6 +154,7 @@ export async function shootProduct(input, out, { width, height }) {
       { input: pixels, step: 'product', hwAccel: input.hwAccel ?? 'auto', crf: 15, bitrate: '15M' }
     );
     commitTempOutput(tmp, out);
+    const frameBox = render.subjectBox?.();
     return {
       mode: 'product',
       out,
@@ -162,6 +163,7 @@ export async function shootProduct(input, out, { width, height }) {
       duration: frames / fps,
       encoder: result.encoder,
       peakScale: +scale.toFixed(2),
+      ...(frameBox && { subjectBox: frameBox }),
       ...(warnings.length && { warnings })
     };
   } finally {

@@ -1347,12 +1347,31 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
   }
   let verifySheet = null;
-  if (outSpec.verifySheet && filmAlerts.length && finalInfo.video && decodeOk) {
-    const sheetTarget = typeof outSpec.verifySheet === 'string'
+  const explicitVerifySheet = typeof outSpec.verifySheet === 'string';
+  const sheetMarks = filmAlerts.length
+    ? filmAlerts
+    : (explicitVerifySheet && resolvedClips.length
+      ? (() => {
+          const maxTiles = Math.min(12, resolvedClips.length);
+          const endBound = Math.max(0.05, (finalInfo.duration || totalDuration) - 0.05);
+          const picked = [];
+          for (let i = 0; i < maxTiles; i++) {
+            const idx = maxTiles === 1 ? 0 : Math.round((i * (resolvedClips.length - 1)) / (maxTiles - 1));
+            const c = resolvedClips[idx];
+            picked.push({
+              label: String(c.id || `CLIP${idx + 1}`),
+              at: Math.max(0, Math.min(endBound, c.timelineStart + c.clipDuration / 2))
+            });
+          }
+          return picked;
+        })()
+      : []);
+  if (outSpec.verifySheet && sheetMarks.length && finalInfo.video && decodeOk) {
+    const sheetTarget = explicitVerifySheet
       ? resolveSafePath(outSpec.verifySheet, { cwd: projectDir })
       : resolveSafePath(`${outPath.slice(0, outPath.length - path.extname(outPath).length)}.alerts.jpg`, { cwd: projectDir });
     assertDistinctOutput(sheetTarget, [outPath, ...allInputPaths, ...[srtPath, nlePath].filter(Boolean)]);
-    verifySheet = await buildAlertContactSheet(outPath, filmAlerts, sheetTarget, {
+    verifySheet = await buildAlertContactSheet(outPath, sheetMarks, sheetTarget, {
       width: finalInfo.video.width || width,
       height: finalInfo.video.height || height
     });

@@ -397,7 +397,7 @@
           },
           "photo": {
             "type": "object",
-            "description": "key,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth"
+            "description": "key,isolateSubject,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth"
           },
           "src": {
             "type": "string",

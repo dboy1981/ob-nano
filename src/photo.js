@@ -80,7 +80,8 @@ export async function preparePhoto(input) {
           'targetWidth',
           'upright',
           'depthOut',
-          'alignBack'
+          'alignBack',
+          'isolateSubject'
         ].includes(k)
       ),
     'photo 参数无效，详见实物摄影 Skill'
@@ -95,6 +96,7 @@ export async function preparePhoto(input) {
     tileMirror = 1,
     rotate90 = false,
     upright = false,
+    isolateSubject = false,
     targetWidth = 1080
   } = o;
   need(
@@ -118,6 +120,7 @@ export async function preparePhoto(input) {
   need(Number.isInteger(tileMirror) && tileMirror >= 1 && tileMirror <= 8, 'tileMirror 须为 1–8 整数');
   need(typeof rotate90 === 'boolean', 'rotate90 须为布尔值');
   need(typeof upright === 'boolean', 'photo.upright 须为布尔值');
+  need(typeof isolateSubject === 'boolean', 'photo.isolateSubject 须为布尔值');
   need(Number.isInteger(targetWidth) && targetWidth > 0 && targetWidth <= 16384, 'targetWidth 无效');
   need(o.trim == null || typeof o.trim === 'boolean', 'photo.trim 须为布尔值');
   const alignBackSpec = o.alignBack == null
@@ -198,7 +201,7 @@ export async function preparePhoto(input) {
         combinedMask = vecMask;
       }
     }
-    let plate = keyPhoto(pic, { key, gains, tolerance, feather }, combinedMask);
+    let plate = keyPhoto(pic, { key, gains, tolerance, feather, isolateSubject }, combinedMask);
     bounds = subjectBounds(plate);
     need(bounds, '没有保留可见主体，请检查背景色与遮罩');
     background = plate.background;
