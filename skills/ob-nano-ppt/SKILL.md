@@ -12,6 +12,8 @@ description: Art-director PPT design system & visual QA workflow for ob_synth(mo
 - **`.html`** — portable interactive browser presentation (arrow keys, presenter notes `N`, fullscreen `F`, print-to-PDF).
 - **`.mp4` / `.json`** — narrated presentation video (TTS from `notes`) or `timeline.json` for `ob_render`.
 
+The `ppt` mode is not listed in the tool description, so some MCP clients refuse it. Then call it from the command line with the same arguments: `ob-nano call ob_synth args.json`. Fields: `mode:"ppt"`, `out`, one of `deck` (inline `{title, theme, aspect, slides:[...]}`), `deckPath` (`deck.json`, `shots.json` or `.pptx`) or `shotsPath` + `castPath`, and optional `voice`, `fps`, `duration` (per slide, default 4.5 s).
+
 ---
 
 ## 1. Anti-Slop Design System (How to Make Decks Look Designed, Never Generic)

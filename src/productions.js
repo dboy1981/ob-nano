@@ -15,6 +15,7 @@ const SKIP_SCAN_DIRS = new Set([
 const STATUS_LABELS = Object.freeze({
   rendered: '已成片',
   previewed: '已出预览',
+  drafted: '已出剪辑草稿',
   reviewed: '已审片',
   edited: '已编辑时间线',
   compiled: '已编译分镜',

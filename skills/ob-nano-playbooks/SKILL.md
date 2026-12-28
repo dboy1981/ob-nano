@@ -50,7 +50,7 @@ Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting 
 ## 5. Product promo with titles (产品宣传片)
 
 1. Stills to motion: `ob_synth({mode:"25d", image, motion:"zoom_in", duration:3})` per product shot. Use `html` for spec cards or a logo sting.
-2. Music: the user's track, or `ob_synth({mode:"score", style:"cinematic", bpm:110, duration})`. Then `beats` with `every:4` so shots change on bars.
+2. Music: a track the user has the rights to; ask for one if there is none. Then `beats` with `every:4` so shots change on bars.
 3. Titles in `texts`: hook `title` 0.3–2.5 s, feature lines as `subtitle` with `slide_up`, price or CTA as `huazi` near the end, and a brand `tag` the whole time.
 4. Transitions: one family only (e.g. `slideleft` or `smoothleft`, 0.2–0.3 s). Use `look.grade:"vivid"` or a LUT for brand colour.
 5. Make 16:9, 9:16 and 1:1 versions by changing `output.aspect` and the output path. Texts are placed relative to the frame.

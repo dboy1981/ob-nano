@@ -574,7 +574,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. ppt: decks or video. tts: voice. score/sfx: sound. Assemble with ob_render. Existing out is replaced.",
+      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. tts: voice. sfx: timed sound effects. Assemble with ob_render, where music comes from your own file (audio.bgm). Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -592,16 +592,14 @@
               "25d",
               "html",
               "animatic",
-              "ppt",
               "tts",
-              "score",
               "sfx"
             ],
             "description": "What to create"
           },
           "out": {
             "type": "string",
-            "description": "Output file (.mp4/.mov/.webm/.pptx/.html/.json/.wav/.m4a/.mp3), or folder for tts batch"
+            "description": "Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts batch"
           },
           "image": {
             "type": "string",
@@ -613,7 +611,7 @@
           },
           "sound": {
             "type": "object",
-            "description": "score/sfx: events[{at,kind,pan,gain,frequency,decay}],room,delay,bed"
+            "description": "sfx: events[{at,kind,pan,gain,frequency,decay}],room,delay"
           },
           "hwAccel": {
             "enum": [
@@ -640,11 +638,11 @@
           },
           "duration": {
             "type": "number",
-            "description": "Seconds: 25d/product/html 0.5-30, ppt per-slide default 4.5, sfx 0.2-180, score 1-180"
+            "description": "Seconds: 25d/product/html 0.5-30, sfx 0.2-180"
           },
           "fps": {
             "type": "integer",
-            "description": "25d/product/html/ppt: 12-60 (default 24)"
+            "description": "25d/product/html: 12-60 (default 24)"
           },
           "aspect": {
             "enum": [
@@ -656,7 +654,7 @@
               "1:1",
               "4:5"
             ],
-            "description": "Frame shape (default 9:16; ppt 16:9)"
+            "description": "Frame shape (default 9:16)"
           },
           "resolution": {
             "enum": [
@@ -689,14 +687,6 @@
             },
             "description": "animatic: [{image, audio, duration (0.5-20 s)}]"
           },
-          "deckPath": {
-            "type": "string",
-            "description": "ppt: deck.json, shots.json, or .pptx"
-          },
-          "deck": {
-            "type": "object",
-            "description": "ppt: inline {title, theme, aspect, slides:[...]}"
-          },
           "text": {
             "type": "string",
             "description": "tts: text, one sentence per line (max 200)"
@@ -715,29 +705,15 @@
           },
           "shotsPath": {
             "type": "string",
-            "description": "tts/ppt: shots.json for batch dubs or storyboard deck"
+            "description": "tts: shots.json for batch dubs"
           },
           "castPath": {
             "type": "string",
-            "description": "tts/ppt: cast.json for voices or cast sheet"
+            "description": "tts: cast.json for voices"
           },
           "voice": {
             "type": "string",
-            "description": "tts/ppt: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural"
-          },
-          "style": {
-            "enum": [
-              "suspense",
-              "guofeng",
-              "cinematic",
-              "lofi",
-              "piano"
-            ],
-            "description": "score: mood (default cinematic)"
-          },
-          "bpm": {
-            "type": "number",
-            "description": "score: tempo, 50-180 (default 96)"
+            "description": "tts: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural"
           },
           "sfxKind": {
             "enum": [
@@ -822,6 +798,10 @@
           "preview": {
             "type": "boolean",
             "description": "Render <name>.preview.mp4 at 540p"
+          },
+          "draftOnly": {
+            "type": "boolean",
+            "description": "No video: write only the editor project (output.exportNle, default jianying) in seconds"
           },
           "ops": {
             "type": "array",

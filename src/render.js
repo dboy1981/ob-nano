@@ -137,6 +137,7 @@ export function loadTimeline(input) {
 // same arguments resumes. Audio is mixed in one fast audio-only pass, then muxed losslessly.
 // ---------------------------------------------------------------------------
 
+const NLE_FORMATS = ['jianying', 'fcpxml', 'otio'];
 const RENDER_CACHE_VERSION = 5;
 const SOUND_CACHE_VERSION = 5;
 const EPS = 1e-6;
@@ -621,8 +622,12 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const tl = loadTimeline(input);
   const dryRun = Boolean(input.dryRun);
   const preview = Boolean(input.preview);
+  const draftOnly = Boolean(input.draftOnly);
+  need(!draftOnly || (!preview && !dryRun), 'draftOnly 不能与 preview 或 dryRun 同用；预览会同时写出剪辑工程');
   const outSpec = tl.output || {};
   need(outSpec.path, 'timeline.output.path 必填');
+  const nleFormat = String(outSpec.exportNle || (draftOnly ? 'jianying' : '')).toLowerCase();
+  need(!draftOnly || NLE_FORMATS.includes(nleFormat), `output.exportNle 须为 ${NLE_FORMATS.join(' / ')}`);
   need(Array.isArray(tl.clips) && tl.clips.length > 0, 'timeline.clips 不能为空');
 
   const baseDir = input.timelinePath ? path.dirname(resolveSafePath(input.timelinePath)) : activeBaseDir();
@@ -630,6 +635,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   const finalOutPath = resolveRel(outSpec.path, false);
   if (audioEncoder(finalOutPath)) {
+    need(!draftOnly, '纯音频没有剪辑工程可导出，请直接渲染');
     need(!preview, '纯音频不支持视频 preview，请用 dryRun 检查');
     return renderAudio(tl, finalOutPath, { dryRun, cwd: baseDir, timelinePath: input.timelinePath });
   }
@@ -730,6 +736,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       overlays.push({
         absSrc: absOv,
         ...(displayWidth && { displayWidth }),
+        widthRatio: ov.widthRatio ?? null,
         still: ovInfo.kind === 'image',
         width: ovInfo.video?.width ?? null,
         height: ovInfo.video?.height ?? null,
@@ -781,7 +788,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
 
   const totalDuration = Number(cursor.toFixed(3));
-  if (!dryRun && !preview && maxSeconds != null && totalDuration > maxSeconds) {
+  if (draftOnly && maxSeconds != null && totalDuration > maxSeconds) {
+    warnings.push(`时间线 ${totalDuration}s，超过 ${maxSeconds}s 上限，请在剪辑软件里缩短`);
+  } else if (!dryRun && !preview && maxSeconds != null && totalDuration > maxSeconds) {
     return { done: false, pending: false, ok: false, phase: 'review', reason: 'MAX_SECONDS',
       needsChoice: true, estimatedDuration: totalDuration, maxSeconds,
       next: '超出时长上限，先用 ob_compile 复查并按句选择，或缩短时间线' };
@@ -869,6 +878,18 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     voVadRanges = raw.map(([s, e]) => [s + vo.at, e + vo.at]);
     return voVadRanges;
   };
+  // The part of the file that is heard with a clip, and where its seconds land in the clip.
+  const heardIn = c => (c.absDub ? { file: c.absDub, from: 0, to: c.lead + c.clipDuration + c.tail, map: t => t - c.lead }
+    : c.hasAudio ? { file: c.absSrc, from: c.trimStart - c.lead * c.speed, to: c.trimEnd + c.tail * c.speed, map: c.map.out } : null);
+  // Where someone speaks, in seconds since the sound of the clip began.
+  const speechIn = async (c, heard) => {
+    const length = c.lead + c.clipDuration + c.tail;
+    const ranges = c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
+      () => detectSpeechRanges(c.absSrc, c.sourceDuration));
+    return ranges
+      .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
+      .filter(([s, e]) => e > s + 0.08);
+  };
   if (subMode !== 'none') {
     if (Array.isArray(subSpec.cues) && subSpec.cues.length) {
       for (const cue of subSpec.cues) {
@@ -895,10 +916,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
     if (!allCues.length) {
       for (const c of resolvedClips) {
-        // The part of the file that is heard, and where its seconds land in the clip.
         const length = c.lead + c.clipDuration + c.tail;
-        const heard = c.absDub ? { file: c.absDub, from: 0, to: length, map: t => t - c.lead }
-          : c.hasAudio ? { file: c.absSrc, from: c.trimStart - c.lead * c.speed, to: c.trimEnd + c.tail * c.speed, map: c.map.out } : null;
+        const heard = heardIn(c);
         if (subSource !== 'dialogue' && (!c.dialogue || subSource === 'transcript')) {
           const spoken = c.absDub || (c.audioMode === 'original' && c.hasAudio && !c.scriptedSilent);
           const tr = spoken ? readCachedTranscript(heard.file) : null;
@@ -914,11 +933,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         let speechRanges = [];
         if (subSpec.vadAlign !== false) {
           if (heard) {
-            const ranges = c.dub?.speech ?? await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(c.absSrc), duration: c.sourceDuration },
-              () => detectSpeechRanges(c.absSrc, c.sourceDuration));
-            speechRanges = ranges
-              .map(([s, e]) => [Math.max(0, c.lead + heard.map(Math.max(s, heard.from))), Math.min(length, c.lead + heard.map(Math.min(e, heard.to)))])
-              .filter(([s, e]) => e > s + 0.08);
+            speechRanges = await speechIn(c, heard);
           } else if (voiceoverList.length) {
             const voSpeech = await getVoiceoverSpeech();
             const winStart = c.timelineStart - c.lead;
@@ -933,7 +948,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
   }
   const hasSpokenAudio = Boolean(voiceoverList.length || resolvedClips.some(c => c.absDub || c.dialogue));
-  if (String(outSpec.exportNle || '').toLowerCase() === 'jianying' && subMode === 'none' && hasSpokenAudio) {
+  if (nleFormat === 'jianying' && subMode === 'none' && hasSpokenAudio) {
     warnings.push('exportNle="jianying" 且 subtitles.mode="none"，剪映草稿将不包含独立可编辑字幕轨；如需在剪映逐句修改字幕，请使用 soft_srt 或传入 subtitles.cues / srtPath');
   }
   const pieces = resolvedClips.map((c, i) => ({
@@ -944,8 +959,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const burn = allCues.length > 0 && (subMode === 'burn_in' || subMode === 'ass_karaoke');
   const hasAssFilter = burn ? await hasFfmpegFilter('ass') : false;
   if (!locateTools().chrome) {
-    if (texts.length) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
-    if (burn && !hasAssFilter) warnings.push('FFmpeg 不含 libass，本机也没有 Chrome，字幕没有烧进画面，只输出 SRT');
+    if (texts.some(t => !draftOnly || t.text == null)) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
+    if (burn && !draftOnly && !hasAssFilter) warnings.push('FFmpeg 不含 libass，本机也没有 Chrome，字幕没有烧进画面，只输出 SRT');
   }
   if (dryRun) {
     if (maxSeconds != null && totalDuration > maxSeconds) {
@@ -985,7 +1000,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const fontName = String(subSpec.fontName || '').trim() || detectSubtitleFont();
   const subtitleStyle = {
     ...(subSpec.color ? { color: String(subSpec.color) } : {}),
-    ...(subSpec.fontSize != null ? { fontSize } : {}),
+    ...(subSpec.fontSize != null ? { fontSize: Math.max(12, Math.round(Number(subSpec.fontSize))) } : {}),
     ...(subSpec.y != null ? { y: Number(subSpec.y) } : {}),
     ...(subSpec.marginBottom != null ? { marginBottom: Number(subSpec.marginBottom) } : {}),
     ...(subSpec.lineMaxWidth != null ? { lineMaxWidth: Number(subSpec.lineMaxWidth) } : {})
@@ -998,7 +1013,136 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   };
 
   // Cache layout: one directory per output file; segment files are named by content hash.
-  const renderDir = cacheDir(projectDir, 'render', `${path.basename(outPath, path.extname(outPath)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(outPath, 10)}`);
+  const renderDirOf = file => cacheDir(projectDir, 'render', `${path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(file, 10)}`);
+  const srtOptions = { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars };
+  const writeSrt = () => {
+    if (!allCues.length || subMode === 'none') return null;
+    const file = `${outPath.slice(0, outPath.length - path.extname(outPath).length)}.srt`;
+    atomicWriteFile(file, formatSrt(allCues, srtOptions));
+    return file;
+  };
+
+  // Programme seconds in which the music has to make room for a voice.
+  const spokenRanges = async () => {
+    const out = [];
+    for (const c of resolvedClips) {
+      const heard = c.absDub || (c.audioMode === 'original' && !c.scriptedSilent) ? heardIn(c) : null;
+      if (heard) out.push(...(await speechIn(c, heard)).map(range => range.map(t => t + c.timelineStart - c.lead)));
+    }
+    for (const v of voiceoverList) {
+      const { duration } = await probeMedia(v.absSrc);
+      const ranges = await cachedJson(projectDir, 'analysis', { kind: 'vad', v: 2, file: fileFingerprint(v.absSrc), duration },
+        () => detectSpeechRanges(v.absSrc, duration));
+      out.push(...ranges.map(range => range.map(t => t + v.at)));
+    }
+    return out;
+  };
+
+  // The editable project always describes the full-size film, also next to a small preview.
+  async function exportProject() {
+    const isJianying = nleFormat === 'jianying';
+    const probeDur = async file => {
+      try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
+    };
+    const withDuration = list => Promise.all(list.map(async item => ({ ...item, duration: await probeDur(item.absSrc) })));
+    const nleClips = resolvedClips.map(c => ({
+      ...c,
+      ...(c.dub && { dubDuration: c.dub.duration }),
+      overlays: c.overlays.map(({ displayWidth, ...ov }) => ({
+        ...ov, ...(ov.widthRatio != null && { displayWidth: Math.max(2, Math.round(targetSize.width * ov.widthRatio / 2) * 2) })
+      }))
+    }));
+    const nleVoiceover = voiceoverList.length ? await withDuration(voiceoverList) : null;
+    const duckRanges = isJianying && bgmList.some(b => b.ducking) ? await spokenRanges() : [];
+    const nleBgmTracks = bgmList.length
+      ? (await withDuration(bgmList)).map(b => (b.ducking ? { ...b, duckRanges } : b))
+      : null;
+    let nleTexts = texts;
+    if (isJianying && texts.some(t => t.text == null && t.html != null)) {
+      const textDir = path.join(renderDirOf(finalOutPath), 'text');
+      nleTexts = await Promise.all(texts.map(async t => (
+        t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, targetSize.width, targetSize.height, textDir) } : t
+      )));
+    }
+    const nlePath = exportNle({
+      format: nleFormat,
+      baseOutputPath: finalOutPath,
+      clips: nleClips,
+      width: targetSize.width,
+      height: targetSize.height,
+      fps,
+      totalDuration,
+      voiceover: nleVoiceover,
+      bgm: nleBgmTracks?.[0] || null,
+      bgmTracks: nleBgmTracks,
+      sfx: await withDuration(sfxList),
+      texts: nleTexts,
+      cues: subMode !== 'none' ? allCues : [],
+      subtitleStyle: Object.keys(subtitleStyle).length ? subtitleStyle : null,
+      srtText: allCues.length && subMode !== 'none' ? formatSrt(allCues, srtOptions) : '',
+      coverSrc: nleCoverAbs,
+      copyMedia: Boolean(outSpec.nleCopyMedia || outSpec.nleInstall)
+    });
+    let nleInstalledPath = null;
+    if (isJianying && nlePath && outSpec.nleInstall) {
+      if (preview) {
+        // Every install adds a draft to the library, and previews are made again and again.
+        warnings.push('预览只把剪映草稿写在项目里，没有装进剪映；要直接在剪映里打开，请用 draftOnly 或正式渲染');
+      } else {
+        const targetRoot = typeof outSpec.nleInstall === 'string'
+          ? resolveSafePath(outSpec.nleInstall, { cwd: baseDir })
+          : null;
+        const installed = installJianyingDraft(nlePath, {
+          targetRoot,
+          draftName: outSpec.nleDraftName ? String(outSpec.nleDraftName) : null
+        });
+        if (installed.installed) nleInstalledPath = installed.installedDir;
+        else if (installed.warnings?.length) warnings.push(...installed.warnings);
+      }
+    }
+    return { nlePath, nleInstalledPath };
+  }
+
+  // What the project files leave out, so that nobody expects the draft to look or sound exactly like the film.
+  function missingInProject() {
+    const isJianying = nleFormat === 'jianying';
+    const looks = tl.look && Object.values(tl.look).some(v => v != null && v !== false && v !== 'none');
+    const left = [
+      ...(isJianying ? [] : [
+        (texts.length || (allCues.length && subMode !== 'none')) && '文字和字幕',
+        resolvedClips.some(c => c.overlays?.length) && '叠加画面',
+        resolvedClips.some(c => c.motion) && '推拉运镜',
+        resolvedClips.some(c => c.focus) && '取景焦点'
+      ]),
+      (looks || resolvedClips.some(c => c.look)) && '调色',
+      resolvedClips.some(c => c.ramp) && '曲线变速（已换成平均速度）',
+      draftOnly && (tl.audio?.voiceEnhance || tl.audio?.levelMatch) && '人声增强和响度拉齐'
+    ].filter(Boolean);
+    return left.length ? `剪辑工程没有带上${left.join('、')}，请在剪辑软件里补` : null;
+  }
+
+  if (draftOnly) {
+    const srtPath = writeSrt();
+    const project = await exportProject();
+    const left = missingInProject();
+    return {
+      done: true,
+      ok: Boolean(project.nlePath),
+      draftOnly: true,
+      nlePath: project.nlePath,
+      ...(project.nleInstalledPath && { nleInstalledPath: project.nleInstalledPath }),
+      srtPath,
+      duration: totalDuration,
+      res: `${width}x${height}`,
+      fps,
+      cueCount: allCues.length,
+      ...(framing.length && { framing }),
+      qcWarnings: [...warnings, ...(left ? [left] : []), ...unresolvedTakeWarnings(pieces)],
+      next: '没有渲染成片，也没有做成片检查。画面和声音请在剪辑软件里看一遍；需要成片时去掉 draftOnly 再调用'
+    };
+  }
+
+  const renderDir = renderDirOf(outPath);
   const manifestPath = path.join(renderDir, 'render.json');
   const hwAccel = outSpec.crf != null && !preview ? 'cpu' : outSpec.hwAccel ?? 'auto';
   const manifest = readJsonCache(manifestPath);
@@ -1218,83 +1362,16 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
   }
 
-  let srtPath = null;
-  let srtText = '';
-  if (allCues.length && subMode !== 'none') {
-    srtPath = `${outPath.slice(0, outPath.length - path.extname(outPath).length)}.srt`;
-    srtText = formatSrt(allCues, { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars });
-    atomicWriteFile(srtPath, srtText);
-  }
-  let nlePath = null;
-  let nleInstalledPath = null;
-  if (outSpec.exportNle && !preview) {
-    const isJianying = String(outSpec.exportNle).toLowerCase() === 'jianying';
-    const probeDur = async file => {
-      try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
-    };
-    const nleClips = resolvedClips.map(c => (c.dub ? { ...c, dubDuration: c.dub.duration } : c));
-    const nleVoiceover = voiceoverList.length
-      ? await Promise.all(voiceoverList.map(async v => ({ ...v, duration: await probeDur(v.absSrc) })))
-      : null;
-    const nleBgmTracks = bgmList.length
-      ? await Promise.all(bgmList.map(async b => ({ ...b, duration: await probeDur(b.absSrc) })))
-      : null;
-    const nleBgm = nleBgmTracks?.[0] || null;
-    const nleSfx = sfxList.length
-      ? await Promise.all(sfxList.map(async s => ({ ...s, duration: await probeDur(s.absSrc) })))
-      : sfxList;
-    let nleTexts = texts;
-    if (isJianying && texts.some(t => t.text == null && t.html != null)) {
-      nleTexts = await Promise.all(texts.map(async t => (
-        t.text == null && t.html != null ? { ...t, pngPath: await textPng(t, width, height, ctx.textDir) } : t
-      )));
-    }
-    nlePath = exportNle({
-      format: outSpec.exportNle,
-      baseOutputPath: outPath,
-      clips: nleClips,
-      width,
-      height,
-      fps,
-      totalDuration,
-      voiceover: nleVoiceover,
-      bgm: nleBgm,
-      bgmTracks: nleBgmTracks,
-      sfx: nleSfx,
-      texts: nleTexts,
-      cues: subMode !== 'none' ? allCues : [],
-      subtitleStyle: Object.keys(subtitleStyle).length ? subtitleStyle : null,
-      srtText,
-      coverSrc: nleCoverAbs,
-      copyMedia: Boolean(outSpec.nleCopyMedia || outSpec.nleInstall)
-    });
-    if (isJianying && nlePath && outSpec.nleInstall) {
-      const targetRoot = typeof outSpec.nleInstall === 'string'
-        ? resolveSafePath(outSpec.nleInstall, { cwd: baseDir })
-        : null;
-      const installed = installJianyingDraft(nlePath, {
-        targetRoot,
-        draftName: outSpec.nleDraftName ? String(outSpec.nleDraftName) : null
-      });
-      if (installed.installed) nleInstalledPath = installed.installedDir;
-      else if (installed.warnings?.length) warnings.push(...installed.warnings);
-    }
-  }
+  const srtPath = writeSrt();
+  const { nlePath, nleInstalledPath } = nleFormat ? await exportProject() : { nlePath: null, nleInstalledPath: null };
 
   // Post-flight verification
   const finalInfo = await probeMedia(outPath);
   const qcWarnings = [...warnings];
   if (compressed && (outSpec.quality || outSpec.crf != null)) qcWarnings.push('为满足 maxMB 已按码率重压，详见 encoding');
   if (!finalInfo.video || !finalInfo.audio) qcWarnings.push('成片缺少视频轨或音频轨');
-  if (nlePath && tl.clips.some(c => c.focus != null)) qcWarnings.push('导出的剪辑工程未包含取景焦点，请在剪辑软件中复核构图');
-  if (nlePath && /^(fcpxml|otio)$/i.test(outSpec.exportNle)) {
-    // Transitions and audio tracks are included; only warn about visual layers these formats don't carry.
-    const left = [
-      (texts.length || (allCues.length && subMode !== 'none')) && '文字和字幕',
-      resolvedClips.some(c => c.overlays?.length) && '叠加画面'
-    ].filter(Boolean);
-    if (left.length) qcWarnings.push(`${outSpec.exportNle} 工程已包含镜头、转场和音轨，未带上${left.join('、')}，需要在剪辑软件里补；要带图层请用 exportNle: "jianying"`);
-  }
+  const left = nlePath ? missingInProject() : null;
+  if (left) qcWarnings.push(left);
   if (Math.abs((finalInfo.duration || 0) - totalDuration) > 0.6) {
     qcWarnings.push(`成片实际时长 ${(finalInfo.duration || 0).toFixed(2)}s 与预期 ${totalDuration.toFixed(2)}s 存在偏差`);
   }
