@@ -164,7 +164,8 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_fix', { splice: [{ src: clip, start: 0, end: 1, audioMaster: true }, { src: clip, start: 1, end: 2 }], out: file('spliced.mp4') });
   await call('ob_fix', { src: clip, out: clip }, true);
 
-  await call('ob_synth', { mode: 'score', out: file('score.wav'), duration: 4, bpm: 120 });
+  // Left out of the definitions, kept for older callers.
+  await call('ob_synth', { mode: 'score', out: file('score.wav'), duration: 4 });
   await call('ob_synth', { mode: 'sfx', out: file('hit.wav') });
   await call('ob_synth', { mode: '25d', image: file('tail.png'), out: file('move.mp4'), duration: 0.5, resolution: '720p' });
   const hasChrome = Boolean(locateTools().chrome);
@@ -174,7 +175,6 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
     assert.match(broken.warnings[0], /boom/);
   }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
-  await call('ob_synth', { mode: 'ppt', deck: { title: 'Deck', slides: [{ layout: 'cover', title: 'Deck' }] }, out: file('deck.pptx') });
   await call('ob_frame', { mode: 'beats', src: file('score.wav') });
   await call('ob_frame', { mode: 'music_video', src: file('score.wav'), out: file('mv.json') });
 

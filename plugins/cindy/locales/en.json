@@ -21,7 +21,7 @@
       "description": "Repair one MP4 or audio file, or splice parts. For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact. Optional external lipSync bridge."
     },
     "ob_synth": {
-      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. ppt: decks or video. tts: voice. score/sfx: sound. Assemble with ob_render. Existing out is replaced."
+      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. tts: voice. sfx: timed sound effects. Assemble with ob_render, where music comes from your own file (audio.bgm). Existing out is replaced."
     },
     "ob_render": {
       "description": "Edit timelinePath or inline timeline. ops=[] reads rev. Other ops save atomically to timelinePath or return inline edits. Never repeat successful edits. dryRun checks, preview drafts, render replaces output.path. Repeat pending calls until done. See ob-nano://skills/ob-nano-timeline and ob_wiki key=ob-nano://skills/ob-nano-visual-director."

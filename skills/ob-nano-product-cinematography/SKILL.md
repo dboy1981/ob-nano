@@ -50,13 +50,13 @@ key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather �
 
 ## 声音与交付
 
-`ob_synth` 用 sfx 单独做音效，score 叠加程序化配乐。按镜头时间放置声音，轻响对准字口入焦，低音对准翻面。用 ob_render 的音频层混入成片，避免在片内和总轨重复添加。
+`ob_synth` 用 sfx 按时间点做音效，配乐用用户自己的音乐文件（`audio.bgm`）。按镜头时间放置声音，轻响对准字口入焦，低音对准翻面。用 ob_render 的音频层混入成片，避免在片内和总轨重复添加。
 
 ```json
-{"mode":"score","style":"guofeng","duration":7,"out":"mix.wav","sound":{"bed":0.32,"room":0.25,"delay":0.13,"events":[{"kind":"metal","at":1.6,"pan":0.2,"gain":0.5},{"kind":"whoosh","at":5.2},{"kind":"wood","at":6.6}]}}
+{"mode":"sfx","duration":7,"out":"sfx.wav","sound":{"room":0.25,"delay":0.13,"events":[{"kind":"metal","at":1.6,"pan":0.2,"gain":0.5},{"kind":"whoosh","at":5.2},{"kind":"wood","at":6.6}]}}
 ```
 
-事件 kind 可用 metal、jade、stone、wood、pluck、guqin（古琴泛音拨弦）、bow（持续低音弓弦铺底，decay 最长 12 秒）、drum、whoosh。at 在音轨内（sfx 与 score 均支持最长 180 秒），pan 为 -1 到 1，gain 为 0–2，frequency 为 35–3200 Hz，decay 为 0.04–4 秒（bow/guqin 最长 12 秒）。room 为 0–1，delay 为 0.01–1 秒。bed 为配乐电平 0–1，仅 score 使用。中文旁白配音可在 `ob_synth(mode="tts")` 传 `speed`（`0.5–2`，如 `1.12` 适配紧凑短视频节奏）、`srtOut` 输出精准字幕并开启 `verifyTranscript:true` 检查多音字。
+事件 kind 可用 metal、jade、stone、wood、pluck、guqin（古琴泛音拨弦）、bow（持续低音弓弦铺底，decay 最长 12 秒）、drum、whoosh。at 在音轨内（最长 180 秒），pan 为 -1 到 1，gain 为 0–2，frequency 为 35–3200 Hz，decay 为 0.04–4 秒（bow/guqin 最长 12 秒）。room 为 0–1，delay 为 0.01–1 秒。中文旁白配音可在 `ob_synth(mode="tts")` 传 `speed`（`0.5–2`，如 `1.12` 适配紧凑短视频节奏）、`srtOut` 输出精准字幕并开启 `verifyTranscript:true` 检查多音字。
 
 `ob_inspect` 检查局部。忽略刻意移焦的时间段。reference 只用同构图的清晰照片或视频首帧。
 
@@ -69,7 +69,9 @@ roi 是归一化 x,y,w,h。优先对照同机位清晰样本，分数 0–100 �
 `ob_render` 先 dryRun，检查放大倍率和未生效字段。片段裁切用 trim 数组。去掉 dryRun 后输出，复核 encoding、sharpness 和 qcWarnings。
 
 ```json
-{"dryRun":true,"timeline":{"output":{"path":"final.mp4","aspect":"9:16","quality":"detail","sharpness":true,"verifySheet":"review/final_qc.jpg","exportNle":"jianying","nleCopyMedia":true,"nleInstall":true,"nleDraftName":"片名","nleCover":"cover.jpg"},"clips":[{"id":"S01","src":"reveal.mp4","trim":[0,4],"dialogue":"","audio":{"mode":"mute"}},{"id":"S02","src":"flip.mp4","dialogue":"","audio":{"mode":"mute"},"transitionIn":{"type":"dissolve","duration":0.35}}],"texts":[{"text":"主标题","start":0.3,"end":3.5,"style":"plain","x":0.5,"y":0.09,"size":64,"font":"STSong","color":"#F4E8CF","letterSpacing":8,"animation":"fade"}],"audio":{"loudnorm":-16,"bgm":{"src":"mix.wav","volume":0.55,"ducking":false,"fadeIn":0.5,"fadeOut":1.5}},"subtitles":{"mode":"none"}}}
+{"dryRun":true,"timeline":{"output":{"path":"final.mp4","aspect":"9:16","quality":"detail","sharpness":true,"verifySheet":"review/final_qc.jpg","exportNle":"jianying","nleCopyMedia":true,"nleInstall":true,"nleDraftName":"片名","nleCover":"cover.jpg"},"clips":[{"id":"S01","src":"reveal.mp4","trim":[0,4],"dialogue":"","audio":{"mode":"mute"}},{"id":"S02","src":"flip.mp4","dialogue":"","audio":{"mode":"mute"},"transitionIn":{"type":"dissolve","duration":0.35}}],"texts":[{"text":"主标题","start":0.3,"end":3.5,"style":"plain","x":0.5,"y":0.09,"size":64,"font":"STSong","color":"#F4E8CF","letterSpacing":8,"animation":"fade"}],"audio":{"loudnorm":-16,"bgm":{"src":"music.mp3","volume":0.3,"fadeIn":0.5,"fadeOut":1.5}},"sfx":[{"src":"sfx.wav","at":0,"volume":0.8}],"subtitles":{"mode":"none"}}}
 ```
+
+用户想先在剪映里调时，把 `dryRun` 换成 `draftOnly:true`，不渲染成片、直接出草稿。
 
 `verifySheet` 传具体图片路径时，即使零告警也会按镜头中点自动输出审片联系表，无需另行抽帧拼图。

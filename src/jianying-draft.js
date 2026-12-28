@@ -186,6 +186,105 @@ function overlayClipSettings(ov, canvasW, canvasH) {
   };
 }
 
+const round4 = n => Number(n.toFixed(4)) || 0; // never -0
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// Where the renderer's crop puts the picture, in Jianying terms: scale 1 fits the whole source into the canvas,
+// x/y move its centre in half canvases, +y is up. t: seconds into the clip.
+function framingAt(c, t, canvasW, canvasH) {
+  const srcW = Number(c.width) > 0 ? Number(c.width) : canvasW;
+  const srcH = Number(c.height) > 0 ? Number(c.height) : canvasH;
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  if (c.fit === 'cover') {
+    const fill = Math.max(canvasW / srcW, canvasH / srcH);
+    scale = fill / Math.min(canvasW / srcW, canvasH / srcH);
+    const points = Array.isArray(c.focus) ? c.focus : (c.focus ? [c.focus] : []);
+    if (points.length) {
+      const next = points.findIndex(p => (p.at ?? 0) > t);
+      const b = points[next < 0 ? points.length - 1 : next];
+      const a = next > 0 ? points[next - 1] : b;
+      const k = a === b ? 0 : (t - (a.at ?? 0)) / (b.at - (a.at ?? 0));
+      const shift = (size, canvas, focus) => {
+        const crop = Math.min(size - canvas, Math.max(0, size * focus - canvas / 2));
+        return (size - canvas - 2 * crop) / canvas;
+      };
+      x = shift(srcW * fill, canvasW, lerp(a.x, b.x, k));
+      y = -shift(srcH * fill, canvasH, lerp(a.y, b.y, k));
+    }
+  }
+  if (c.motion) {
+    const { from, to } = c.motion;
+    const k = Math.min(1, Math.max(0, t / Math.max(0.05, Number(c.clipDuration) || 0.05)));
+    const zoom = lerp(from.zoom, to.zoom, k);
+    x = zoom * x + (zoom - 1) * (1 - 2 * lerp(from.x, to.x, k));
+    y = zoom * y - (zoom - 1) * (1 - 2 * lerp(from.y, to.y, k));
+    scale *= zoom;
+  }
+  return { scale: round4(scale), x: round4(x), y: round4(y) };
+}
+
+// points: [[seconds into the segment, value], ...]
+function keyframeTrack(property, points) {
+  return {
+    id: uuidUpper(),
+    keyframe_list: points.map(([sec, value]) => ({
+      curveType: 'Line',
+      graphID: '',
+      id: uuidUpper(),
+      left_control: { x: 0, y: 0 },
+      right_control: { x: 0, y: 0 },
+      time_offset: toUs(sec),
+      values: [round4(value)]
+    })),
+    material_id: '',
+    property_type: property
+  };
+}
+
+// Editable push-ins, pans and timed framing: a still clip setting, plus keyframes only where something moves.
+// A constant push-in needs just its two ends, so that it stays easy to change by hand.
+function framingKeyframes(c, durationSec, canvasW, canvasH) {
+  const start = framingAt(c, 0, canvasW, canvasH);
+  const inside = (Array.isArray(c.focus) ? c.focus : []).map(p => p.at ?? 0).filter(t => t > 0.001 && t < durationSec - 0.001);
+  const frames = [0, ...inside, durationSec].map(t => [t, framingAt(c, t, canvasW, canvasH)]);
+  const moves = key => frames.some(([, f]) => f[key] !== start[key]);
+  return {
+    start,
+    keyframes: [['KFTypeScaleX', 'scale'], ['KFTypePositionX', 'x'], ['KFTypePositionY', 'y']]
+      .filter(([, key]) => moves(key))
+      .map(([property, key]) => keyframeTrack(property, frames.map(([t, f]) => [t, f[key]])))
+  };
+}
+
+// How the renderer's compressor sounds under a normal voice, as a volume envelope someone can edit.
+export const DUCK_LEVEL = 0.45;
+const DUCK_IN = 0.15;
+const DUCK_OUT = 0.35;
+const DUCK_MERGE = 0.8; // shorter pauses keep the music down
+
+// ranges: [start, end] of speech in programme seconds. Returns [[seconds into the music, volume], ...], or [].
+export function duckingEnvelope(ranges, { start = 0, duration, volume = 1 } = {}) {
+  const spoken = [];
+  for (const [s, e] of [...(ranges || [])].sort((a, b) => a[0] - b[0])) {
+    const from = Math.max(0, s - start);
+    const to = Math.min(duration, e - start);
+    if (!(to - from > 0.05)) continue;
+    const last = spoken.at(-1);
+    if (last && from - last[1] < DUCK_MERGE) last[1] = Math.max(last[1], to);
+    else spoken.push([from, to]);
+  }
+  const low = volume * DUCK_LEVEL;
+  const points = [];
+  for (const [from, to] of spoken) {
+    if (from > 0.001) points.push([Math.max(0, from - DUCK_IN), from < DUCK_IN ? lerp(volume, low, 1 - from / DUCK_IN) : volume]);
+    points.push([from, low], [to, low]);
+    if (to < duration - 0.001) points.push([Math.min(duration, to + DUCK_OUT), lerp(low, volume, Math.min(1, (duration - to) / DUCK_OUT))]);
+  }
+  return points;
+}
+
 const DEFAULT_TEXT_POS = {
   title: [0.5, 0.5],
   subtitle: [0.5, 0.6],
@@ -728,12 +827,13 @@ export function buildJianyingDraft({
     clip = null,
     extraRefs = [],
     renderIndex = 0,
-    isToneModify = false
+    isToneModify = false,
+    keyframes = []
   }) => ({
     caption_info: null,
     cartoon: false,
     clip,
-    common_keyframes: [],
+    common_keyframes: keyframes,
     enable_adjust: true,
     enable_color_correct_adjust: false,
     enable_color_curves: true,
@@ -767,6 +867,7 @@ export function buildJianyingDraft({
   });
 
   const mainVideoSegments = [];
+  const mainClips = [];
   const overlayItems = [];
   const dubItems = [];
   let maxEndUs = toUs(totalDuration);
@@ -864,6 +965,7 @@ export function buildJianyingDraft({
       extraRefs,
       renderIndex: 0
     }));
+    mainClips.push(c);
 
     // Per-clip overlays (PiP / transparent alpha .mov / .webm / .png)
     for (const ov of Array.isArray(c.overlays) ? c.overlays : []) {
@@ -943,6 +1045,14 @@ export function buildJianyingDraft({
       });
     }
   }
+
+  // Framing goes last: a transition into the next clip may have shortened the segment.
+  mainVideoSegments.forEach((segment, i) => {
+    const { start, keyframes } = framingKeyframes(mainClips[i], segment.target_timerange.duration / 1_000_000, width, height);
+    segment.clip.scale = { x: start.scale, y: start.scale };
+    segment.clip.transform = { x: start.x, y: start.y };
+    segment.common_keyframes = keyframes;
+  });
 
   // 1b) Top-level voiceover / narration track(s)
   const voList = Array.isArray(voiceover) ? voiceover : (voiceover?.absSrc || voiceover?.file ? [voiceover] : []);
@@ -1156,16 +1266,20 @@ export function buildJianyingDraft({
     const fadeId = addAudioFade(b.fadeIn || 0, b.fadeOut || 0);
     if (fadeId) extraRefs.push(fadeId);
 
+    const volume = Math.max(0, Math.min(2, Number(b.volume ?? 0.14)));
+    const envelope = duckingEnvelope(b.duckRanges, { start: targetStartUs / 1_000_000, duration: durUs / 1_000_000, volume });
+
     bgmItems.push({
       startUs: targetStartUs,
       endUs: targetStartUs + durUs,
       trackName: b.name || '',
       make: () => makeSegment({
+        keyframes: envelope.length ? [keyframeTrack('KFTypeVolume', envelope)] : [],
         materialId: bMatId,
         sourceRange: { start: srcFromUs, duration: durUs },
         targetRange: { start: targetStartUs, duration: durUs },
         speed: 1,
-        volume: Math.max(0, Math.min(2, Number(b.volume ?? 0.14))),
+        volume,
         clip: null,
         extraRefs,
         renderIndex: 0
@@ -1358,6 +1472,8 @@ export function buildJianyingDraft({
     ? srtText
     : (Array.isArray(cues) && cues.length ? formatFallbackSrt(cues) : '');
 
+  const moving = mainVideoSegments.filter(s => s.common_keyframes.length).length;
+  const ducked = bgmItems.length > 0 && bgmList.some(b => b?.duckRanges?.length);
   const readme = [
     `OpenBacklot Nano 剪映多轨草稿包：${draftName}`,
     '',
@@ -1366,6 +1482,7 @@ export function buildJianyingDraft({
     '- macOS（旧版）：~/Movies/JianyingPro Drafts/',
     '- Windows：%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\',
     '',
+    ...(moving || ducked ? [`可调关键帧：${[moving && `${moving} 段画面的缩放和位置`, ducked && '配乐避让人声的音量'].filter(Boolean).join('、')}。`] : []),
     `包含轨道：主视频 1 轨，画中画/透明叠加 ${overlayLanes.length} 轨，配音 ${dubLanes.length} 轨，音效 ${sfxLanes.length} 轨，BGM ${bgmLanes.length} 轨，文字/花字 ${textLanes.length} 轨，字幕 ${subtitleLanes.length} 轨。`,
     copyMedia
       ? '素材模式：已自包含复制至 Resources/（支持跨机迁移与 macOS 沙盒直接打开）。'

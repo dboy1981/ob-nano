@@ -866,7 +866,7 @@ export function recordProductionFromTool(toolName, args = {}, result = null, rep
         if (!anchor) return { logged: false, skipped: true };
         return recordProductionEvent({
           filePath: anchor,
-          status: result.preview ? 'previewed' : 'rendered',
+          status: result.draftOnly ? 'drafted' : result.preview ? 'previewed' : 'rendered',
           timelinePath,
           outputPath: result.outputPath || null,
           srtPath: result.srtPath || null,

@@ -2,12 +2,14 @@
 import { audioEncoder } from './audio-edit.js';
 import path from 'node:path';
 import { cachedJson, fileFingerprint, readTakeQc } from './cache.js';
-import { callBudgetMs } from './ffmpeg.js';
+import { callBudgetMs, probeMedia } from './ffmpeg.js';
 import { fixClip } from './fix.js';
 import { inspectBatch } from './inspect.js';
 import { assertAssets, loadTimeline, renderTimeline } from './render.js';
-import { activeBaseDir, need, resolveSafePath, withTempDir } from './security.js';
+import { removedRanges, rippleLayers } from './ripple.js';
+import { activeBaseDir, need, readTextFile, resolveSafePath, samePath, withTempDir } from './security.js';
 import { cutOffDubs } from './sound.js';
+import { parseSrt } from './subtitles.js';
 import { safeTrims } from './take-findings.js';
 import { isScriptedSilent, loadTimelineLayout } from './timeline-edit.js';
 
@@ -21,6 +23,22 @@ const recheckTrim = (file, trim, traits, cacheBase) =>
     const { items: [{ verdict, issues }] } = await inspectBatch({ inputs: [{ path: out, ...traits }], transcribe: 'false' });
     return { ok: verdict === 'ok' || verdict === 'review', verdict, issues };
   }), { keep: r => r.ok });
+
+// Narration lengths and an external subtitle file, which rippleLayers needs to know but cannot read.
+async function layerDetails(tl, base) {
+  const voice = tl.audio?.voiceover ?? tl.audio?.narration;
+  const voiceDurations = await Promise.all((Array.isArray(voice) ? voice : voice ? [voice] : []).map(async v => {
+    const src = typeof v === 'string' ? v : v?.src;
+    return src ? (await probeMedia(resolveSafePath(src, { cwd: base, mustExist: true }))).duration : 0;
+  }));
+  const { srtPath, cues, mode } = tl.subtitles ?? {};
+  if (!srtPath || mode === 'none' || (Array.isArray(cues) && cues.length)) return { voiceDurations };
+  const file = resolveSafePath(srtPath, { cwd: base, mustExist: true });
+  // The render writes its subtitles next to the film. Shifted times must never replace the file they came from.
+  const film = resolveSafePath(tl.output.path, { cwd: base });
+  const stem = film.slice(0, film.length - path.extname(film).length);
+  return { voiceDurations, cues: parseSrt(readTextFile(file)), ownSrt: [`${stem}.srt`, `${stem}.preview.srt`].some(out => samePath(out, file)) };
+}
 
 export async function runRender(input) {
   need(input.finish === undefined || typeof input.finish === 'boolean', 'finish 须为布尔值');
@@ -73,18 +91,27 @@ export async function runRender(input) {
     const fix = results.get(absSrc).suggestedFix;
     return fix?.op === 'auto_trim' ? fix.keep : null;
   });
+  // Texts, sound effects, music and written subtitles follow the picture, unless a trim would damage one of them.
+  const { ownSrt, ...details } = trims.length ? await layerDetails(tl, base) : {};
+  const layers = rippleLayers(tl, removedRanges(items, trims), details);
+  if (ownSrt && trims.length) for (const { clip } of trims) layers.blocked.set(clip, [...(layers.blocked.get(clip) ?? []), 'subtitles']);
   const byHand = trims.filter(({ clip: n, removed }) => {
-    // The trim never touches speech, but it could undo an edit made by hand or shift something synced to the clip.
+    // The trim never touches speech, but it could undo an edit made by hand.
     const { clip: c, start, end } = items[n - 1];
     return c.locked || c.trim || c.ramp || c.audio || c.focus || c.overlays?.length || c.transitionIn || tl.clips[n]?.transitionIn ||
-      tl.texts?.length || tl.sfx?.length || tl.audio?.bgm || (c.speed != null && c.speed !== 1) || removed > (end - start) / 2;
+      (c.speed != null && c.speed !== 1) || removed > (end - start) / 2 || layers.blocked.has(n);
   });
   for (const { clip, trim } of trims) checks[clip - 1].trim = trim;
-  for (const { clip } of byHand) checks[clip - 1].blocked = 'REVIEW_TRIM';
+  for (const { clip } of byHand) {
+    checks[clip - 1].blocked = 'REVIEW_TRIM';
+    if (layers.blocked.has(clip)) checks[clip - 1].affects = layers.blocked.get(clip);
+  }
   const cutOff = cutOffDubs(tl, items, trims);
   for (const { clip } of cutOff) checks[clip - 1].blocked ??= 'DUB_CUT';
   if (byHand.length || cutOff.length) {
-    const suggestedOps = [...byHand.reverse().flatMap(t => t.ops), ...cutOff.flatMap(c => c.op ?? [])];
+    // An edit does not move narration or written subtitles, so there is no safe one to offer for those.
+    const unsafe = n => layers.blocked.get(n)?.some(layer => layer === 'voiceover' || layer === 'subtitles');
+    const suggestedOps = [...byHand.reverse().flatMap(t => (unsafe(t.clip) ? [] : t.ops)), ...cutOff.flatMap(c => c.op ?? [])];
     return stopped(suggestedOps.length ? { suggestedOps } : {});
   }
 
@@ -101,7 +128,9 @@ export async function runRender(input) {
     }
     tl.clips[clip - 1].trim = trim;
   }
+  const { texts, sfx, audio, subtitles } = layers.timeline;
+  Object.assign(tl, trims.length ? { texts, sfx, audio, subtitles } : {});
   const result = await renderTimeline({ ...input, timeline: tl }, options);
   // Keep the native resumable reply small even for long cuts.
-  return result.pending ? result : { ...result, repaired: trims.length, checks };
+  return result.pending ? result : { ...result, repaired: trims.length, ...(layers.moved && { realigned: layers.moved }), checks };
 }
