@@ -353,6 +353,23 @@ export function readCachedTranscript(absPath) {
   return best ? speechOnly(best.data) : null;
 }
 
+// On Windows whisper-cli looks for the model in the code page of the system and then opens the same name as UTF-8, so only
+// plain ASCII works. Seen from the temporary folder the user name usually drops out of the path; else the model gets a
+// plain name there, as a hard link where that is possible.
+export function plainModelPath(dir, model) {
+  const isPlain = p => /^[\x20-\x7e]+$/.test(p);
+  if (isPlain(model)) return model;
+  const relative = path.relative(fs.realpathSync.native(dir), fs.realpathSync.native(model));
+  if (isPlain(relative)) return relative;
+  const link = path.join(dir, 'model.bin');
+  try {
+    fs.linkSync(model, link);
+  } catch {
+    fs.copyFileSync(model, link);
+  }
+  return 'model.bin';
+}
+
 // One argument per line; written right before the run that reads it.
 const argsFile = (dir, list) => () => {
   fs.writeFileSync(path.join(dir, 'args.txt'), list.map(a => `${String(a).replace(/[\r\n]+/g, ' ')}\n`).join(''), 'utf8');
@@ -384,15 +401,16 @@ export async function transcribeMedia(absPath, { duration = 0, platform = proces
     });
     const json = path.join(dir, 'out.json');
     // Runs inside the temporary folder with plain file names: whisper-cli on Windows cannot open other ones reliably.
-    const args = ['-m', path.resolve(cfg.model), '-f', 'in.wav', '-l', cfg.language, '-ojf', '-of', 'out', '-np'];
+    const model = path.resolve(cfg.model);
+    const args = ['-m', platform === 'win32' ? plainModelPath(dir, model) : model, '-f', 'in.wav', '-l', cfg.language, '-ojf', '-of', 'out', '-np'];
     if (cfg.prompt) args.push('--prompt', cfg.prompt);
     const timeoutMs = Math.min(30 * 60_000, 60_000 + Math.ceil(Number(duration) || 0) * 2_000);
     // Exact word times need a recent whisper.cpp, and flash attention off where that is the default. An older one
     // stops at the unknown option, some with exit code 0, and then runs again without.
     const options = dtw ? [['-dtw', dtw, '-nfa'], ['-dtw', dtw], []] : [[]];
     const variants = options.map(extra => [...args, ...extra]);
-    // Windows hands over arguments in the code page of the system, whisper-cli reads them as UTF-8: a model below a
-    // Chinese user name fails to open and the prompt is garbled. A file of arguments (since v1.7) stays UTF-8.
+    // Windows hands over arguments in the code page of the system and whisper-cli reads them as UTF-8, which garbles the
+    // prompt. A file of arguments (since v1.7) stays UTF-8.
     if (platform === 'win32') variants.unshift(...variants.map(list => argsFile(dir, list)));
     for (const [i, variant] of variants.entries()) {
       const last = i === variants.length - 1;

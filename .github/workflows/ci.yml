@@ -105,9 +105,10 @@ jobs:
         run: '"$PYTHON" .github/scripts/check-distribution.py packages'
       - run: npm test -- --test-concurrency=2
       # The tests above use a stand-in that Windows cannot start. This is the real program, model and speech,
-      # below folders with Chinese names, installed the way the setup skill describes.
-      - name: Prepare whisper.cpp (Windows)
-        if: runner.os == 'Windows'
+      # below folders with Chinese names, installed the way the setup skill describes. Only when CI is started by
+      # hand: pushes, pull requests and releases do not depend on these downloads.
+      - name: Prepare whisper.cpp (Windows, manual)
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -126,6 +127,6 @@ jobs:
           "OB_NANO_TEST_WHISPER=$(Join-Path $dir 'bin' 'Release' 'whisper-cli.exe')" >> $env:GITHUB_ENV
           "OB_NANO_TEST_WHISPER_MODEL=$model" >> $env:GITHUB_ENV
           "OB_NANO_TEST_SPEECH=$speech" >> $env:GITHUB_ENV
-      - name: Transcribe with whisper.cpp (Windows)
-        if: runner.os == 'Windows'
+      - name: Transcribe with whisper.cpp (Windows, manual)
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch'
         run: node --test test/whisper-real.test.js

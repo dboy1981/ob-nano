@@ -1,5 +1,5 @@
-// The real whisper-cli on real speech, everything below folders with Chinese names. Runs where these are set (CI does on
-// Windows): OB_NANO_TEST_WHISPER (whisper-cli), OB_NANO_TEST_WHISPER_MODEL (ggml-base.bin), OB_NANO_TEST_SPEECH
+// The real whisper-cli on real speech, everything below folders with Chinese names. Runs where these are set (CI on
+// Windows does when it is started by hand): OB_NANO_TEST_WHISPER (whisper-cli), OB_NANO_TEST_WHISPER_MODEL (ggml-base.bin), OB_NANO_TEST_SPEECH
 // (samples/jfk.wav of whisper.cpp).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

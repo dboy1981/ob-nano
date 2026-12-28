@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
-import { dropSoundTags, dtwPreset, dtwWords, isSoundTag, parseWhisperJson, transcribeMedia, wordsToSegments } from '../src/transcribe.js';
+import { dropSoundTags, dtwPreset, dtwWords, isSoundTag, parseWhisperJson, plainModelPath, transcribeMedia, wordsToSegments } from '../src/transcribe.js';
 
 // whisper.cpp writes token text as raw bytes; build fixtures the same way (latin1 = byte-for-byte).
 const bytes = s => Buffer.from(s, 'utf8').toString('latin1');
@@ -124,7 +124,15 @@ test('Windows：参数经 UTF-8 文件传入，中文模型路径和提示词不
   assert.equal((await transcribeMedia(voice, { duration: 5.5, platform: 'win32' })).segments.length, 4);
   assert.deepEqual(calls()[0], ['@args.txt']);
   const args = calls()[1];
-  assert.equal(args[args.indexOf('-m') + 1], model);
+  assert.equal(args[args.indexOf('-m') + 1], 'model.bin', '临时目录和模型没有共同的中文上级时，换成纯英文名');
+  // The usual place: the Chinese user name is above both the model and the temporary folder.
+  const home = path.join(dir, '小明');
+  const temp = path.join(home, 'AppData', 'Local', 'Temp', 'ob-asr');
+  const usual = path.join(home, '.ob-nano', 'models', 'ggml-base.bin');
+  for (const d of [temp, path.dirname(usual)]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(usual, 'model');
+  assert.equal(plainModelPath(temp, usual), path.join('..', '..', '..', '..', '.ob-nano', 'models', 'ggml-base.bin'));
+  assert.deepEqual(fs.readdirSync(temp), []);
   assert.equal(args[args.indexOf('--prompt') + 1], '第一行 第二行');
   assert.deepEqual([args[args.indexOf('-f') + 1], args[args.indexOf('-of') + 1]], ['in.wav', 'out']);
 
@@ -148,7 +156,7 @@ const log = () => fs.appendFileSync(${JSON.stringify(path.join(dir, 'calls.log')
 log();
 if (args[0]?.startsWith('@')) { args = fs.readFileSync(args[0].slice(1), 'utf8').trimEnd().split('\\n'); log(); }
 const wav = args[args.indexOf('-f') + 1];
-if (!fs.statSync(wav).size) process.exit(3);
+if (!fs.statSync(wav).size || !fs.statSync(args[args.indexOf('-m') + 1]).size) process.exit(3);
 fs.copyFileSync(${JSON.stringify(fixture)}, args[args.indexOf('-of') + 1] + '.json');
 `);
   fs.chmodSync(bin, 0o755);
