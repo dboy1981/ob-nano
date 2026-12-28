@@ -30,8 +30,12 @@ test('真实 whisper-cli：用户目录、模型、临时目录和素材都含�
   const env = { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp, OB_ROOTS: dir };
   for (const key of ['OB_NANO_WHISPER', 'OB_NANO_WHISPER_MODEL', 'OB_NANO_WHISPER_LANG', 'OB_NANO_WHISPER_PROMPT']) delete env[key];
   // On Windows as the setup guide says: whisper-cli.exe and its DLLs in ~/.ob-nano/bin, found without any setting.
-  if (process.platform === 'win32') fs.cpSync(path.dirname(whisper), path.join(home, '.ob-nano', 'bin'), { recursive: true });
-  else env.OB_NANO_WHISPER = whisper;
+  // Not fs.cpSync: it fails for such folders on Windows (Node.js #63970).
+  if (process.platform === 'win32') {
+    const bin = path.join(home, '.ob-nano', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    for (const name of fs.readdirSync(path.dirname(whisper))) fs.copyFileSync(path.join(path.dirname(whisper), name), path.join(bin, name));
+  } else env.OB_NANO_WHISPER = whisper;
   const call = (name, args) => {
     const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n';
     const { result } = JSON.parse(execFileSync(process.execPath, ['--no-warnings', BIN, 'mcp'], { cwd: dir, env, input, encoding: 'utf8', timeout: 300_000 }));
