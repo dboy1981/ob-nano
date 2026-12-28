@@ -79,9 +79,14 @@ Clients load MCP servers at startup, so ask the user to restart the client or op
 
 Only if the user wants dialogue transcribed (for subtitles or cutting between sentences). Ask before downloading, since models are 75 MB–1.6 GB:
 
-1. Install whisper.cpp: macOS `brew install whisper-cpp`; elsewhere build or download `whisper-cli` from https://github.com/ggml-org/whisper.cpp.
-2. Download one multilingual model into `~/.ob-nano/models/` (e.g. `ggml-base.bin` for speed, `ggml-large-v3-turbo.bin` for accuracy) from the whisper.cpp model list on Hugging Face or a mirror the user trusts.
-3. Call `ob_env` and confirm `optional.whisper: true` and `optional.whisperModel` names the file.
+1. Install whisper.cpp:
+   - macOS: `brew install whisper-cpp`.
+   - Windows: from https://github.com/ggml-org/whisper.cpp/releases take `whisper-bin-x64.zip` (about 8 MB), or a `whisper-bin-win-cuda-…-x64.zip` (about 700 MB) for an NVIDIA card. Not every release has files; go back to the newest one that does (`b5907` is tested). Unpack it and copy everything in `Release\`, `whisper-cli.exe` and all `.dll` files, into `%USERPROFILE%\.ob-nano\bin\`. If it does not start (missing `VCRUNTIME140.dll` or `VCOMP140.dll`), install the Microsoft Visual C++ Redistributable (x64).
+   - Linux: take `whisper-bin-ubuntu-x64.tar.gz` from the same page or build it, and set `OB_NANO_WHISPER` to `whisper-cli` if it is not on `PATH`.
+2. Download one multilingual model into `~/.ob-nano/models/` (Windows: `%USERPROFILE%\.ob-nano\models\`; e.g. `ggml-base.bin` for speed, `ggml-large-v3-turbo.bin` for accuracy) from the whisper.cpp model list on Hugging Face or a mirror the user trusts.
+3. Call `ob_env` and confirm `optional.whisper: true` and `optional.whisperModel` names the file. Then run `ob_inspect({path, transcribe:"true"})` on a short clip: finding the program does not prove that it starts.
+
+Without Whisper, subtitles follow the pauses in the speech, which is less exact under music. A `.srt` from another tool also works through `subtitles.srtPath`.
 
 ## 8. Optional: Kokoro voices (offline TTS)
 

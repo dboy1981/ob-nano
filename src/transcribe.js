@@ -19,6 +19,7 @@ const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han
 const MAX_SEGMENT_SEC = 12;
 const DTW_MODELS = /^ggml-(tiny|base|small|medium|large)(?:-(v[123]))?(-turbo)?(\.en)?(?:-q\d\w*)?\.bin$/i;
 const DTW_LAG = 0.1; // the measured moment lies about this far inside the word
+const FIRST_WORD_SEC = 1.2;
 const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
 
 function decodeComplete(bytes) {
@@ -109,7 +110,14 @@ export function dtwWords(words, speech = []) {
     const next = starts[i + 1] ?? Infinity;
     let s = Math.max(starts[i], prev?.s ?? 0);
     const closes = i === words.length - 1 || opens(i + 1) || CLAUSE_END.test(w.w);
-    if (!opens(i) && (closes || next - s < 0.12)) {
+    const leads = opens(i) || CLAUSE_END.test(prev.w);
+    // Measured on the word behind it, the first word after a pause may even lie one stretch of sound too late.
+    const block = speech.find(([a, b]) => a <= s && (b > s || (leads && next - s < 0.12)) && s - a < FIRST_WORD_SEC && a >= (prev?.e ?? 0) - 0.05);
+    if (block && (leads || !closes)) {
+      s = block[0]; // nobody spoke before it in this stretch, so the stretch begins with it
+    } else if (leads) {
+      if (next - s < 0.12) s = Math.max(prev?.e ?? 0, next - lettersIn(w) * pace);
+    } else if (closes || next - s < 0.12) {
       const due = prev.s + lettersIn(prev) * pace;
       if (s - prev.s > Math.max(0.35, lettersIn(prev) * pace * 1.8)) s = due;
     }
@@ -119,7 +127,7 @@ export function dtwWords(words, speech = []) {
     if (hits.length) {
       s = Math.max(s, hits[0][0]);
       e = Math.min(e, hits.at(-1)[1]);
-    } else if (opens(i)) {
+    } else if (leads) {
       const [from, to] = speech.find(([a]) => a >= e - 0.02 && a < next + 0.3) ?? [s, e];
       e = Math.min(to, from + e - s);
       s = from;
@@ -345,8 +353,14 @@ export function readCachedTranscript(absPath) {
   return best ? speechOnly(best.data) : null;
 }
 
+// One argument per line; written right before the run that reads it.
+const argsFile = (dir, list) => () => {
+  fs.writeFileSync(path.join(dir, 'args.txt'), list.map(a => `${String(a).replace(/[\r\n]+/g, ' ')}\n`).join(''), 'utf8');
+  return ['@args.txt'];
+};
+
 // Returns { text, language, segments, transcriptPath, cached } or null when ASR is not configured.
-export async function transcribeMedia(absPath, { duration = 0 } = {}) {
+export async function transcribeMedia(absPath, { duration = 0, platform = process.platform } = {}) {
   const cfg = whisperSettings();
   if (!cfg.ready) return null;
   const dtw = dtwPreset(cfg.model);
@@ -368,18 +382,22 @@ export async function transcribeMedia(absPath, { duration = 0 } = {}) {
     await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-i', absPath, '-vn', '-ac', '1', '-ar', '16000', wav], {
       step: 'asr_wav', timeoutMs: 120_000
     });
-    const outBase = path.join(dir, 'out');
-    const args = ['-m', cfg.model, '-f', wav, '-l', cfg.language, '-ojf', '-of', outBase, '-np'];
+    const json = path.join(dir, 'out.json');
+    // Runs inside the temporary folder with plain file names: whisper-cli on Windows cannot open other ones reliably.
+    const args = ['-m', path.resolve(cfg.model), '-f', 'in.wav', '-l', cfg.language, '-ojf', '-of', 'out', '-np'];
     if (cfg.prompt) args.push('--prompt', cfg.prompt);
     const timeoutMs = Math.min(30 * 60_000, 60_000 + Math.ceil(Number(duration) || 0) * 2_000);
-    const json = `${outBase}.json`;
     // Exact word times need a recent whisper.cpp, and flash attention off where that is the default. An older one
     // stops at the unknown option, some with exit code 0, and then runs again without.
-    const variants = dtw ? [['-dtw', dtw, '-nfa'], ['-dtw', dtw], []] : [[]];
-    for (const [i, extra] of variants.entries()) {
+    const options = dtw ? [['-dtw', dtw, '-nfa'], ['-dtw', dtw], []] : [[]];
+    const variants = options.map(extra => [...args, ...extra]);
+    // Windows hands over arguments in the code page of the system, whisper-cli reads them as UTF-8: a model below a
+    // Chinese user name fails to open and the prompt is garbled. A file of arguments (since v1.7) stays UTF-8.
+    if (platform === 'win32') variants.unshift(...variants.map(list => argsFile(dir, list)));
+    for (const [i, variant] of variants.entries()) {
       const last = i === variants.length - 1;
       try {
-        await runBinary(cfg.whisper, [...args, ...extra], { step: 'whisper', timeoutMs });
+        await runBinary(path.resolve(cfg.whisper), typeof variant === 'function' ? variant() : variant, { step: 'whisper', timeoutMs, cwd: dir });
       } catch (err) {
         throwIfCancelled();
         if (last || err.details?.timeoutMs) throw err;

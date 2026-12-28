@@ -104,3 +104,28 @@ jobs:
       - name: Verify both archives
         run: '"$PYTHON" .github/scripts/check-distribution.py packages'
       - run: npm test -- --test-concurrency=2
+      # The tests above use a stand-in that Windows cannot start. This is the real program, model and speech,
+      # below folders with Chinese names, installed the way the setup skill describes.
+      - name: Prepare whisper.cpp (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'whisper'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          function Get-Checked($url, $name, $sha256) {
+            $file = Join-Path $dir $name
+            Invoke-WebRequest $url -OutFile $file -MaximumRetryCount 4 -RetryIntervalSec 10
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $sha256) { throw "Checksum mismatch: $name" }
+            $file
+          }
+          $zip = Get-Checked 'https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip' 'whisper.zip' 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b'
+          $model = Get-Checked 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin' 'ggml-base.bin' '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'
+          $speech = Get-Checked 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5907/samples/jfk.wav' 'jfk.wav' '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e'
+          Expand-Archive $zip (Join-Path $dir 'bin')
+          "OB_NANO_TEST_WHISPER=$(Join-Path $dir 'bin' 'Release' 'whisper-cli.exe')" >> $env:GITHUB_ENV
+          "OB_NANO_TEST_WHISPER_MODEL=$model" >> $env:GITHUB_ENV
+          "OB_NANO_TEST_SPEECH=$speech" >> $env:GITHUB_ENV
+      - name: Transcribe with whisper.cpp (Windows)
+        if: runner.os == 'Windows'
+        run: node --test test/whisper-real.test.js

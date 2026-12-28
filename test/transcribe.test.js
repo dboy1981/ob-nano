@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
-import { dropSoundTags, dtwPreset, dtwWords, isSoundTag, parseWhisperJson, wordsToSegments } from '../src/transcribe.js';
+import { dropSoundTags, dtwPreset, dtwWords, isSoundTag, parseWhisperJson, transcribeMedia, wordsToSegments } from '../src/transcribe.js';
 
 // whisper.cpp writes token text as raw bytes; build fixtures the same way (latin1 = byte-for-byte).
 const bytes = s => Buffer.from(s, 'utf8').toString('latin1');
@@ -87,6 +87,10 @@ test('精确计时：按模型名启用；整句落在真正开口处，句尾�
   });
   const clean = wordsToSegments(dtwWords(said, [[1.2, 2.24], [5.05, 6.44], [8.3, 10]]));
   assert.deepEqual(clean.map(s => s.end), [2.24, 6.44]);
+  // "Americans, ask not": both words after the pause were measured on the second one.
+  const speech = [['fellow', 1.58], ['Americans,', 2.3], ['ask', 4.2], ['not', 4.2], ['what', 5.56]].map(([w, d], i) => ({ w, d, s: i, e: i + 1, p: 1, g: 0 }));
+  assert.equal(dtwWords(speech, [[0.33, 2.29], [3.29, 4.43], [5.19, 7.5]])[2].s, 3.29);
+  assert.ok(dtwWords(speech, [[0, 8]])[2].s > 3.2);
   assert.equal(dtwWords(said.map(({ d, ...w }) => w)), null, '没有精确时间就用原来的办法');
 });
 
@@ -105,6 +109,33 @@ test('旧版 whisper-cli 不认识精确计时参数时自动退回，照常转�
   assert.deepEqual(calls.map(a => [a.includes('-dtw'), a.includes('-nfa')]), [[true, true], [true, false], [false, false]]);
 });
 
+test('Windows：参数经 UTF-8 文件传入，中文模型路径和提示词不乱码；太旧的版本退回直接传参', { skip: process.platform === 'win32' && '假 whisper-cli 是 shebang 脚本，Windows 不能直接执行' }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 用户 '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = writeFakeWhisper(dir);
+  const model = path.join(dir, '模型', 'ggml-fake.bin');
+  fs.mkdirSync(path.dirname(model));
+  fs.writeFileSync(model, 'model');
+  withEnv(t, { OB_NANO_WHISPER: bin, OB_NANO_WHISPER_MODEL: model, OB_NANO_WHISPER_LANG: undefined, OB_NANO_WHISPER_PROMPT: '第一行\n第二行' });
+  const voice = path.join(dir, '人声.wav');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=500:duration=5.5', voice]);
+  const calls = () => fs.readFileSync(path.join(dir, 'calls.log'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+  assert.equal((await transcribeMedia(voice, { duration: 5.5, platform: 'win32' })).segments.length, 4);
+  assert.deepEqual(calls()[0], ['@args.txt']);
+  const args = calls()[1];
+  assert.equal(args[args.indexOf('-m') + 1], model);
+  assert.equal(args[args.indexOf('--prompt') + 1], '第一行 第二行');
+  assert.deepEqual([args[args.indexOf('-f') + 1], args[args.indexOf('-of') + 1]], ['in.wav', 'out']);
+
+  // Before v1.7 "@args.txt" is just a missing input file.
+  fs.rmSync(path.join(dir, '.ob-cache'), { recursive: true });
+  fs.rmSync(path.join(dir, 'calls.log'));
+  fs.writeFileSync(bin, fs.readFileSync(bin, 'utf8').replace("if (args[0]?.startsWith('@'))", "if (args[0]?.startsWith('@')) process.exit(2);\nif (false)"));
+  assert.equal((await transcribeMedia(voice, { duration: 5.5, platform: 'win32' })).segments.length, 4);
+  assert.deepEqual(calls().map(a => a[0]), ['@args.txt', '-m']);
+});
+
 function writeFakeWhisper(dir) {
   // Stand-in for whisper-cli: records its arguments and writes the fixture to <-of>.json.
   const fixture = path.join(dir, 'fixture.json');
@@ -112,8 +143,10 @@ function writeFakeWhisper(dir) {
   const bin = path.join(dir, 'fake-whisper');
   fs.writeFileSync(bin, `#!/usr/bin/env node
 const fs = require('node:fs');
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(path.join(dir, 'calls.log'))}, JSON.stringify(args) + '\\n');
+let args = process.argv.slice(2);
+const log = () => fs.appendFileSync(${JSON.stringify(path.join(dir, 'calls.log'))}, JSON.stringify(args) + '\\n');
+log();
+if (args[0]?.startsWith('@')) { args = fs.readFileSync(args[0].slice(1), 'utf8').trimEnd().split('\\n'); log(); }
 const wav = args[args.indexOf('-f') + 1];
 if (!fs.statSync(wav).size) process.exit(3);
 fs.copyFileSync(${JSON.stringify(fixture)}, args[args.indexOf('-of') + 1] + '.json');
