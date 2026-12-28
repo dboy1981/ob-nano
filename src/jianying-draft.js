@@ -226,7 +226,10 @@ function framingAt(c, t, canvasW, canvasH) {
 }
 
 // points: [[seconds into the segment, value], ...]
-function keyframeTrack(property, points) {
+// Jianying times the keyframes of video and audio on the source file, not on the segment: a trimmed start shifts
+// them and speed stretches them. Written in segment time, they end too early or fall outside the clip.
+function keyframeTrack(property, points, source, target) {
+  const rate = source.duration / target.duration;
   return {
     id: uuidUpper(),
     keyframe_list: points.map(([sec, value]) => ({
@@ -235,7 +238,7 @@ function keyframeTrack(property, points) {
       id: uuidUpper(),
       left_control: { x: 0, y: 0 },
       right_control: { x: 0, y: 0 },
-      time_offset: toUs(sec),
+      time_offset: Math.round(source.start + sec * 1_000_000 * rate),
       values: [round4(value)]
     })),
     material_id: '',
@@ -245,7 +248,8 @@ function keyframeTrack(property, points) {
 
 // Editable push-ins, pans and timed framing: a still clip setting, plus keyframes only where something moves.
 // A constant push-in needs just its two ends, so that it stays easy to change by hand.
-function framingKeyframes(c, durationSec, canvasW, canvasH) {
+function framingKeyframes(c, { source_timerange: source, target_timerange: target }, canvasW, canvasH) {
+  const durationSec = target.duration / 1_000_000;
   const start = framingAt(c, 0, canvasW, canvasH);
   const inside = (Array.isArray(c.focus) ? c.focus : []).map(p => p.at ?? 0).filter(t => t > 0.001 && t < durationSec - 0.001);
   const frames = [0, ...inside, durationSec].map(t => [t, framingAt(c, t, canvasW, canvasH)]);
@@ -254,7 +258,7 @@ function framingKeyframes(c, durationSec, canvasW, canvasH) {
     start,
     keyframes: [['KFTypeScaleX', 'scale'], ['KFTypePositionX', 'x'], ['KFTypePositionY', 'y']]
       .filter(([, key]) => moves(key))
-      .map(([property, key]) => keyframeTrack(property, frames.map(([t, f]) => [t, f[key]])))
+      .map(([property, key]) => keyframeTrack(property, frames.map(([t, f]) => [t, f[key]]), source, target))
   };
 }
 
@@ -1048,7 +1052,7 @@ export function buildJianyingDraft({
 
   // Framing goes last: a transition into the next clip may have shortened the segment.
   mainVideoSegments.forEach((segment, i) => {
-    const { start, keyframes } = framingKeyframes(mainClips[i], segment.target_timerange.duration / 1_000_000, width, height);
+    const { start, keyframes } = framingKeyframes(mainClips[i], segment, width, height);
     segment.clip.scale = { x: start.scale, y: start.scale };
     segment.clip.transform = { x: start.x, y: start.y };
     segment.common_keyframes = keyframes;
@@ -1269,15 +1273,18 @@ export function buildJianyingDraft({
     const volume = Math.max(0, Math.min(2, Number(b.volume ?? 0.14)));
     const envelope = duckingEnvelope(b.duckRanges, { start: targetStartUs / 1_000_000, duration: durUs / 1_000_000, volume });
 
+    const sourceRange = { start: srcFromUs, duration: durUs };
+    const targetRange = { start: targetStartUs, duration: durUs };
+
     bgmItems.push({
       startUs: targetStartUs,
       endUs: targetStartUs + durUs,
       trackName: b.name || '',
       make: () => makeSegment({
-        keyframes: envelope.length ? [keyframeTrack('KFTypeVolume', envelope)] : [],
+        keyframes: envelope.length ? [keyframeTrack('KFTypeVolume', envelope, sourceRange, targetRange)] : [],
         materialId: bMatId,
-        sourceRange: { start: srcFromUs, duration: durUs },
-        targetRange: { start: targetStartUs, duration: durUs },
+        sourceRange,
+        targetRange,
         speed: 1,
         volume,
         clip: null,

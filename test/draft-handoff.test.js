@@ -94,6 +94,31 @@ test('推拉遇到叠化：前一段被转场截短后，关键帧仍落在片�
   assert.deepEqual(curve(first, 'KFTypeScaleX'), [[0, 1], [3, 1.75]]);
 });
 
+test('变速或掐过头的素材：关键帧按素材里的时间写，首尾正好落在所用片段的两端', () => {
+  const motion = { from: { zoom: 1, x: 0.5, y: 0.5 }, to: { zoom: 1.6, x: 0.5, y: 0.5 }, ease: 'linear' };
+  const times = more => {
+    const [segment] = track(draftOf([clipSpec({ sourceDuration: 20, motion, ...more })]), '主画面').segments;
+    return { at: curve(segment, 'KFTypeScaleX'), source: segment.source_timerange };
+  };
+  assert.deepEqual(times({ trimEnd: 8, speed: 2 }).at, [[0, 1], [8, 1.6]], '两倍速：到素材第 8 秒，也就是片段末尾');
+  assert.deepEqual(times({ trimStart: 3, trimEnd: 7 }).at, [[3, 1], [7, 1.6]], '原速但从第 3 秒起剪');
+  assert.deepEqual(times({ trimStart: 3, trimEnd: 5, speed: 0.5 }).at, [[3, 1], [5, 1.6]], '慢放');
+  const odd = times({ trimStart: 1.234, trimEnd: 8.901, speed: 7.667 / 4 });
+  near(odd.at[1][0], (odd.source.start + odd.source.duration) / 1e6, 0.00001);
+
+  const focus = [{ at: 0, x: 0.4, y: 0.5 }, { at: 1.5, x: 0.6, y: 0.5 }];
+  const followed = track(draftOf([clipSpec({ sourceDuration: 20, trimStart: 3, trimEnd: 11, speed: 2, fit: 'cover', focus })]), '主画面').segments[0];
+  assert.deepEqual(curve(followed, 'KFTypePositionX').map(([at]) => at), [3, 6, 11], '中途的取景点也换算');
+
+  const next = clipSpec({ timelineStart: 3, transitionIn: { type: 'dissolve', duration: 1 }, dissolveDur: 1 });
+  const [cut] = track(draftOf([clipSpec({ sourceDuration: 20, trimStart: 2, trimEnd: 10, speed: 2, motion }), next]), '主画面').segments;
+  assert.deepEqual(curve(cut, 'KFTypeScaleX'), [[2, 1], [8, 1.45]], '被转场截短后仍对齐');
+
+  const [music] = draftOf([clipSpec()], { bgmTracks: [{ absSrc: path.resolve('a.mp3'), from: 20, volume: 0.4, duration: 60, duckRanges: [[1, 2]] }] })
+    .tracks.find(x => x.type === 'audio').segments;
+  assert.deepEqual(curve(music, 'KFTypeVolume').map(([at]) => at), [20.85, 21, 22, 22.35], '配乐从第 20 秒起播');
+});
+
 test('配乐避让：有人说话时压低，短停顿不来回起伏，头尾不越界', () => {
   const at = (ranges, more) => duckingEnvelope(ranges, { duration: 10, volume: 0.4, ...more }).map(p => p.map(v => Number(v.toFixed(3))));
   const low = Number((0.4 * DUCK_LEVEL).toFixed(3));
