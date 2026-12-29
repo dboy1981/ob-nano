@@ -1,6 +1,6 @@
 ---
 name: ob-nano-prompt-craft
-description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering film-reference style translation, composition, physics-first action, dialogue pacing, character/prop view sheets (角色三视图, 道具三视图), and failure triage.
+description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering film-reference style translation, AI-safe drama directing & stop rules, composition, physics-first action, dialogue pacing, character/prop view sheets (角色三视图, 道具三视图), and failure triage. Not for timeline editing ops, audio-only mixing, or writing a story bible from scratch (use ob-nano-screenwriting).
 ---
 
 # OB-Nano Prompt Craft Quick Reference
@@ -83,3 +83,23 @@ When a take fails, fix the exact layer instead of blindly re-rolling video:
 | Letterbox / pillarbox black bars (`BLACK_BARS`) | Regenerating the whole shot | Crop locally with `ob_fix({ cropBars: true })`; drop `anamorphic` from prompts |
 | Colour temperature jumps across takes | Fighting colour consistency in text prompts | Match exposure with `ob_fix({ colorRef })` or unify grade + subtle grain in `ob_render` |
 | Garbled text or floating HUD | Re-prompting the video model to spell better | Remove all text/HUD from generation prompts; composite in `ob_render` or `ob_synth(mode="html")` |
+
+## AI-Safe Drama Directing & Stop Rules
+
+Design dramatic tension around what AI video models execute cleanly instead of copying live-action blocking that causes face drift, axis jumps, or wasted retakes:
+
+1. **Reaction & prop beats ping-pong coverage**: At a turn, lie, or betrayal, hold a silent MCU/CU on the listener or cut to a hands/object insert (ring, contract, teacup, door lock) while the speaker's line runs underneath (`audio.lCutSec` / `audio.jCutSec` in `ob_render`). One-subject shots keep faces sharper and cheaper than two-shot dialogue swaps.
+2. **Keep power & eyelines legible**: Establish spatial distance once in a wider shot (or a zero-API `static_25d` beat via `ob_synth`), then lock screen-left vs screen-right eyelines across singles. Show status shifts via height, foreground obstruction, or who stops moving—not rapid 180° axis crosses.
+3. **Sound-led tension before extra shots**: Use `ob_render` `audio.jCutSec` (next room's sound or breath enters 0.3–0.6s early) for scene bridges, replace wall-to-wall `audio.bgm` with room tone or a single `sfx` (clock tick, chair scrape, phone buzz) during confrontations, and leave a 0.5–1s silent beat before a reveal.
+4. **Verify taste with blind viewing**: When comparing directing passes, run `node eval/agent/blind.js old.mp4 new.mp4 pair01 --drama` rather than judging from prompts alone.
+
+### Failure Modes & Hard Stop Rules (When NOT to Use a Technique)
+
+| Technique | Failure mode (stop using when…) | Safer replacement / stop rule |
+|---|---|---|
+| Camera push / orbit / handheld | Face is in MCU/CU or spoken line > 2s (triggers face drift and lip jitter) | Lock the camera (`固定镜头`) and let acting, eyes, or lighting carry the beat |
+| Multi-character blocking | ≥2 characters walk, turn, or hand off props in one take (morphing & limb swap) | Split into single-character coverage + prop close-up; match entrance/exit direction |
+| `transitionIn` (dissolve / wipe / glitch) | Two clips share the same continuous scene and time | Hard cut on motion or use `jCutSec`/`lCutSec`; reserve dissolves for time/location jumps |
+| Continuous `audio.bgm` | Dialogue climax, confrontation, or twist needs weight | Fade `bgm` out (`fadeOut`) 1–2s early or split `bgmTracks`; let silence or one `sfx` carry the turn |
+| `lastVisual` two-frame chaining | Start and end poses differ too much for clip duration (causes rubber morph) | Cut into two shots or narrow the motion to one single beat |
+| Blindly re-rolling I2V takes | Same defect repeats across 2 takes on the same prompt | **Hard stop**: tighten framing, split the action, add a turnaround sheet, or rescue locally via `ob_fix` / `ob_synth` |

@@ -2,66 +2,66 @@
   {
     "dir": "ob-nano-product-cinematography",
     "name": "ob-nano-product-cinematography",
-    "description": "Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。"
+    "description": "Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。Not for character dramas, human talking heads, or slide decks."
   },
   {
     "dir": "ob-nano",
     "name": "ob-nano",
-    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline, audio editing and rendering."
+    "description": "OpenBacklot Nano stateless MCP workflow: 8 atomic tools, workspace conventions, compact JSON tables and edit deltas, usage budgets, fresh-session handoffs, QC pipeline, audio editing and rendering. Not for first-time installation (use ob-nano-setup) or specialized slide, MV, or macro product workflows when a dedicated skill matches."
   },
   {
     "dir": "ob-nano-playbooks",
     "name": "ob-nano-playbooks",
-    "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, translated subtitles, raw-footage triage, 3D clay previs, picture-synced sound effects."
+    "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, translated subtitles, raw-footage triage, 3D clay previs, picture-synced sound effects. Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama)."
   },
   {
     "dir": "ob-nano-visual-director",
     "name": "ob-nano-visual-director",
-    "description": "Direct talking heads, digital presenters and narrated explainers (口播画面、数字人、知识科普、商业分析). Plan visual beats, prompts, cutaways and graphics, then review the preview for clarity and rhythm."
+    "description": "Direct talking heads, digital presenters and narrated explainers (口播画面、数字人、知识科普、商业分析). Plan visual beats, prompts, cutaways and graphics, then review the preview for clarity and rhythm. Not for pure pause removal, subtitle styling/translation, dubbing-only tasks (use ob-nano-playbooks), or scripted multi-character dramas."
   },
   {
     "dir": "ob-nano-music-video",
     "name": "ob-nano-music-video",
-    "description": "Plan and edit vocal or dance MVs (演唱、唱跳、编舞、歌唱口型) with reference audio, native lip motion, beat cues and shot review."
+    "description": "Plan and edit vocal or dance MVs (演唱、唱跳、编舞、歌唱口型) with reference audio, native lip motion, beat cues and shot review. Not for adding BGM or beat-cutting a non-MV promo/montage (use ob-nano-playbooks), or spoken talking-head videos."
   },
   {
     "dir": "ob-nano-ppt",
     "name": "ob-nano-ppt",
-    "description": "Art-director PPT design system & visual QA workflow: anti-slop layout craft, 60-30-10 themes, Bento/Hero Stat decks, mandatory contact-sheet self-review (.jpg/.png), editable .pptx, .html, and narrated .mp4 / timeline.json."
+    "description": "Art-director PPT design system & visual QA workflow: anti-slop layout craft, 60-30-10 themes, Bento/Hero Stat decks, mandatory contact-sheet self-review (.jpg/.png), editable .pptx, .html, and narrated .mp4 / timeline.json. Not for editing raw camera footage, short-drama storyboards, or standalone audio files."
   },
   {
     "dir": "ob-nano-remake",
     "name": "ob-nano-remake",
-    "description": "Break down a reference video and remake it: keep its structure with new content, or adapt the idea to a new topic. Optionally reads a rea-video VIDEO.md breakdown."
+    "description": "Break down a reference video and remake it: keep its structure with new content, or adapt the idea to a new topic. Optionally reads a rea-video VIDEO.md breakdown. Not for editing the user's own raw footage without a reference video, or simple trim/subtitle fixes."
   },
   {
     "dir": "ob-nano-short-drama",
     "name": "ob-nano-short-drama",
-    "description": "Industrial AI short-drama production workflow: 4-panel asset locking, fresh-context subagent/session handoff, tail-frame chaining, wave concurrency, L1 triage, and one-pass render."
+    "description": "Industrial AI short-drama production workflow: 4-panel asset locking, fresh-context subagent/session handoff, tail-frame chaining, wave concurrency, L1 triage, and one-pass render. Not for standalone audio, subtitle, or trim edits on existing footage, talking-head explainers, or music videos."
   },
   {
     "dir": "ob-nano-screenwriting",
     "name": "ob-nano-screenwriting",
-    "description": "Write or fix a short-drama script: story card, character cards with outfits, episode beats and hooks, dialogue rules, series state, straight into cast.json and shots.json."
+    "description": "Write or fix a short-drama script: story card, character cards with outfits, episode beats and hooks, dialogue rules, series state, straight into cast.json and shots.json. Not for talking-head/explainer scripts, simple subtitle/audio edits, or rendering an already-shot timeline."
   },
   {
     "dir": "ob-nano-prompt-craft",
     "name": "ob-nano-prompt-craft",
-    "description": "Film-reference style translation, camera choreography, composition, multi-model prompt craft (Seedance, Kling, Veo, Vidu, Hailuo), character/prop view sheets, and failure triage."
+    "description": "Film-reference style translation, AI-safe drama directing & stop rules, camera choreography, composition, multi-model prompt craft (Seedance, Kling, Veo, Vidu, Hailuo), character/prop view sheets, and failure triage. Not for timeline editing ops, audio-only mixing, or writing a story bible from scratch (use ob-nano-screenwriting)."
   },
   {
     "dir": "ob-nano-timeline",
     "name": "ob-nano-timeline",
-    "description": "Full timeline.json reference for ob_render: output, clips, transitions, fit, push-in/pan motion, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects, and edit ops."
+    "description": "Full timeline.json reference for ob_render: output, clips, transitions, fit, push-in/pan motion, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects, and edit ops. Not for writing scripts, designing image/video generation prompts, or installing OB-Nano."
   },
   {
     "dir": "ob-nano-wiki",
     "name": "ob-nano-wiki",
-    "description": "Lightweight local grep + LLM wiki memory: recording and retrieving user preferences, non-sensitive configs, production logs, and skills."
+    "description": "Lightweight local grep + LLM wiki memory: recording and retrieving user preferences, non-sensitive configs, production logs, and skills. Not for storing API keys/secrets or editing video/audio timelines."
   },
   {
     "dir": "ob-nano-setup",
     "name": "ob-nano-setup",
-    "description": "Install OB-Nano and connect it as a stdio MCP server to Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client; also covers verify, update, and uninstall."
+    "description": "Install OB-Nano and connect it as a stdio MCP server to Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client; also covers verify, update, and uninstall. Not for editing media, writing scripts, or rendering timelines once OB-Nano is already connected."
   }
 ]

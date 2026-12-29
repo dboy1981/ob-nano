@@ -1,6 +1,6 @@
 ---
 name: ob-nano-playbooks
-description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, translated subtitles (字幕翻译、本地化), raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds.
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, translated subtitles (字幕翻译、本地化), raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds. Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama).
 ---
 
 # OB-Nano Playbooks

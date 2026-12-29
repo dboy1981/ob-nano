@@ -1,6 +1,6 @@
 ---
 name: ob-nano-product-cinematography
-description: Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。
+description: Photograph and film real objects with OB-Nano. Prepare transparent plates, stage a macro move or turntable, place sound cues and check focus and export quality. 实物微距、古钱币、文物和首饰拍摄。Not for character dramas, human talking heads, or slide decks.
 ---
 
 # 实物摄影与微距运镜

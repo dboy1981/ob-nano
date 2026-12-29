@@ -1,6 +1,6 @@
 ---
 name: ob-nano-music-video
-description: Plan and edit vocal or dance MVs (演唱、唱跳、编舞、歌唱口型) with reference audio, native lip motion, beat cues and shot review.
+description: Plan and edit vocal or dance MVs (演唱、唱跳、编舞、歌唱口型) with reference audio, native lip motion, beat cues and shot review. Not for adding BGM or beat-cutting a non-MV promo/montage (use ob-nano-playbooks), or spoken talking-head videos.
 ---
 
 # 从歌曲到演唱或唱跳 MV

@@ -1,6 +1,6 @@
 ---
 name: ob-nano
-description: Use OpenBacklot Nano (OB-Nano) stateless MCP tools to edit audio and produce AI short dramas and videos with minimal tokens across any Agent platform.
+description: Use OpenBacklot Nano (OB-Nano) stateless MCP tools to edit audio and produce AI short dramas and videos with minimal tokens across any Agent platform. Not for first-time installation (use ob-nano-setup) or specialized slide, MV, or macro product workflows when a dedicated skill matches.
 ---
 
 # OpenBacklot Nano (OB-Nano) Core Workflow

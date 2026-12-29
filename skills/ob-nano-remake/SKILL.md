@@ -1,6 +1,6 @@
 ---
 name: ob-nano-remake
-description: Break down a reference video and remake it with new content (复刻视频, 翻拍, 做同款, 拉片, 拆解爆款). Two modes — keep the structure (same shots, timing and rhythm, new product/person/copy) or adapt the idea (same hook and beats, new topic). Can read a rea-video VIDEO.md breakdown when one exists. Use when the user shares a reference video and wants one like it, or asks how it is put together.
+description: Break down a reference video and remake it with new content (复刻视频, 翻拍, 做同款, 拉片, 拆解爆款). Two modes — keep the structure (same shots, timing and rhythm, new product/person/copy) or adapt the idea (same hook and beats, new topic). Can read a rea-video VIDEO.md breakdown when one exists. Use when the user shares a reference video and wants one like it, or asks how it is put together. Not for editing the user's own raw footage without a reference video, or simple trim/subtitle fixes.
 ---
 
 # OB-Nano Remake
