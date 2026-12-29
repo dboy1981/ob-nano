@@ -32,7 +32,7 @@ Work in one folder, e.g. `remake/<name>/` with `ref/`, `takes/`, `out/`. Leave t
 4. **Speech**: `ob_inspect({path:"ref.mp4"})` returns `segments` when whisper.cpp is set up. Without it, take lines from the burned-in captions and mark their timing as approximate. (`extract_audio` returns at most 12 s, so it is not a way to get the full track.)
 5. **Music**: `ob_frame({mode:"beats", src:"ref.mp4"})` for `bpm` and `downbeats`; needs 4 s of audio. Speech over music blurs it. Trust it only if `confidence` ≥ 0.5 **and** `beatCount` is close to duration × bpm / 60; a track with no drums can score high on a handful of beats. Compare cut times with the beats before calling it a beat-cut video.
 
-Write `ref/breakdown.md`: one line per shot with start–end, story role (hook / setup / proof / turn / payoff / call to action), framing, camera move, what happens, on-screen text, sound, transition. Mark each non-measured item as *seen* or *guess*. How it was made (live action, AI, 3D, code) and individual sound effects are guesses unless there is evidence; OB-Nano has no detector for them.
+Write `ref/breakdown.md`: one line per shot with start–end, story role (hook / setup / proof / turn / payoff / call to action), framing, camera move, lighting & material cues (key direction, highlight softness, dominant palette, foreground/midground/background depth), what happens, on-screen text, sound, transition. Mark each non-measured item as *seen* or *guess*. How it was made (live action, AI, 3D, code) and individual sound effects are guesses unless there is evidence; OB-Nano has no detector for them.
 
 Show the user a short summary first: why the video works, the shot table, what will be kept and replaced, what they must supply.
 
@@ -95,7 +95,7 @@ Validate with `dryRun:true`, then `preview:true`. Field details are in `ob-nano-
 **Check against the reference** (keep structure):
 
 1. `ob_frame({mode:"scenes"})` on the preview: same number of cuts, each within about 0.1 s of the reference. Similar-looking neighbours can hide a cut; confirm with the clip times from `ob_render({timelinePath, ops:[]})`.
-2. `ob_frame({mode:"pair", src:"ref.mp4", compareSrc:<preview>, times:[t,t], out})` at the hook, the turn and the ending: compare framing, subject position and direction.
+2. `ob_frame({mode:"pair", src:"ref.mp4", compareSrc:<preview>, times:[t,t], out})` at the hook, the turn and the ending: inspect both the side-by-side image and the quantitative `diff` (`similarity`, `lumaDelta`, `contrastRatio`, `rgbShift`, `changedRatio`, `hints`) to check framing, exposure, colour cast and direction. When iterating a shot, change one variable at a time and compare each candidate against the best-so-far take so quality never regresses.
 3. Make sure no original logo, face, caption or audio is left.
 
 In adapt mode, check instead that the hook lands in the first 3 seconds, the turn sits where planned, and the story makes sense to someone who never saw the reference.

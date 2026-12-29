@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
+import { buildHtmlParamsScript } from './motion-recipe.js';
 import { NanoError, need, withTempDir } from './security.js';
 
 // Decide how many tabs inside one headless Chrome process capture frames in parallel.
@@ -453,7 +454,7 @@ async function withChromeBrowser({ width, height, chromeBin, chromeArgs = [], de
   });
 }
 
-async function openPreparedTab(cdp, { pageFile, interceptScripts, width, height, transparent, loadTimeoutMs, deadline, wantsHook, wantsTimelines }) {
+async function openPreparedTab(cdp, { pageFile, interceptScripts, width, height, transparent, loadTimeoutMs, deadline, wantsHook, wantsTimelines, initScript = null }) {
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
   const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   let sessionId = attached.sessionId;
@@ -463,6 +464,9 @@ async function openPreparedTab(cdp, { pageFile, interceptScripts, width, height,
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: 'file://*', resourceType: 'Script' }] }, { sessionId });
   }
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: WEBGL_WATCH }, { sessionId });
+  if (initScript) {
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: initScript }, { sessionId });
+  }
   // Size the page before it loads: 3D scenes read innerWidth/innerHeight once, at start-up.
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width,
@@ -506,7 +510,7 @@ async function openPreparedTab(cdp, { pageFile, interceptScripts, width, height,
 // Open one (or several parallel) HTML tab(s) in a single headless Chrome process and hand them to run({ cdp, opts, pages }).
 // htmlFile is loaded in place, so relative images, scripts and ES modules next to it work;
 // htmlContent goes through a temp file and has no folder of its own.
-async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, loadTimeoutMs = 15_000, tabCount = 1 }, run) {
+async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, loadTimeoutMs = 15_000, tabCount = 1, initScript = null }, run) {
   return withChromeBrowser({ width, height, chromeBin, chromeArgs, deadline }, async ({ cdp, dir }) => {
     let pageFile = htmlFile;
     if (!pageFile) {
@@ -549,7 +553,8 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       loadTimeoutMs,
       deadline,
       wantsHook,
-      wantsTimelines
+      wantsTimelines,
+      initScript
     };
     const pages = await Promise.all(Array.from({ length: count }, () => openPreparedTab(cdp, tabOpts)));
     const primary = pages[0];
@@ -675,10 +680,12 @@ async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transpar
 // One still of a page that runs scripts, for static html cards. CSS animations are left alone.
 export async function captureHtmlStill({
   htmlContent, htmlFile = null, pngPath, width, height, transparent = false,
+  params = null, duration = 3, fps = 24,
   chromeBin = null, chromeArgs = [], timeoutMs = 45_000
 }) {
+  const initScript = buildHtmlParamsScript(params || {}, { width, height, fps, duration, transparent });
   return withHtmlPage({
-    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs, loadTimeoutMs: timeoutMs
+    htmlContent, htmlFile, width, height, transparent, initScript, chromeBin, chromeArgs, deadline: Date.now() + timeoutMs, loadTimeoutMs: timeoutMs
   }, async ({ cdp, opts }) => {
     const shot = await cdp.send('Page.captureScreenshot', {
       format: 'png',
@@ -702,6 +709,7 @@ export async function renderHtmlMotion({
   fps = 24,
   duration = 3,
   transparent = false,
+  params = null,
   chromeBin = null,
   chromeArgs = [],
   ffmpegBin = null,
@@ -723,9 +731,10 @@ export async function renderHtmlMotion({
     seekable,
     explicit: concurrency ?? process.env.OB_HTML_MOTION_CONCURRENCY
   });
+  const initScript = buildHtmlParamsScript(params || {}, { width, height, fps, duration, transparent });
 
   const { warnings } = await withHtmlPage({
-    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs, deadline, tabCount
+    htmlContent, htmlFile, width, height, transparent, initScript, chromeBin, chromeArgs, deadline, tabCount
   }, async ({ pages }) => {
     const ffArgs = buildHtmlMotionFfmpegArgs({ fps, duration, transparent, ext, outPath });
     const ff = killOnCancel(spawn(ffmpeg, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] }));

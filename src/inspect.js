@@ -10,6 +10,7 @@ import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
 import { createVisualReader } from './visual-review.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
+import { createTemporalReader } from './temporal-stability.js';
 import { CROPDETECT_FILTER, describeBlackBars, parseBlackBars } from './black-bars.js';
 export { parseBlackBars };
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
@@ -101,7 +102,14 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
   const visual = visualReview ? createVisualReader() : null;
-  const grid = createStillReader({ fps, onFrame: visual?.push });
+  const temporal = createTemporalReader({ fps });
+  const grid = createStillReader({
+    fps,
+    onFrame(frame, t) {
+      visual?.push(frame, t);
+      temporal.push(frame, t);
+    }
+  });
   const vf = [
     ...(film ? ['scale=480:-2:flags=fast_bilinear'] : [CROPDETECT_FILTER]),
     'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
@@ -140,6 +148,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
 
   const peak = film ? /True peak:\s+Peak:\s*(-?[\d.]+)\s*dBFS/i.exec(stderr) : null;
   const luma = lumaChanges(samples);
+  const temporalStats = temporal.finish();
   const blackBars = !film && info.video ? parseBlackBars(stderr, info.video.width, info.video.height) : null;
 
   return {
@@ -159,12 +168,14 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
     maxLumaJump: luma.maxJump,
     lumaJumps: luma.jumps,
     flicker: luma.flicker,
-    strobe: luma.strobe
+    strobe: luma.strobe,
+    ...(temporalStats.subtleFlicker ? { subtleFlicker: temporalStats.subtleFlicker } : {}),
+    ...(temporalStats.stutter ? { stutter: temporalStats.stutter } : {})
   };
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 5, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 6, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
@@ -290,7 +301,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 export const REVIEW_CODES = new Set(['LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
   'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'BLACK_BARS', 'LOUD_AUDIO',
-  'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
+  'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'SUBTLE_FLICKER', 'FRAME_STUTTER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
 // faults of a sound that is dubbed or muted do not matter.
 const SETTLED_BY = { dub: /^(LINE_|LOUD_AUDIO|AV_OFFSET|GHOST_LIP)/, mute: /^(LINE_|LOUD_AUDIO|AV_OFFSET)/ };
@@ -515,6 +526,12 @@ async function inspectOne(item, input) {
     if (mid.freeze.length) issues.push({ code: 'FREEZE_MID', range: mid.freeze[0], msg: `中间画面定格：${spans(mid.freeze)}，若不是有意停留请剪掉` });
     if (mid.sound.length) issues.push({ code: 'SOUND_GAP', range: mid.sound[0], msg: `中间完全没有声音：${spans(mid.sound)}` });
     if (signals.flicker) issues.push({ code: 'FLICKER', range: signals.flicker, msg: `${spanText(signals.flicker)}明暗来回变化，若不是闪电、闪光灯或快切，请重拍` });
+    else if (signals.subtleFlicker) {
+      issues.push({ code: 'SUBTLE_FLICKER', range: signals.subtleFlicker.range, msg: `${spanText(signals.subtleFlicker.range)}有细微高频明暗抖动（${signals.subtleFlicker.swings} 次反转，最大 ΔY ${signals.subtleFlicker.maxStep}），若非刻意闪烁请检查曝光或着色器` });
+    }
+    if (!traits.still && !traits.titleCard && signals.stutter) {
+      issues.push({ code: 'FRAME_STUTTER', at: signals.stutter.sampleTimes, msg: `运动中检测到 ${signals.stutter.dropCount} 处重复帧/掉帧（占运动帧 ${Math.round(signals.stutter.ratio * 100)}%），请检查帧率或缓动渲染` });
+    }
     // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
     jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
     if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
@@ -614,7 +631,7 @@ async function inspectOne(item, input) {
     line,
     // A storyboard already says which shots have people: the others need no remark.
     face: item.noPerson || (item.fromShots && !item.hasPerson) ? undefined : idCheck.faceCheck,
-    look: detail?.issues[0]?.range?.[0] ?? idCheck.identity?.shiftAt ?? jumps[0],
+    look: detail?.issues[0]?.range?.[0] ?? idCheck.identity?.shiftAt ?? signals.subtleFlicker?.range?.[0] ?? signals.stutter?.sampleTimes?.[0] ?? jumps[0],
     issues,
     ...(suggestedFix ? { suggestedFix } : {})
   };
