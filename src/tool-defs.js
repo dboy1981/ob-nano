@@ -245,6 +245,7 @@ export const TOOLS = Object.freeze([
         out: str('New .mp4 or audio-only .mp3/.wav/.flac/.m4a/.aac file, distinct from sources'),
         audio: obj('Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds'),
         detailFilter: obj('Video: sharpen, denoise (0–1)'),
+        cropBars: bool('Remove letterbox/pillarbox black bars and refill frame'),
         autoTrim: bool('Cut a frozen or black head and tail without cutting speech'),
         trim: list('Keep only [start, end]', 'number'),
         cuts: { ...list('Ranges to remove: [[start, end], ...]'), items: { type: 'array', items: { type: 'number' } } },

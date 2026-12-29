@@ -24,6 +24,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./framing', 'src/framing.js'],
     ['./delivery', 'src/delivery.js'],
     ['./stillness', 'src/stillness.js'],
+    ['./black-bars', 'src/black-bars.js'],
     ['./rational-time', 'src/rational-time.js'],
     ['./render-plan', 'src/render-plan.js'],
     ['./timeline-merge', 'src/timeline-merge.js'],

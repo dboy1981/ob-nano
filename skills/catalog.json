@@ -47,7 +47,7 @@
   {
     "dir": "ob-nano-prompt-craft",
     "name": "ob-nano-prompt-craft",
-    "description": "Camera choreography, framing composition, multi-model prompt craft for Seedance, Kling, Veo, Vidu, and Hailuo, and front/side/back character view sheets."
+    "description": "Film-reference style translation, camera choreography, composition, multi-model prompt craft (Seedance, Kling, Veo, Vidu, Hailuo), character/prop view sheets, and failure triage."
   },
   {
     "dir": "ob-nano-timeline",

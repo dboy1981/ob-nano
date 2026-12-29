@@ -10,6 +10,8 @@ import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
 import { createVisualReader } from './visual-review.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
+import { CROPDETECT_FILTER, describeBlackBars, parseBlackBars } from './black-bars.js';
+export { parseBlackBars };
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, need, resolveSafePath } from './security.js';
 
@@ -101,7 +103,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
   const visual = visualReview ? createVisualReader() : null;
   const grid = createStillReader({ fps, onFrame: visual?.push });
   const vf = [
-    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : []),
+    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : [CROPDETECT_FILTER]),
     'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
   ].join(',');
   const args = ['-nostdin', '-hide_banner', '-xerror', ...(film ? [] : ['-threads', '1']), '-i', file,
@@ -138,6 +140,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
 
   const peak = film ? /True peak:\s+Peak:\s*(-?[\d.]+)\s*dBFS/i.exec(stderr) : null;
   const luma = lumaChanges(samples);
+  const blackBars = !film && info.video ? parseBlackBars(stderr, info.video.width, info.video.height) : null;
 
   return {
     decodeOk: !decodeError,
@@ -146,6 +149,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
     soundEnd: info.audio ? Math.min(dur, info.audio.duration) : 0,
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
+    ...(blackBars ? { blackBars } : {}),
     freezeIntervals: still,
     ...(visual && { visualIssues: visual.finish(dur) }),
     silenceIntervals: pauses,
@@ -160,7 +164,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 4, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 5, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
@@ -285,7 +289,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
   'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
-  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'BLACK_BARS', 'LOUD_AUDIO',
   'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
 // faults of a sound that is dubbed or muted do not matter.
@@ -349,6 +353,16 @@ function speechRanges(transcript, { silent }) {
 export async function findSafeTrim(file, info) {
   const traits = takeTraits({ absPath: file }, info);
   return computeSafeAutoTrim(meantToHold(await scanTake(file, info), traits), { speech: speechRanges(readCachedTranscript(file), traits) });
+}
+
+// Letterbox/pillarbox bounds detected by ob_inspect, for ob_fix cropBars.
+export async function findBlackBars(file, info) {
+  if (!info.video) return null;
+  const traits = takeTraits({ absPath: file }, info);
+  if (traits.titleCard || info.synth === 'product') return null;
+  const signals = await scanTake(file, info);
+  if (!signals.decodeOk || signals.blackShare >= 0.5) return null;
+  return signals.blackBars || null;
 }
 
 // One broken file must not hide the results of the others. A tool that is missing or cannot start fails the call.
@@ -504,6 +518,12 @@ async function inspectOne(item, input) {
     // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
     jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
     if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
+    if (signals.blackBars && !traits.titleCard && info.synth !== 'product') {
+      const b = signals.blackBars;
+      issues.push({ code: 'BLACK_BARS', bars: b, msg: describeBlackBars(b) });
+      if (!suggestedFix) suggestedFix = { op: 'crop_bars', cropBars: true };
+      else suggestedFix.cropBars = true;
+    }
   }
 
   const { line, lineMatch, issue } = usable

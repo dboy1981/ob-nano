@@ -4,7 +4,8 @@ import { fixAudio } from './audio-only.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
-import { findSafeTrim } from './inspect.js';
+import { buildCropBarsFilter } from './black-bars.js';
+import { findBlackBars, findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
@@ -58,13 +59,17 @@ export async function fixClip(input = {}) {
       Object.keys(f).length && Object.keys(f).every(k => ['sharpen','denoise'].includes(k) &&
       Number.isFinite(f[k]) && f[k] >= 0 && f[k] <= 1), 'detailFilter 仅限单段视频，sharpen / denoise 取 0–1');
   }
+  if (input.cropBars != null) {
+    need(typeof input.cropBars === 'boolean', 'cropBars 须为布尔值');
+    if (input.cropBars) need(!audioEncoder(out) && !input.splice && !input.lipSync, 'cropBars 仅限单段视频');
+  }
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
   const appliedOps = [];
   const range = input.dubRange;
   if (range !== undefined) {
     need(input.lipSync === true && input.dub && !input.splice && !input.trim && !input.cuts && !input.speed &&
-      !input.dubFit && !input.autoTrim && !input.audioShift && !input.zoomEnd && !input.colorRef,
+      !input.dubFit && !input.autoTrim && !input.audioShift && !input.zoomEnd && !input.colorRef && !input.cropBars,
       'dubRange 仅用于 lipSync=true + dub，不能同时应用其他修复');
     need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) &&
       range[0] >= 0 && range[1] - range[0] >= 0.5 && range[1] - range[0] <= 30, 'dubRange 须为歌曲中的 [起点秒, 终点秒]，长度 0.5–30 秒');
@@ -249,6 +254,15 @@ export async function fixClip(input = {}) {
   const zoomEnd = input.zoomEnd != null ? Number(input.zoomEnd) : 1;
   need(Number.isFinite(zoomEnd) && zoomEnd >= 1.0 && zoomEnd <= 1.6, 'zoomEnd 须在 1.0–1.6 之间');
 
+  let cropBarsFilter = null;
+  if (input.cropBars) {
+    const bars = await findBlackBars(src, info);
+    if (bars) {
+      cropBarsFilter = buildCropBarsFilter(bars, info.video.width, info.video.height);
+      if (cropBarsFilter) appliedOps.push(`crop_bars(${bars.kind},${bars.crop[0]}x${bars.crop[1]})`);
+    }
+  }
+
   let colorFilter = null;
   if (input.colorRef) {
     const refPath = resolveSafePath(input.colorRef, { mustExist: true });
@@ -273,6 +287,7 @@ export async function fixClip(input = {}) {
     if (hasCuts) appliedOps.push(`cuts(${input.cuts.length})`);
 
     const vChain = [];
+    if (cropBarsFilter) vChain.push(cropBarsFilter);
     if (colorFilter) vChain.push(colorFilter);
     const { denoise, sharpen } = input.detailFilter || {};
     if (denoise) {
