@@ -10,6 +10,8 @@ import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
 import { createVisualReader } from './visual-review.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
+import { CROPDETECT_FILTER, describeBlackBars, parseBlackBars } from './black-bars.js';
+export { parseBlackBars };
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, need, resolveSafePath } from './security.js';
 
@@ -95,55 +97,13 @@ export function lumaChanges(samples) {
 // Damage that the decoder paints over: FFmpeg shows smeared blocks and, depending on its version, still reports success.
 const DAMAGED = /error while decoding MB|Invalid NAL unit size|concealing \d+ DC/;
 
-// Letterbox (top + bottom) or pillarbox (left + right) bars from FFmpeg cropdetect (reset=0 unions all frames).
-// Requires bars on both opposite edges while the orthogonal axis stays full-span, avoiding dark skies, floors or studio backdrops.
-export function parseBlackBars(stderr, width, height) {
-  if (!width || !height || width < 64 || height < 64) return null;
-  let last = null;
-  for (const m of String(stderr || '').matchAll(/\bcrop=(-?\d+):(-?\d+):(-?\d+):(-?\d+)/g)) last = m;
-  if (!last) return null;
-  const [, w, h, x, y] = last.map(Number);
-  if (![w, h, x, y].every(Number.isFinite) || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > width || y + h > height) return null;
-  const top = y;
-  const bottom = height - (y + h);
-  const left = x;
-  const right = width - (x + w);
-  const minV = Math.max(8, Math.round(height * 0.02));
-  const minH = Math.max(8, Math.round(width * 0.02));
-  if (top >= minV && bottom >= minV && top + bottom >= height * 0.05 && h >= height * 0.5 &&
-      left < minH && right < minH && w >= width * 0.94) {
-    return {
-      kind: 'letterbox',
-      crop: [width, h, 0, y],
-      top,
-      bottom,
-      left: 0,
-      right: 0,
-      share: Math.round(((top + bottom) / height) * 1000) / 1000
-    };
-  }
-  if (left >= minH && right >= minH && left + right >= width * 0.05 && w >= width * 0.5 &&
-      top < minV && bottom < minV && h >= height * 0.94) {
-    return {
-      kind: 'pillarbox',
-      crop: [w, height, x, 0],
-      top: 0,
-      bottom: 0,
-      left,
-      right,
-      share: Math.round(((left + right) / width) * 1000) / 1000
-    };
-  }
-  return null;
-}
-
 export async function measureVideoSignals(file, info, { film = false, visualReview = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
   const visual = visualReview ? createVisualReader() : null;
   const grid = createStillReader({ fps, onFrame: visual?.push });
   const vf = [
-    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : ['cropdetect=limit=20:round=2:reset=0']),
+    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : [CROPDETECT_FILTER]),
     'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
   ].join(',');
   const args = ['-nostdin', '-hide_banner', '-xerror', ...(film ? [] : ['-threads', '1']), '-i', file,
@@ -560,11 +520,7 @@ async function inspectOne(item, input) {
     if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
     if (signals.blackBars && !traits.titleCard && info.synth !== 'product') {
       const b = signals.blackBars;
-      const pct = Math.round(b.share * 100);
-      const desc = b.kind === 'letterbox'
-        ? `上下有隐形黑边（顶 ${b.top}px、底 ${b.bottom}px，占画面 ${pct}%）`
-        : `左右有隐形黑边（左 ${b.left}px、右 ${b.right}px，占画面 ${pct}%）`;
-      issues.push({ code: 'BLACK_BARS', bars: b, msg: `${desc}，可用 ob_fix({cropBars:true}) 裁切满屏` });
+      issues.push({ code: 'BLACK_BARS', bars: b, msg: describeBlackBars(b) });
       if (!suggestedFix) suggestedFix = { op: 'crop_bars', cropBars: true };
       else suggestedFix.cropBars = true;
     }

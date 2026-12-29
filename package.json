@@ -36,6 +36,7 @@
     "./delivery": "./src/delivery.js",
     "./visual-review": "./src/visual-review.js",
     "./stillness": "./src/stillness.js",
+    "./black-bars": "./src/black-bars.js",
     "./html-motion": "./src/html-motion.js",
     "./pptx": "./src/pptx.js"
   },

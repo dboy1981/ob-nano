@@ -23,6 +23,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./framing', 'src/framing.js'],
     ['./delivery', 'src/delivery.js'],
     ['./stillness', 'src/stillness.js'],
+    ['./black-bars', 'src/black-bars.js'],
     ['./pptx', 'src/pptx.js']
   ];
   for (const [key, relPath] of pureExports) {

@@ -4,6 +4,7 @@ import { fixAudio } from './audio-only.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { buildCropBarsFilter } from './black-bars.js';
 import { findBlackBars, findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
@@ -257,11 +258,8 @@ export async function fixClip(input = {}) {
   if (input.cropBars) {
     const bars = await findBlackBars(src, info);
     if (bars) {
-      const [cw, ch, cx, cy] = bars.crop;
-      const tw = info.video.width;
-      const th = info.video.height;
-      cropBarsFilter = `crop=${cw}:${ch}:${cx}:${cy},scale=${tw}:${th}:force_original_aspect_ratio=increase,crop=${tw}:${th},setsar=1`;
-      appliedOps.push(`crop_bars(${bars.kind},${cw}x${ch})`);
+      cropBarsFilter = buildCropBarsFilter(bars, info.video.width, info.video.height);
+      if (cropBarsFilter) appliedOps.push(`crop_bars(${bars.kind},${bars.crop[0]}x${bars.crop[1]})`);
     }
   }
 
