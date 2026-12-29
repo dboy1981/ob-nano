@@ -365,6 +365,7 @@ export function exportNle({
   sfx = [],
   texts = [],
   cues = [],
+  markers = [],
   subtitleStyle = null,
   srtText = '',
   coverSrc = null,
@@ -573,11 +574,38 @@ ${spineLines.join('\n')}
       });
     });
 
+    const otioMarkers = (Array.isArray(markers) ? markers : [])
+      .filter(m => m && Number.isFinite(Number(m.at)))
+      .map(m => {
+        const at = Math.max(0, Number(m.at));
+        const dur = m.end != null && Number(m.end) > at ? Number(m.end) - at : 0;
+        return {
+          OTIO_SCHEMA: 'Marker.2',
+          name: String(m.note || m.code || 'marker'),
+          color: m.severity === 'error' ? 'RED' : m.severity === 'warn' ? 'YELLOW' : 'GREEN',
+          marked_range: {
+            OTIO_SCHEMA: 'TimeRange.1',
+            start_time: otioTime(toFrame(at, fps), fps),
+            duration: otioTime(Math.max(0, toFrame(dur, fps)), fps)
+          },
+          metadata: {
+            ob_nano: {
+              ...(m.clipId ? { clipId: m.clipId } : {}),
+              ...(m.source ? { source: m.source } : {}),
+              ...(m.severity ? { severity: m.severity } : {}),
+              ...(m.code ? { code: m.code } : {}),
+              ...(m.resolved ? { resolved: true } : {})
+            }
+          }
+        };
+      });
+
     const tracks = [
       {
         OTIO_SCHEMA: 'Track.1',
         name: 'Video',
         kind: 'Video',
+        ...(otioMarkers.length ? { markers: otioMarkers } : {}),
         children: videoChildren
       }
     ];

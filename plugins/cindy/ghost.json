@@ -123,11 +123,19 @@
           },
           "summary": {
             "type": "string",
-            "description": "One-line summary, cut at 140 characters (default: first body line)"
+            "description": "One-line summary, max 140 chars (default: first line)"
+          },
+          "expires": {
+            "type": "string",
+            "description": "write: YYYY-MM-DD expiry; expired notes hide from search"
+          },
+          "includeExpired": {
+            "type": "boolean",
+            "description": "search: include expired"
           },
           "body": {
             "type": "string",
-            "description": "Markdown to write; the page may be up to 24 KB"
+            "description": "Markdown body, up to 24 KB"
           },
           "mode": {
             "enum": [
@@ -760,11 +768,11 @@
           },
           "timelinePath": {
             "type": "string",
-            "description": "timeline.json; paths inside are relative to it. Only from_shots can create it"
+            "description": "timeline.json; paths relative to it. Only from_shots/from_nle create it"
           },
           "timeline": {
             "type": "object",
-            "description": "Inline {output:{path,quality?,crf?,sharpness?,maxMB?,maxSeconds?}, clips:[{src,trim?,fit?,focus?}]}. Audio output: clips with speed/audio, audio.bgm and sfx. Edits returned unsaved"
+            "description": "Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}]}"
           },
           "detail": {
             "enum": [
@@ -789,34 +797,37 @@
             "items": {
               "type": "string"
             },
-            "description": "Check and trim raw clips first; must be exactly [\"inspect\",\"safe_fix\",\"reinspect\",\"render\",\"verify\"]. Not with ops or dryRun"
+            "description": "Check/trim raw clips first: [\"inspect\",\"safe_fix\",\"reinspect\",\"render\",\"verify\"]. Not with ops/dryRun"
           },
           "finish": {
             "type": "boolean",
-            "description": "Render to the end in one long call"
+            "description": "Render to end in one call"
           },
           "dryRun": {
             "type": "boolean",
-            "description": "Check only, no media written"
+            "description": "Check + renderPlan only"
           },
           "preview": {
             "type": "boolean",
-            "description": "Render <name>.preview.mp4 at 540p"
+            "description": "540p draft <name>.preview.mp4"
           },
           "draftOnly": {
             "type": "boolean",
-            "description": "No video: write only the editor project (output.exportNle, default jianying) in seconds"
+            "description": "Write only editor project (exportNle, default jianying)"
+          },
+          "windowRange": {
+            "description": "[from,to] window slice for parallel chunk render"
           },
           "ops": {
             "type": "array",
             "items": {
               "type": "object"
             },
-            "description": "Edits in order; clips count from 1, times are output seconds: {op:\"cut\",start,end}, {op:\"split\",at}, {op:\"move\",clip,to}, {op:\"copy\"|\"remove\",clip}, {op:\"insert\",clip:{src},to}, {op:\"set\",clip,start,end,...clip fields} (source seconds), {op:\"set_all\",...fields}, {op:\"slip\",clip,delta}, {op:\"retime\",factor}, {op:\"settings\",audio|look|output|subtitles:{}}, {op:\"beats\",every}, {op:\"keep_sentences\",ids,scriptRev} alone with expect=rev, {op:\"from_shots\",shotsPath,takes,dubs,partial,replace} first in the batch; {op:\"undo\"} or {op:\"redo\"} alone"
+            "description": "Edits in order (1-based clips, output s): cut/split/move/copy/remove/insert/set/set_all/slip/retime/settings/beats, keep_sentences(ids,scriptRev)+expect, from_shots/from_nle first, merge(fragments,strategy), undo/redo alone"
           },
           "expect": {
             "type": "string",
-            "description": "rev from the last read; the edit fails if the file has changed since"
+            "description": "Last rev; fails if changed"
           }
         }
       }

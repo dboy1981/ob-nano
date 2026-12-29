@@ -59,15 +59,79 @@ export async function blindPair(first, second, folder, { mode = 'visual' } = {})
   }
 }
 
+export function summarizeBlindReviews(folders) {
+  if (!Array.isArray(folders) || !folders.length) throw new Error('至少提供一个盲评目录');
+  const byQuestion = new Map();
+  let candidateWins = 0;
+  let baseWins = 0;
+  let ties = 0;
+  let pairs = 0;
+  const details = [];
+
+  for (const dir of folders) {
+    const root = path.resolve(dir);
+    const key = JSON.parse(fs.readFileSync(path.join(root, 'key.json'), 'utf8'));
+    const md = fs.readFileSync(path.join(root, 'review', 'review.md'), 'utf8');
+    let pairCand = 0;
+    let pairBase = 0;
+    let pairTie = 0;
+    for (const line of md.split(/\r?\n/)) {
+      const m = /^\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|$/.exec(line.trim());
+      if (!m) continue;
+      const q = m[1].trim();
+      if (q === '观察项' || /^-+$/.test(q)) continue;
+      const rawChoice = m[2].trim().toUpperCase();
+      if (!rawChoice) continue;
+      let winner = null;
+      if (rawChoice === 'A' || rawChoice === 'B') {
+        winner = key[rawChoice] === 2 ? 'candidate' : 'base';
+      } else if (/^(持平|平|TIE|DRAW|=)$/.test(rawChoice)) {
+        winner = 'tie';
+      } else continue;
+
+      const stat = byQuestion.get(q) || { question: q, candidateWins: 0, baseWins: 0, ties: 0 };
+      if (winner === 'candidate') { stat.candidateWins++; candidateWins++; pairCand++; }
+      else if (winner === 'base') { stat.baseWins++; baseWins++; pairBase++; }
+      else { stat.ties++; ties++; pairTie++; }
+      byQuestion.set(q, stat);
+    }
+    pairs++;
+    details.push({ dir: root, candidateWins: pairCand, baseWins: pairBase, ties: pairTie });
+  }
+
+  const totalVotes = candidateWins + baseWins + ties;
+  const verdict = candidateWins > baseWins ? 'candidate_ahead' : baseWins > candidateWins ? 'base_ahead' : 'tied';
+  return {
+    pairs,
+    totalVotes,
+    verdict,
+    overall: { candidateWins, baseWins, ties },
+    byQuestion: [...byQuestion.values()],
+    details
+  };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let mode = 'visual';
-  const positional = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--drama') mode = 'drama';
-    else if (args[i] === '--mode') mode = args[++i] || '';
-    else positional.push(args[i]);
+  if (args[0] === 'summarize') {
+    const json = args.includes('--json');
+    const dirs = args.slice(1).filter(a => a !== '--json');
+    if (!dirs.length) throw new Error('用法：node eval/agent/blind.js summarize <目录1> [目录2...] [--json]');
+    const report = summarizeBlindReviews(dirs);
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else {
+      console.log(`盲评汇总（${report.pairs} 组，有效评分 ${report.totalVotes} 项）：结论 ${report.verdict}（新版胜 ${report.overall.candidateWins} / 旧版胜 ${report.overall.baseWins} / 持平 ${report.overall.ties}）`);
+      console.table(Object.fromEntries(report.byQuestion.map(r => [r.question, { 新版胜: r.candidateWins, 旧版胜: r.baseWins, 持平: r.ties }])));
+    }
+  } else {
+    let mode = 'visual';
+    const positional = [];
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--drama') mode = 'drama';
+      else if (args[i] === '--mode') mode = args[++i] || '';
+      else positional.push(args[i]);
+    }
+    if (positional.length !== 3) throw new Error('用法：node eval/agent/blind.js 旧版.mp4 新版.mp4 新目录 [--drama] | summarize <目录...> [--json]');
+    console.log(await blindPair(...positional, { mode }));
   }
-  if (positional.length !== 3) throw new Error('用法：node eval/agent/blind.js 旧版.mp4 新版.mp4 新目录 [--drama]');
-  console.log(await blindPair(...positional, { mode }));
 }

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { prepare, score } from '../eval/agent/run.js';
+import { compare, prepare, score } from '../eval/agent/run.js';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { callTool } from '../src/mcp-server.js';
 import { TOOLS } from '../src/tool-defs.js';
@@ -34,14 +34,17 @@ const SOLVED = {
   'changed-by-others': () => ({ ops: [{ op: 'remove', clip: 4 }] }),
   export: () => ({ timeline: { output: { ...output, exportNle: 'otio' }, audio: { bgm: { src: 'music.m4a' } },
     clips: ['a', 'b', 'c'].map((n, i) => ({ src: `takes/${n}.mp4`, dialogue: '', ...(i && { transitionIn: { type: 'dissolve', duration: 0.5 } }) })) } }),
-  vertical: () => ({ timeline: { output: { ...output, fit: 'blur' }, clips: [{ src: 'wide.mp4', dialogue: '竖屏视频更适合在手机上观看' }], subtitles: { mode: 'burn_in' } } })
+  vertical: () => ({ timeline: { output: { ...output, fit: 'blur' }, clips: [{ src: 'wide.mp4', dialogue: '竖屏视频更适合在手机上观看' }], subtitles: { mode: 'burn_in' } } }),
+  'parallel-merge': () => ({ ops: [{ op: 'merge', fragments: ['waves/w1.json', 'waves/w2.json'] }] }),
+  'safe-zone': () => ({ ops: [{ op: 'settings', subtitles: { y: 0.72 } }] }),
+  'nle-roundtrip': () => ({ ops: [{ op: 'from_nle', nlePath: 'edit.otio' }, { op: 'settings', output }] })
 };
 
 test('Agent 任务集：没做时不合格，用工具做完后合格，原素材被动过会被发现', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ob nano 任务 '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const jobs = await prepare(root, { size: 180, speak });
-  assert.equal(jobs.length, 11);
+  assert.equal(jobs.length, 14);
   assert.match(jobs.find(j => j.id === 'resume').prompt, /handoff-/);
   assert.ok((await score(root)).every(r => !r.passed && r.failures.length), '没做的任务不能合格');
 
@@ -162,4 +165,49 @@ test('口播盲评生成独立匿名成片和问卷，答案留在评审目录�
     assert.equal(stdout[0] > stdout[2], index === 2);
   }
   await assert.rejects(blindPair(...sources, target), { code: 'EEXIST' });
+});
+
+test('Agent 评测对比器：识别修复、回归与效率变化，并支持 --fail-on-regression 门禁', t => {
+  const base = [
+    { id: 't1', title: '任务一', passed: false, calls: 8, failedCalls: 2, repeated: 2, bytesIn: 2000, bytesOut: 9000, toolSeconds: 12 },
+    { id: 't2', title: '任务二', passed: true, calls: 5, failedCalls: 0, repeated: 1, bytesIn: 1000, bytesOut: 4000, toolSeconds: 6 }
+  ];
+  const improved = [
+    { id: 't1', title: '任务一', passed: true, calls: 6, failedCalls: 0, repeated: 0, bytesIn: 1500, bytesOut: 6000, toolSeconds: 8 },
+    { id: 't2', title: '任务二', passed: true, calls: 4, failedCalls: 0, repeated: 0, bytesIn: 900, bytesOut: 3200, toolSeconds: 5 }
+  ];
+  const regressed = [
+    { id: 't1', title: '任务一', passed: false, calls: 8, failedCalls: 2, repeated: 2, bytesIn: 2000, bytesOut: 9000, toolSeconds: 12 },
+    { id: 't2', title: '任务二', passed: false, calls: 6, failedCalls: 1, repeated: 1, bytesIn: 1000, bytesOut: 4500, toolSeconds: 7 }
+  ];
+
+  const good = compare(base, improved);
+  assert.equal(good.verdict, 'improved');
+  assert.deepEqual(good.fixed, ['t1']);
+  assert.deepEqual(good.regressed, []);
+  assert.equal(good.totals.calls.delta, -3);
+  assert.equal(good.totals.repeated.delta, -3);
+  assert.equal(good.totals.passRate.delta, 0.5);
+
+  const bad = compare(base, regressed);
+  assert.equal(bad.verdict, 'regressed');
+  assert.deepEqual(bad.regressed, ['t2']);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-eval-cmp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fBase = path.join(dir, 'base.json');
+  const fGood = path.join(dir, 'good.json');
+  const fBad = path.join(dir, 'bad.json');
+  fs.writeFileSync(fBase, JSON.stringify(base));
+  fs.writeFileSync(fGood, JSON.stringify(improved));
+  fs.writeFileSync(fBad, JSON.stringify(regressed));
+
+  const runScript = path.resolve(path.dirname(RECORD), 'run.js');
+  const okCli = spawnSync(process.execPath, [runScript, 'compare', fBase, fGood, '--json', '--fail-on-regression'], { encoding: 'utf8' });
+  assert.equal(okCli.status, 0, okCli.stderr);
+  assert.equal(JSON.parse(okCli.stdout).verdict, 'improved');
+
+  const badCli = spawnSync(process.execPath, [runScript, 'compare', fBase, fBad, '--json', '--fail-on-regression'], { encoding: 'utf8' });
+  assert.equal(badCli.status, 1);
+  assert.equal(JSON.parse(badCli.stdout).verdict, 'regressed');
 });

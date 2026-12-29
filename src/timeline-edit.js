@@ -15,6 +15,8 @@ import { analyzeBeats } from './beats.js';
 import { openCodes } from './inspect.js';
 import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { findDubs, findTakes, loadShots } from './takes.js';
+import { importNleData } from './nle-import.js';
+import { mergeTimelineFragments } from './timeline-merge.js';
 import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
@@ -24,7 +26,7 @@ const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'review
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
-const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts']);
+const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts', 'markers']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const round = (n, d = 3) => Number(Number(n).toFixed(d));
@@ -714,7 +716,7 @@ async function applyOp(tl, op, ctx) {
     for (const k of keys) {
       need(SETTINGS_KEYS.has(k), `settings 不支持：${k}（可用：${[...SETTINGS_KEYS].join(', ')}）`);
       if (op[k] === null) delete tl[k];
-      else if (k === 'sfx' || k === 'texts') tl[k] = clone(op[k]);
+      else if (k === 'sfx' || k === 'texts' || k === 'markers') tl[k] = clone(op[k]);
       else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
     }
     return;
@@ -724,7 +726,115 @@ async function applyOp(tl, op, ctx) {
 
   if (kind === 'from_shots') return buildFromShots(tl, op, ctx);
 
-  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, keep_sentences, from_shots, undo, redo）`);
+  if (kind === 'from_nle') return buildFromNle(tl, op, ctx);
+
+  if (kind === 'merge') return mergeFragmentsOp(tl, op, ctx);
+
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, keep_sentences, from_shots, from_nle, merge, undo, redo）`);
+}
+
+async function buildFromNle(tl, op, ctx) {
+  need(typeof op.nlePath === 'string' && op.nlePath.trim(), 'from_nle 需要 nlePath（.otio、draft_info.json 或剪映草稿目录）');
+  need(ctx.fresh || op.replace === true || !tl.clips.length, 'timeline.json 已有内容，覆写导入请显式传 replace:true');
+  let target = resolveSafePath(op.nlePath, { cwd: ctx.baseDir, mustExist: true });
+  let draftDir = null;
+  if (fs.statSync(target).isDirectory()) {
+    draftDir = target;
+    target = resolveSafePath(path.join(target, 'draft_info.json'), { mustExist: true });
+  } else if (path.basename(target).toLowerCase() === 'draft_info.json') {
+    draftDir = path.dirname(target);
+  }
+  const doc = readJsonFile(target);
+  const safeReal = p => { try { return fs.realpathSync(p); } catch { return p; } };
+  let imported;
+  try {
+    imported = importNleData(doc, { format: op.format, baseDir: ctx.baseDir, draftDir, realpath: safeReal });
+  } catch (err) {
+    throw new NanoError('INVALID', err.message);
+  }
+  need(Array.isArray(imported.timeline.clips) && imported.timeline.clips.length > 0, 'NLE 工程中没有可导入的镜头');
+  const nextOut = { ...(tl.output || {}), ...(imported.timeline.output || {}) };
+  for (const c of imported.timeline.clips) {
+    await normalizeClip(c, ctx.sourceInfo, nextOut.path);
+  }
+  tl.output = nextOut;
+  tl.clips = imported.timeline.clips;
+  for (const key of ['look', 'audio', 'subtitles', 'sfx', 'texts', 'markers']) {
+    if (imported.timeline[key] !== undefined) tl[key] = imported.timeline[key];
+    else if (op.replace) delete tl[key];
+  }
+  ctx.notes.fromNle = { format: imported.format, ...imported.stats };
+}
+
+function rebaseRelPath(val, fromDir, toDir) {
+  if (typeof val !== 'string' || !val.trim() || path.isAbsolute(val)) return val;
+  const abs = resolveSafePath(val, { cwd: fromDir });
+  return path.relative(toDir, abs).split(path.sep).join('/');
+}
+
+function rebaseFragmentPaths(frag, fromDir, toDir) {
+  if (path.resolve(fromDir) === path.resolve(toDir)) return frag;
+  const copy = clone(frag);
+  const root = copy.timeline && typeof copy.timeline === 'object' && !Array.isArray(copy.timeline) ? copy.timeline : copy;
+  if (root.look?.lut) root.look.lut = rebaseRelPath(root.look.lut, fromDir, toDir);
+  if (root.audio?.bgm?.src) root.audio.bgm.src = rebaseRelPath(root.audio.bgm.src, fromDir, toDir);
+  if (root.subtitles?.srtPath) root.subtitles.srtPath = rebaseRelPath(root.subtitles.srtPath, fromDir, toDir);
+  for (const s of root.sfx || []) if (s?.src) s.src = rebaseRelPath(s.src, fromDir, toDir);
+  for (const c of root.clips || []) {
+    if (!c || typeof c !== 'object') continue;
+    if (c.src) c.src = rebaseRelPath(c.src, fromDir, toDir);
+    if (c.audio?.dubSrc) c.audio.dubSrc = rebaseRelPath(c.audio.dubSrc, fromDir, toDir);
+    if (c.look?.lut) c.look.lut = rebaseRelPath(c.look.lut, fromDir, toDir);
+    for (const o of c.overlays || []) if (o?.src) o.src = rebaseRelPath(o.src, fromDir, toDir);
+  }
+  return copy;
+}
+
+async function mergeFragmentsOp(tl, op, ctx) {
+  need(Array.isArray(op.fragments) && op.fragments.length >= 1 && op.fragments.length <= 50, 'merge 需要 1–50 个片段（文件路径或片段对象）');
+  const strategy = op.strategy ?? 'fail';
+  need(strategy === 'fail' || strategy === 'last', 'merge 的 strategy 须为 fail 或 last');
+  const loaded = op.fragments.map((entry, idx) => {
+    if (typeof entry === 'string') {
+      const abs = resolveSafePath(entry, { cwd: ctx.baseDir, mustExist: true });
+      const data = readJsonFile(abs);
+      return { label: path.basename(abs), ...rebaseFragmentPaths(data, path.dirname(abs), ctx.baseDir) };
+    }
+    if (entry && typeof entry === 'object' && typeof entry.path === 'string') {
+      const abs = resolveSafePath(entry.path, { cwd: ctx.baseDir, mustExist: true });
+      const data = readJsonFile(abs);
+      return {
+        ...rebaseFragmentPaths(data, path.dirname(abs), ctx.baseDir),
+        label: entry.label || path.basename(abs),
+        ...(entry.full !== undefined ? { full: entry.full } : {}),
+        ...(entry.removedIds !== undefined ? { removedIds: entry.removedIds } : {})
+      };
+    }
+    need(entry && typeof entry === 'object' && !Array.isArray(entry), `第 ${idx + 1} 个片段须为文件路径或对象`);
+    return entry;
+  });
+  let res;
+  try {
+    res = mergeTimelineFragments(tl, loaded, { strategy });
+  } catch (err) {
+    throw new NanoError('INVALID', err.message);
+  }
+  if (!res.ok) {
+    throw conflict(`并行片段存在 ${res.conflicts.length} 处冲突，未合并`, { conflicts: res.conflicts });
+  }
+  need(Array.isArray(res.timeline.clips) && res.timeline.clips.length > 0, '合并后 timeline.clips 不能为空');
+  for (const c of res.timeline.clips) {
+    await normalizeClip(c, ctx.sourceInfo, res.timeline.output?.path);
+  }
+  tl.clips = res.timeline.clips;
+  for (const key of SETTINGS_KEYS) {
+    if (res.timeline[key] !== undefined) tl[key] = res.timeline[key];
+    else delete tl[key];
+  }
+  for (const w of res.warnings) {
+    ctx.warnings.push(`merge(${w.code}): ${w.scope}${w.id ? ` ${w.id}` : ''}${w.field ? `.${w.field}` : ''} 采用 ${w.chosen}`);
+  }
+  ctx.notes.merged = res.summary;
 }
 
 function historyPaths(baseDir, timelineAbs) {
@@ -838,8 +948,8 @@ export async function editTimeline(input = {}) {
   need(Array.isArray(ops), 'ops 必须是数组；传 [] 只读取当前时间线');
   need(ops.length <= MAX_OPS, `一次最多 ${MAX_OPS} 条操作`);
   // from_shots is the only op that may start a new timeline file.
-  const building = ops[0]?.op === 'from_shots';
-  need(!ops.slice(1).some(o => o?.op === 'from_shots'), 'from_shots 只能是第一条操作');
+  const building = ops[0]?.op === 'from_shots' || ops[0]?.op === 'from_nle';
+  need(!ops.slice(1).some(o => o?.op === 'from_shots' || o?.op === 'from_nle'), 'from_shots / from_nle 只能是第一条操作');
   need(!building || input.timelinePath, 'from_shots 需要 timelinePath');
   const timelineAbs = input.timelinePath ? resolveSafePath(input.timelinePath, { mustExist: !building }) : null;
   need(timelineAbs || (input.timeline && typeof input.timeline === 'object'), '必须提供 timelinePath 或 timeline');

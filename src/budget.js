@@ -135,7 +135,7 @@ function directory(base, run, create) {
 }
 
 function readTotals(dir, names) {
-  const totals = { calls: 0, failed: 0, requestBytes: 0, replyBytes: 0, byTool: {} };
+  const totals = { calls: 0, failed: 0, requestBytes: 0, replyBytes: 0, byTool: {}, failedByCall: {} };
   if (!dir) return totals;
   const samples = fs.readdirSync(dir).filter(name => /^[0-9a-f]{32}\.json$/.test(name));
   if (samples.length > MAX_SAMPLES) totals.truncated = true;
@@ -152,6 +152,9 @@ function readTotals(dir, names) {
       item.failed += Number(row.failed);
       item.requestBytes += row.requestBytes;
       item.replyBytes += row.replyBytes;
+    }
+    if (row.failed && typeof row.callHash === 'string' && /^[0-9a-f]{8,32}$/.test(row.callHash)) {
+      totals.failedByCall[row.callHash] = (totals.failedByCall[row.callHash] || 0) + 1;
     }
     need(count(totals.requestBytes + totals.replyBytes), '用量记录过大');
   }
@@ -190,24 +193,31 @@ export function openBudget(budgetPath, names, readOnly) {
   const usage = sumUsage(config.usage);
   const dir = directory(base, config.run, !readOnly);
   const totals = readTotals(dir, names);
-  const toolBytes = totals.requestBytes + totals.replyBytes;
+  const { failedByCall, ...publicTotals } = totals;
+  const repeatedFailures = Object.values(failedByCall).reduce((n, c) => n + Math.max(0, c - 1), 0);
+  const toolBytes = publicTotals.requestBytes + publicTotals.replyBytes;
   const missing = [];
   if (!usage) missing.push('usage');
   if (limits.maxContextTokens && contextTokens === null) missing.push('contextTokens');
-  const stats = { ...totals, toolBytes, limits, usage, contextTokens, missing };
-  const atCapacity = totals.calls >= MAX_SAMPLES;
-  if (readOnly) return { ...stats, atCapacity, reasons: reasons(stats, totals.calls, toolBytes) };
+  const stats = { ...publicTotals, ...(repeatedFailures ? { repeatedFailures } : {}), toolBytes, limits, usage, contextTokens, missing };
+  const atCapacity = publicTotals.calls >= MAX_SAMPLES;
+  if (readOnly) return { ...stats, atCapacity, reasons: reasons(stats, publicTotals.calls, toolBytes) };
   return {
-    calls: totals.calls,
-    failed: totals.failed,
+    calls: publicTotals.calls,
+    failed: publicTotals.failed,
     check(requestBytes, reply) {
-      return reasons(stats, totals.calls + 1, toolBytes + requestBytes + bytes(reply));
+      return reasons(stats, publicTotals.calls + 1, toolBytes + requestBytes + bytes(reply));
     },
-    record(tool, requestBytes, reply, failed) {
+    failedCount(callHash) {
+      return (callHash && failedByCall[callHash]) || 0;
+    },
+    record(tool, requestBytes, reply, failed, callHash = null) {
       if (atCapacity) return 'MEASUREMENT_LIMIT';
       try {
         const file = path.join(dir, crypto.randomBytes(16).toString('hex') + '.json');
-        writeJsonCache(file, { tool, requestBytes, replyBytes: bytes(reply), failed });
+        const row = { tool, requestBytes, replyBytes: bytes(reply), failed };
+        if (failed && typeof callHash === 'string' && /^[0-9a-f]{8,32}$/.test(callHash)) row.callHash = callHash;
+        writeJsonCache(file, row);
         return null;
       } catch {
         // Never turn a committed edit into a retryable error.

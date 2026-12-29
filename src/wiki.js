@@ -123,6 +123,25 @@ function normalizeCategory(category) {
   return c;
 }
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function normalizeExpires(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const s = String(raw).trim();
+  const m = ISO_DATE_RE.exec(s);
+  need(Boolean(m), `expires 须为 YYYY-MM-DD 日期格式（如 2026-12-31）：${raw}`);
+  const [, y, mo, d] = m.map(Number);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  need(dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d, `expires 不是合法日期：${raw}`);
+  return s;
+}
+
+function isExpiredDate(expires, nowMs = Date.now()) {
+  if (!expires) return false;
+  const ts = Date.parse(`${expires}T23:59:59.999Z`);
+  return Number.isFinite(ts) && ts < nowMs;
+}
+
 function yamlEscape(value) {
   const s = String(value ?? '').replace(/\r?\n/g, ' ').trim();
   if (!s) return '""';
@@ -182,7 +201,7 @@ export function extractWikiLinks(text) {
   return [...links];
 }
 
-export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGORIES } = {}) {
+export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGORIES, nowMs = Date.now() } = {}) {
   if (!fs.existsSync(wikiDir)) return [];
   const pages = [];
   for (const cat of allowedCategories) {
@@ -198,6 +217,7 @@ export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGOR
         const raw = readTextFile(fullPath);
         const { meta, body } = parseFrontmatter(raw);
         const stat = fs.statSync(fullPath);
+        const expires = typeof meta.expires === 'string' && ISO_DATE_RE.test(meta.expires) ? meta.expires : null;
         pages.push({
           scope,
           readOnly: scope === 'system',
@@ -210,6 +230,8 @@ export function listWikiPages(wikiDir, scope, { allowedCategories = WIKI_CATEGOR
           tags: Array.isArray(meta.tags) ? meta.tags : [],
           summary: String(meta.summary || body.trim().split(/\r?\n/)[0] || '').slice(0, 140),
           updated: String(meta.updated || stat.mtime.toISOString().slice(0, 10)),
+          ...(expires ? { expires } : {}),
+          expired: isExpiredDate(expires, nowMs),
           sizeBytes: Buffer.byteLength(raw, 'utf8'),
           links: extractWikiLinks(body),
           hasFrontmatter: Object.keys(meta).length > 0,
@@ -368,7 +390,7 @@ function grepLines(text, matcher, maxSnippets = 4) {
   return matches;
 }
 
-export function runWiki(input = {}, { env = process.env, systemWikiDir = defaultSystemWikiDir() } = {}) {
+export function runWiki(input = {}, { env = process.env, systemWikiDir = defaultSystemWikiDir(), nowMs = Date.now() } = {}) {
   const action = String(input.action || 'index').trim().toLowerCase();
   const validActions = ['index', 'search', 'read', 'write', 'forget', 'lint', 'productions'];
   need(validActions.includes(action), `action 须为 ${validActions.join(' / ')}`);
@@ -393,7 +415,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     const byKey = new Map();
     for (const r of [...roots].reverse()) {
       const allowedCategories = r.scope === 'system' ? SYSTEM_WIKI_CATEGORIES : WIKI_CATEGORIES;
-      for (const page of listWikiPages(r.dir, r.scope, { allowedCategories })) {
+      for (const page of listWikiPages(r.dir, r.scope, { allowedCategories, nowMs })) {
         byKey.set(page.key, page);
       }
     }
@@ -420,6 +442,8 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
         tags: p.tags,
         summary: p.summary,
         updated: p.updated,
+        ...(p.expires ? { expires: p.expires } : {}),
+        ...(p.expired ? { expired: true } : {}),
         ...(p.links.length ? { links: p.links } : {})
       }))
     };
@@ -473,6 +497,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       tags: page.tags,
       summary: page.summary,
       updated: page.updated,
+      ...(page.expires ? { expires: page.expires, expired: page.expired } : {}),
       links: page.links,
       ...readMarkdown(page.body.trim(), key, input)
     };
@@ -500,6 +525,9 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       );
     }
 
+    const hasExplicitExpires = Object.prototype.hasOwnProperty.call(input, 'expires');
+    const explicitExpires = hasExplicitExpires ? normalizeExpires(input.expires) : undefined;
+
     const filePath = path.join(targetRoot.dir, category, `${slug}.md`);
     let finalBody = bodyText;
     let finalTitle = title;
@@ -516,7 +544,13 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       extraMeta = { ...existing.meta };
     }
 
-    const updated = new Date().toISOString().slice(0, 10);
+    if (hasExplicitExpires) {
+      if (explicitExpires) extraMeta.expires = explicitExpires;
+      else delete extraMeta.expires;
+    }
+    const finalExpires = typeof extraMeta.expires === 'string' && ISO_DATE_RE.test(extraMeta.expires) ? extraMeta.expires : null;
+
+    const updated = new Date(nowMs).toISOString().slice(0, 10);
     const markdown = formatWikiPage({
       title: finalTitle,
       category,
@@ -541,7 +575,8 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       indexPath: idx.indexPath,
       totalPages: idx.count,
       sizeBytes: bytes,
-      updated
+      updated,
+      ...(finalExpires ? { expires: finalExpires } : {})
     };
   }
 
@@ -575,9 +610,15 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     const maxResults = Math.max(1, Math.min(25, Number(input.maxResults) || 8));
 
     const results = [];
+    const includeExpired = Boolean(input.includeExpired);
+    let skippedExpired = 0;
     for (const p of loadMergedPages()) {
       if (catFilter && p.category !== catFilter) continue;
       if (tagFilter.length && !tagFilter.every(t => p.tags.includes(t))) continue;
+      if (p.expired && !includeExpired) {
+        skippedExpired++;
+        continue;
+      }
 
       let score = 0;
       let matches = [];
@@ -618,6 +659,8 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
           tags: p.tags,
           summary: p.summary,
           updated: p.updated,
+          ...(p.expires ? { expires: p.expires } : {}),
+          ...(p.expired ? { expired: true } : {}),
           score,
           matches,
           ...(p.links.length ? { links: p.links } : {})
@@ -650,17 +693,18 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
       scope,
       query: input.query || '',
       totalMatches: results.length,
+      ...(skippedExpired ? { skippedExpired } : {}),
       results: results.slice(0, maxResults)
     };
   }
 
-  // action === 'lint': checks broken wikilinks, orphans, frontmatter, size, staleness.
+  // action === 'lint': checks broken wikilinks, orphans, frontmatter, size, staleness, expiry, duplicate titles.
   // For system scope, runs strictly read-only without mutating packaged files.
   const targetRoot = scope === 'all'
     ? resolveWikiRoots({ scope: 'user', projectDir: input.projectDir, env, systemWikiDir })[0]
     : roots[0];
   const allowedCategories = targetRoot.scope === 'system' ? SYSTEM_WIKI_CATEGORIES : WIKI_CATEGORIES;
-  const pages = listWikiPages(targetRoot.dir, targetRoot.scope, { allowedCategories });
+  const pages = listWikiPages(targetRoot.dir, targetRoot.scope, { allowedCategories, nowMs });
   const keys = new Set(pages.map(p => p.key));
   const slugs = new Set(pages.map(p => p.slug));
   const incoming = new Map(pages.map(p => [p.key, 0]));
@@ -668,15 +712,22 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
   const missingFrontmatter = [];
   const oversized = [];
   const stale = [];
-  const nowMs = Date.now();
+  const expired = [];
+  const titlesByCat = new Map();
 
   for (const p of pages) {
     if (!p.hasFrontmatter) missingFrontmatter.push(p.key);
     if (p.sizeBytes > 16 * 1024) oversized.push({ key: p.key, sizeBytes: p.sizeBytes });
+    if (p.expired) {
+      expired.push({ key: p.key, expires: p.expires, updated: p.updated });
+    }
     const parsedTime = Date.parse(p.updated);
     if (Number.isFinite(parsedTime) && (nowMs - parsedTime) > 90 * 86400_000) {
       stale.push({ key: p.key, updated: p.updated });
     }
+    const normTitle = `${p.category}\0${p.title.trim().toLowerCase()}`;
+    if (!titlesByCat.has(normTitle)) titlesByCat.set(normTitle, { category: p.category, title: p.title, keys: [] });
+    titlesByCat.get(normTitle).keys.push(p.key);
     for (const link of p.links) {
       if (keys.has(link)) {
         incoming.set(link, (incoming.get(link) || 0) + 1);
@@ -689,6 +740,10 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     }
   }
 
+  const duplicateTitles = [...titlesByCat.values()]
+    .filter(entry => entry.keys.length > 1)
+    .map(entry => ({ category: entry.category, title: entry.title, keys: entry.keys }));
+
   const orphans = pages
     .filter(p => p.category === 'entities' && (incoming.get(p.key) || 0) === 0)
     .map(p => p.key);
@@ -696,7 +751,7 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
   let indexRebuilt = false;
   if (!targetRoot.readOnly) {
     rebuildIndex(targetRoot.dir);
-    appendLog(targetRoot.dir, 'lint', `pages=${pages.length}`, `broken=${brokenLinks.length}`);
+    appendLog(targetRoot.dir, 'lint', `pages=${pages.length}`, `broken=${brokenLinks.length} expired=${expired.length}`);
     indexRebuilt = true;
   }
 
@@ -711,14 +766,17 @@ export function runWiki(input = {}, { env = process.env, systemWikiDir = default
     orphans,
     missingFrontmatter,
     oversized,
-    stale
+    stale,
+    expired,
+    duplicateTitles
   };
 }
 
 // Return compact user preference summaries for ob_env so agents never overlook active user workflow defaults.
-export function listPreferenceSummaries(wikiDir = defaultUserWikiDir(), { limit = 12 } = {}) {
+export function listPreferenceSummaries(wikiDir = defaultUserWikiDir(), { limit = 12, nowMs = Date.now() } = {}) {
   const cap = Math.max(1, Math.min(50, Math.floor(Number(limit) || 12)));
-  return listWikiPages(wikiDir, 'user', { allowedCategories: ['preferences'] })
+  return listWikiPages(wikiDir, 'user', { allowedCategories: ['preferences'], nowMs })
+    .filter(p => !p.expired)
     .slice(0, cap)
     .map(p => ({ key: p.key, title: p.title, summary: p.summary }));
 }

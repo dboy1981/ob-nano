@@ -89,3 +89,95 @@ export function repeatedRanges(clips) {
   }
   return issues;
 }
+
+// Normalized [x0, y0, x1, y1] UI occlusion zones for common vertical/horizontal social platforms.
+export const PLATFORM_SAFE_ZONES = Object.freeze({
+  douyin: Object.freeze([
+    { zone: 'top_bar', rect: [0, 0, 1, 0.11] },
+    { zone: 'right_actions', rect: [0.83, 0.42, 1, 0.85] },
+    { zone: 'bottom_caption', rect: [0, 0.78, 1, 1] }
+  ]),
+  xiaohongshu: Object.freeze([
+    { zone: 'top_bar', rect: [0, 0, 1, 0.10] },
+    { zone: 'right_actions', rect: [0.85, 0.48, 1, 0.84] },
+    { zone: 'bottom_caption', rect: [0, 0.80, 1, 1] }
+  ]),
+  reels: Object.freeze([
+    { zone: 'top_bar', rect: [0, 0, 1, 0.12] },
+    { zone: 'right_actions', rect: [0.84, 0.50, 1, 0.86] },
+    { zone: 'bottom_caption', rect: [0, 0.79, 1, 1] }
+  ]),
+  youtube_shorts: Object.freeze([
+    { zone: 'top_bar', rect: [0, 0, 1, 0.10] },
+    { zone: 'right_actions', rect: [0.84, 0.48, 1, 0.86] },
+    { zone: 'bottom_caption', rect: [0, 0.80, 1, 1] }
+  ]),
+  bilibili: Object.freeze([
+    { zone: 'top_bar', rect: [0, 0, 1, 0.08] },
+    { zone: 'bottom_controls', rect: [0, 0.88, 1, 1] }
+  ])
+});
+
+const NAMED_POS_XY = Object.freeze({
+  top: [0.5, 0.08],
+  top_left: [0.15, 0.08],
+  top_right: [0.88, 0.08],
+  center: [0.5, 0.5],
+  bottom: [0.5, 0.86],
+  bottom_left: [0.22, 0.84],
+  bottom_right: [0.86, 0.84]
+});
+
+function normalizedPointOf(t) {
+  if (t.x != null || t.y != null) {
+    return [Number(t.x ?? 0.5), Number(t.y ?? 0.5)];
+  }
+  const anchor = t.position || TEXT_ANCHORS[t.style] || 'bottom';
+  if (Array.isArray(anchor) && anchor.length === 2) return [Number(anchor[0]), Number(anchor[1])];
+  return NAMED_POS_XY[String(anchor)] || [0.5, 0.5];
+}
+
+// Check whether timed text layers or burn-in subtitles fall inside platform UI occlusion zones.
+export function reviewSafeZone(texts, platform, { subtitleY = null } = {}) {
+  const key = String(platform || '').trim().toLowerCase();
+  const zones = PLATFORM_SAFE_ZONES[key];
+  if (!zones) return [];
+  const issues = [];
+  const hitZone = (x, y) => zones.find(({ rect: [x0, y0, x1, y1] }) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+  const safeTop = zones.find(z => z.zone === 'top_bar')?.rect[3] ?? 0.12;
+  const safeBottom = Math.min(...zones.filter(z => z.zone.startsWith('bottom')).map(z => z.rect[1]), 0.78);
+  const recommendY = y => round(y < safeTop ? safeTop + 0.06 : Math.max(safeTop + 0.06, safeBottom - 0.06));
+
+  for (const t of texts || []) {
+    if (t.html == null && !t.text?.trim()) continue;
+    const [x, y] = normalizedPointOf(t);
+    const hit = hitZone(x, y);
+    if (hit) {
+      issues.push({
+        code: 'SAFE_ZONE_OVERLAP',
+        platform: key,
+        zone: hit.zone,
+        layer: (t.index ?? 0) + 1,
+        start: t.start,
+        end: t.end,
+        at: [round(x), round(y)],
+        recommendedY: recommendY(y)
+      });
+    }
+  }
+  if (subtitleY != null && Number.isFinite(Number(subtitleY))) {
+    const sy = Number(subtitleY);
+    const hit = hitZone(0.5, sy);
+    if (hit) {
+      issues.push({
+        code: 'SAFE_ZONE_OVERLAP',
+        platform: key,
+        zone: hit.zone,
+        target: 'subtitles',
+        at: [0.5, round(sy)],
+        recommendedY: recommendY(sy)
+      });
+    }
+  }
+  return issues;
+}

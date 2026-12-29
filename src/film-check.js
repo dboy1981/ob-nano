@@ -1,5 +1,5 @@
 // Watch the finished render once more: faults that only exist in the cut, or that nobody looked for in the takes.
-import { probeMedia } from './ffmpeg.js';
+import { hasFfmpegFilter, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureVideoSignals, midFaults, spanText, TOO_LOUD_LUFS } from './inspect.js';
 
 const EDGE = 0.15;
@@ -72,4 +72,33 @@ export function filmFindings(signals, opts) {
 
 export async function scanFilm(file, { timeoutMs, visualReview }) {
   return measureVideoSignals(file, await probeMedia(file), { film: true, timeoutMs, visualReview });
+}
+
+// Measure perceptual fidelity between a reference video and a re-encoded output via built-in FFmpeg SSIM
+// (and optional libvmaf when compiled in). Uses CLI input streams only, avoiding Windows filter path issues.
+export async function measureFidelity(refFile, distFile, { timeoutMs = 60_000, vmaf = false } = {}) {
+  const result = { ssim: null };
+  try {
+    const { stderr } = await runFfmpeg([
+      '-nostdin', '-v', 'info',
+      '-i', distFile, '-i', refFile,
+      '-lavfi', '[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]ssim',
+      '-f', 'null', '-'
+    ], { step: 'measure_ssim', timeoutMs });
+    const m = /All:([0-9.]+)/.exec(stderr || '');
+    if (m) result.ssim = Number(Number(m[1]).toFixed(4));
+  } catch {}
+  if (vmaf && await hasFfmpegFilter('libvmaf')) {
+    try {
+      const { stderr } = await runFfmpeg([
+        '-nostdin', '-v', 'info',
+        '-i', distFile, '-i', refFile,
+        '-lavfi', '[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf',
+        '-f', 'null', '-'
+      ], { step: 'measure_vmaf', timeoutMs });
+      const m = /VMAF score:\s*([0-9.]+)/i.exec(stderr || '');
+      if (m) result.vmaf = Number(Number(m[1]).toFixed(2));
+    } catch {}
+  }
+  return result;
 }

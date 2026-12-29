@@ -37,3 +37,56 @@ export function score(samples, results) {
     problems
   };
 }
+
+const rateDiff = (base, candidate) => {
+  if (base == null && candidate == null) return { base: null, candidate: null, delta: null };
+  const b = base == null ? 0 : Number(base);
+  const c = candidate == null ? 0 : Number(candidate);
+  return { base: base ?? null, candidate: candidate ?? null, delta: Math.round((c - b) * 1000) / 1000 };
+};
+
+export function compare(baseReport, candReport) {
+  if (!baseReport?.hardFail || !candReport?.hardFail) {
+    throw new Error('compare 需要两份质检报告（来自 eval/qc/run.js --json）');
+  }
+  const bh = baseReport.hardFail;
+  const ch = candReport.hardFail;
+  const hardFail = {
+    missRate: rateDiff(bh.missRate, ch.missRate),
+    falseRate: rateDiff(bh.falseRate, ch.falseRate),
+    missed: { base: (bh.bad || 0) - (bh.caught || 0), candidate: (ch.bad || 0) - (ch.caught || 0), delta: ((ch.bad || 0) - (ch.caught || 0)) - ((bh.bad || 0) - (bh.caught || 0)) },
+    wrong: { base: bh.wrong || 0, candidate: ch.wrong || 0, delta: (ch.wrong || 0) - (bh.wrong || 0) }
+  };
+
+  const regressed = [];
+  const improved = [];
+  const classify = (metric, diff) => {
+    if (diff.delta == null || diff.delta === 0) return;
+    if (diff.delta > 0) regressed.push({ metric, ...diff });
+    else improved.push({ metric, ...diff });
+  };
+  classify('hardFail.missRate', hardFail.missRate);
+  classify('hardFail.falseRate', hardFail.falseRate);
+
+  const allCodes = [...new Set([...Object.keys(baseReport.codes || {}), ...Object.keys(candReport.codes || {})])].sort();
+  const codes = {};
+  for (const code of allCodes) {
+    const bc = baseReport.codes?.[code] || {};
+    const cc = candReport.codes?.[code] || {};
+    const entry = {
+      missRate: rateDiff(bc.missRate ?? null, cc.missRate ?? null),
+      falseRate: rateDiff(bc.falseRate ?? null, cc.falseRate ?? null)
+    };
+    codes[code] = entry;
+    classify(`${code}.missRate`, entry.missRate);
+    classify(`${code}.falseRate`, entry.falseRate);
+  }
+
+  const hardRegressed = (hardFail.missRate.delta ?? 0) > 0 || (hardFail.falseRate.delta ?? 0) > 0;
+  let verdict = 'unchanged';
+  if (hardRegressed || (regressed.length > 0 && improved.length === 0)) verdict = 'regressed';
+  else if (regressed.length > 0 && improved.length > 0) verdict = 'mixed';
+  else if (improved.length > 0) verdict = 'improved';
+
+  return { verdict, samples: { base: baseReport.samples, candidate: candReport.samples }, hardFail, codes, regressed, improved };
+}

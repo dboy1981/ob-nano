@@ -529,6 +529,7 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null, userPreference
       tts,
       faceCheck: Boolean(findFaceBridge()),
       lipSync: Boolean(findLipSyncBridge()),
+      vmaf: ready ? await hasFfmpegFilter('libvmaf') : false,
       subtitleFont: detectSubtitleFont({ refresh: true }),
       jianyingDraftRoot
     },
