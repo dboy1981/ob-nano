@@ -10,6 +10,7 @@
 node eval/qc/run.js                       # 用合成画面做底，约 100 条
 node eval/qc/run.js --footage <文件夹>    # 用你自己的好素材做底（最多 12 条），自动加上各种毛病
 node eval/qc/run.js --labels labels.json  # 用你自己判断过的真实素材
+node eval/qc/run.js compare base.json cand.json [--json] [--fail-on-regression] # 对比改动前后的漏检与误报变化
 ```
 
 加 `--json` 输出完整结果，加 `--keep <文件夹>` 保留样片。
@@ -22,11 +23,12 @@ node eval/qc/run.js --labels labels.json  # 用你自己判断过的真实素材
 
 ## Agent 任务集
 
-量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。11 个任务的素材都是现做的，判分只看交付的文件。
+量的是 Agent 用 OB-Nano 能不能把活干成，以及多花了多少调用。14 个任务的素材都是现做的，判分只看交付的文件。
 
 ```sh
 node eval/agent/run.js prepare <文件夹> [--only id,id] [--voice Tingting]
 node eval/agent/run.js score <文件夹> [--json]
+node eval/agent/run.js compare <基准.json|目录> <候选.json|目录> [--json] [--fail-on-regression]
 ```
 
 1. `prepare` 在 `<文件夹>/work/<任务>` 建好项目，并列出每个任务要对 Agent 说的话（`prompt`）、环境变量（`env`）和启动命令（`command`）。
@@ -47,6 +49,7 @@ node eval/agent/run.js score <文件夹> [--json]
 
 ```sh
 node eval/agent/blind.js old.mp4 new.mp4 pair01
+node eval/agent/blind.js summarize pair01 pair02 [--json]
 ```
 
 命令随机分配 A、B，去掉容器元数据与章节，保留首条视频和可选首条音频。字幕若是评审内容，应先烧进画面。确保画面和声音没有透露版本。仅向评审提供 `pair01/review`，其中有两条视频和八项问卷。先静音复述，再开声音评时机，写下时间点和理由后才打开 `pair01/key.json`。1 和 2 对应命令里的第一个和第二个输入。多轮汇总各项胜、平、负和主要误读，保留样本数与制作成本。技术检查通过不能替代观众评价。

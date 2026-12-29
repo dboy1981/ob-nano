@@ -103,9 +103,11 @@ function summarize(data, tool) {
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);
     return { contactSheet, summary, ...(lineCheck && { lineCheck }), ...(faceCheck && { faceCheck }), ...(missing && { missing }), ...(picked && { picked }), flagged };
   }
-  const { clips, timeline, checks, deliveryChecks, framing, visualIssues, warnings, qcWarnings, delta, suggestedOps, next, ...rest } = data;
+  const { clips, timeline, checks, deliveryChecks, framing, visualIssues, warnings, qcWarnings, delta, suggestedOps, next, renderPlan, manifest, ...rest } = data;
   const blockedClips = (checks || []).filter(check => check.blocked).map(check => check.clip);
-  return { ...rest, ...(visualIssues && { visualIssues: visualIssues.length }), ...(framing && { framing: framing.length }), ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
+  return { ...rest, ...(renderPlan && { windowCount: renderPlan.windowCount }),
+    ...(manifest && { manifest: { outputDigest: manifest.outputDigest, timelineRev: manifest.timelineRev, unresolvedMarkers: manifest.unresolvedMarkers, ...(manifest.fidelity ? { fidelity: manifest.fidelity } : {}) } }),
+    ...(visualIssues && { visualIssues: visualIssues.length }), ...(framing && { framing: framing.length }), ...(delta && { deltaCount: delta.length }), ...(checks && { checked: checks.length,
     flaggedChecks: checks.filter(check => check.issues.length > 0).length }), ...(blockedClips.length > 1 && { blockedClips }),
     ...(suggestedOps && { suggestedOps: suggestedOps.length }),
     ...(warnings && { warnings: warnings.length }), ...(qcWarnings && { qcWarnings: qcWarnings.length }) };

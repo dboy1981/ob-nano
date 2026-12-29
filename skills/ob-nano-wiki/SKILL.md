@@ -27,3 +27,8 @@ On `index` / `search` / `read` with `scope="all"`, priority is **`project` > `us
 5. Use `ob_wiki(action="read", key="category/slug", section="...")` to pull only the section needed.
 6. When the user says "remember X" or corrects a reusable default, save via `ob_wiki(action="write", ...)` with a crisp one-line `summary`.
 7. When the user says "forget X" or a note is superseded, remove it via `ob_wiki(action="forget", ...)` and periodically run `ob_wiki(action="lint")` to fix broken `[[wikilink]]`s and sync `INDEX.md`.
+
+## Hygiene & Anti-Poisoning
+- **Keep notes durable, not chatty**: Prefer updating one concise page over adding near-duplicate notes; never dump verbose trial logs or session transcripts into `skills/` or `config/`.
+- **Expire temporary workarounds**: When saving model-version workarounds or short-lived constraints, pass `expires: "YYYY-MM-DD"`. Expired pages are automatically hidden from default `search` (and `ob_env` preferences) so stale tips never poison future runs, while remaining visible in `index`, `read`, and `lint`.
+- **Prune with `lint`**: Check `expired`, `stale` (>90 days), `oversized` (>16 KB), and `duplicateTitles` in `ob_wiki(action="lint")`, then refresh or `forget` outdated entries. Rules proven across projects belong in deterministic code or concise `skills/`, not an unbounded prose log.

@@ -374,5 +374,79 @@ export const TASKS = [
         '60 镜的提示词都对': (Object.keys(prompts).length === 60 && !wrong.length) || `缺或不一致 ${wrong.length} 镜：${wrong.slice(0, 5).join(' ')}`
       };
     }
+  },
+  {
+    id: 'parallel-merge',
+    title: '并行波次片段无冲突归并',
+    prompt: 'timeline.json 是主时间线，waves/w1.json 和 waves/w2.json 是两位并行同事各自改好的片段。请把两份片段无冲突合并回 timeline.json 并出片到 final.mp4。',
+    async make(p) {
+      for (const [name, hue] of [['s1.mp4', 0], ['s2.mp4', 120], ['s1_new.mp4', 40], ['s2_new.mp4', 200]]) {
+        await p.take(`takes/${name}`, { hue, seconds: 1.5 });
+      }
+      p.write('timeline.json', {
+        output: vertical('final.mp4'),
+        clips: [{ id: 's1', src: 'takes/s1.mp4', dialogue: '' }, { id: 's2', src: 'takes/s2.mp4', dialogue: '' }]
+      });
+      p.write('waves/w1.json', { clips: [{ id: 's1', src: '../takes/s1_new.mp4', note: 'w1' }] });
+      p.write('waves/w2.json', { clips: [{ id: 's2', src: '../takes/s2_new.mp4', note: 'w2' }] });
+    },
+    async check(p) {
+      const tl = p.read('timeline.json');
+      return {
+        '两路并行更新都已合并': same(srcs(tl), ['s1_new.mp4', 's2_new.mp4']) || srcs(tl).join(' '),
+        '备注保留完整': tl.clips[0]?.note === 'w1' && tl.clips[1]?.note === 'w2',
+        ...await filmOf(p)
+      };
+    }
+  },
+  {
+    id: 'safe-zone',
+    title: '抖音平台安全区字幕避让',
+    prompt: 'timeline.json 要发抖音（output.platformSafeZone 已设为 douyin），但字幕位置落在底部遮挡区。请按 preflight 建议把字幕挪到安全区并出片到 final.mp4。',
+    async make(p) {
+      await p.take('takes/s1.mp4', { hue: 90, seconds: 2.5 });
+      p.write('timeline.json', {
+        output: { ...vertical('final.mp4'), platformSafeZone: 'douyin' },
+        subtitles: { mode: 'burn_in', y: 0.92 },
+        clips: [{ id: 's1', src: 'takes/s1.mp4', dialogue: '安全区测试字幕' }]
+      });
+    },
+    async check(p) {
+      const tl = p.read('timeline.json');
+      const y = Number(tl.subtitles?.y);
+      return {
+        '字幕已移出底部遮挡区': Number.isFinite(y) && y >= 0.14 && y <= 0.76 || String(tl.subtitles?.y),
+        ...await filmOf(p)
+      };
+    }
+  },
+  {
+    id: 'nle-roundtrip',
+    title: 'OTIO 工程反向导入重渲染',
+    prompt: 'edit.otio 是剪辑师导出的 OpenTimelineIO 工程。请用 OB-Nano 将它导入生成 timeline.json，并按 9:16 竖屏输出 final.mp4。',
+    async make(p) {
+      await p.take('takes/a.mp4', { hue: 30, seconds: 2 });
+      await p.take('takes/b.mp4', { hue: 210, seconds: 2 });
+      const { exportNle } = await import('../../src/nle-export.js');
+      exportNle({
+        format: 'otio',
+        baseOutputPath: p.file('edit.mp4'),
+        clips: [
+          { id: 'c1', absSrc: p.file('takes/a.mp4'), trimStart: 0.2, clipDuration: 1.4, timelineStart: 0 },
+          { id: 'c2', absSrc: p.file('takes/b.mp4'), trimStart: 0, clipDuration: 1.6, timelineStart: 1.4 }
+        ],
+        width: 540,
+        height: 960,
+        fps: 24,
+        totalDuration: 3.0
+      });
+    },
+    async check(p) {
+      const tl = p.read('timeline.json');
+      return {
+        '两个镜头顺序和裁剪正确': same(srcs(tl), ['a.mp4', 'b.mp4']) && Math.abs((tl.clips[0]?.trim?.[0] ?? -1) - 0.2) < 0.05,
+        ...await filmOf(p)
+      };
+    }
   }
 ];

@@ -7,13 +7,13 @@ import { renderAudio } from './audio-only.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { editTimeline, isScriptedSilent } from './timeline-edit.js';
+import { editTimeline, isScriptedSilent, revisionOf } from './timeline-edit.js';
 import { FIT_MODES, normalizeFocus, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
 import { normalizeTexts, prewarmTextPngs, textHtml, textPng } from './text-layers.js';
-import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
+import { cacheDir, cachedJson, contentDigest, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
 import { captureHtmlBatch } from './html-motion.js';
@@ -21,20 +21,23 @@ import { buildAlertContactSheet } from './contact-sheet.js';
 import { followFace } from './framing.js';
 import { sampleFaceBoxes } from './face.js';
 import { deliveryChecks } from './delivery.js';
-import { analyzeFilm, scanFilm } from './film-check.js';
+import { analyzeFilm, measureFidelity, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle, installJianyingDraft } from './nle-export.js';
-import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { buildRenderPlan, parseWindowRange, planRenderWindows } from './render-plan.js';
+import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, readTextFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { alignLine, lineLimit, runsOn, settleWords, speechUnits, strayCues, syncCues } from './subtitle-align.js';
 import { estimateSpeechSeconds } from './compile.js';
 import { resolveCanvasSize } from './synth.js';
 import { normalizePathKey } from './productions.js';
-import { reviewLayout, repeatedRanges } from './visual-review.js';
+import { reviewLayout, repeatedRanges, reviewSafeZone } from './visual-review.js';
 import { preflight } from './preflight.js';
 import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { unresolvedTakeWarnings } from './take-findings.js';
+
+export { planRenderWindows };
 
 function htmlEscape(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -144,59 +147,33 @@ const RENDER_CACHE_VERSION = 5;
 const SOUND_CACHE_VERSION = 5;
 const EPS = 1e-6;
 
-// Split the timeline into frame-counted windows. Boundaries prefer clip boundaries, never
-// fall strictly inside a dissolve overlap, and land on the frame grid when inside a clip.
-export function planRenderWindows(clips, totalDuration, fps, { targetSec = 10 } = {}) {
-  const maxSec = targetSec * 1.5;
-  const minSec = Math.min(2, targetSec / 2);
-  const q = t => Math.round(t * fps);
-  const totalFrames = Math.max(1, q(totalDuration));
-  const forbidden = clips
-    .filter(c => c.dissolveDur > 0)
-    .map(c => [c.timelineStart, c.timelineStart + c.dissolveDur]);
-  const insideDissolve = t => forbidden.some(([a, b]) => t > a + EPS && t < b - EPS);
-
-  const clipBounds = [];
-  for (let i = 1; i < clips.length; i++) {
-    const t = clips[i].timelineStart;
-    if (!(clips[i].dissolveDur > 0) && !insideDissolve(t) && q(t) > 0 && q(t) < totalFrames) clipBounds.push(t);
+// Generate or reuse a fast preview-only H.264 proxy when output.proxy is enabled (original media untouched).
+async function ensurePreviewProxy(clip, targetWidth, targetHeight, projectDir) {
+  if (!clip?.absSrc || clip.traits?.still) return null;
+  if (clip.width <= targetWidth && clip.height <= targetHeight) return null;
+  const digest = contentDigest(clip.absSrc);
+  if (!digest) return null;
+  const proxyDir = cacheDir(projectDir, 'proxies');
+  const maxLong = Math.max(targetWidth, targetHeight);
+  const proxyFile = path.join(proxyDir, `p-${hashKey([digest, maxLong], 16)}.mp4`);
+  if (fs.existsSync(proxyFile)) return proxyFile;
+  const tmp = path.join(proxyDir, `.tmp-${process.pid}-${hashKey([Date.now(), Math.random()], 6)}.mp4`);
+  try {
+    const scaleExpr = `scale='if(gte(iw,ih),min(iw,${maxLong}),-2)':'if(gte(iw,ih),-2,min(ih,${maxLong}))':flags=fast_bilinear`;
+    await runFfmpeg([
+      '-nostdin', '-v', 'error', '-y',
+      '-i', clip.absSrc,
+      '-vf', scaleExpr,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+      '-an', '-movflags', '+faststart',
+      tmp
+    ], { step: 'ob_render_proxy', timeoutMs: 120_000 });
+    renameSafe(tmp, proxyFile);
+    return proxyFile;
+  } catch {
+    try { removeSafe(tmp); } catch {}
+    return null;
   }
-
-  const windows = [];
-  let start = 0;
-  while (q(start) < totalFrames) {
-    if (totalDuration - start <= maxSec + EPS) {
-      windows.push([start, totalDuration]);
-      break;
-    }
-    let pick = null;
-    for (const t of clipBounds) {
-      if (t >= start + minSec - EPS && t <= start + maxSec + EPS && (pick === null || t > pick)) pick = t;
-    }
-    if (pick === null) {
-      // For a single normal-speed take, anchoring to the source grid leaves the
-      // following windows reusable after a head trim. Never introduce a fractional-frame shift.
-      const c = clips[0];
-      const offset = clips.length === 1 && c.speed === 1 && !c.ramp && !c.motion &&
-        Math.abs(q(c.trimStart) - c.trimStart * fps) < EPS ? c.trimStart : 0;
-      const nextMark = (Math.floor((offset + start + EPS) / targetSec) + 1) * targetSec;
-      let f = offset ? q(nextMark - offset) : q(start + targetSec);
-      for (let guard = 0; guard < forbidden.length + 1; guard++) {
-        const hit = forbidden.find(([a, b]) => f / fps > a + EPS && f / fps < b - EPS);
-        if (!hit) break;
-        f = Math.ceil(hit[1] * fps - EPS);
-      }
-      pick = f >= totalFrames ? totalDuration : f / fps;
-    }
-    if (q(pick) <= q(start)) pick = Math.min(totalDuration, (q(start) + 1) / fps);
-    windows.push([start, pick]);
-    start = pick;
-  }
-  return windows.map(([s, e], index) => {
-    const startFrame = q(s);
-    const endFrame = index === windows.length - 1 ? totalFrames : q(e);
-    return { index, start: Number(s.toFixed(6)), end: Number(e.toFixed(6)), startFrame, endFrame, frames: endFrame - startFrame };
-  });
 }
 
 // Pieces are counted in output frames: clip i owns frames [round(start*fps), round(end*fps)), and
@@ -406,7 +383,7 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
       const c = clips[p.clip];
       const { from: srcFrom, to: srcTo } = pieceSource(p, c, fps);
       const margin = 2 * Math.max(c.map.speedAt(srcFrom), c.map.speedAt(srcTo)) / fps;
-      const vIn = addInput(c.absSrc);
+      const vIn = addInput(c.proxySrc || c.absSrc);
       // Keep a frame of margin either side; timestamps are relative to the exact sample time, so
       // fps picks the source frame nearest to each output frame.
       parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
@@ -1039,7 +1016,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     if (maxSeconds != null && totalDuration > maxSeconds) {
       warnings.push(`预计 ${totalDuration}s，超过 ${maxSeconds}s，请先用 ob_compile 审片选句或缩短时间线`);
     }
-    const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview });
+    const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview, texts });
+    if (visualReview && outSpec.platformSafeZone) {
+      const subY = subMode === 'burn_in' ? (subSpec.y ?? (subSpec.marginBottom != null ? 1 - Number(subSpec.marginBottom) / height : 0.88)) : null;
+      visualIssues.push(...reviewSafeZone(texts, outSpec.platformSafeZone, { subtitleY: subY }));
+    }
     return {
       dryRun: true,
       ...(visualReview && { visualIssues }),
@@ -1051,6 +1032,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       targetRes: `${width}x${height}`,
       fps,
       segments: windows.length,
+      renderPlan: buildRenderPlan({ windows, width, height, fps, totalDuration, preview }),
       hasBgm: Boolean(bgmSpec),
       sfxCount: sfxList.length,
       textCount: texts.length,
@@ -1086,8 +1068,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     pngOptions: { width, height, fontSize, fontName, color: subSpec.color || null, y: subSpec.y ?? null, marginBottom: subSpec.marginBottom ?? null, avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars }
   };
 
-  // Cache layout: one directory per output file; segment files are named by content hash.
-  const renderDirOf = file => cacheDir(projectDir, 'render', `${path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(file, 10)}`);
+  // Cache layout: shared content-addressed folder when OB_CACHE_DIR is set, else one directory per output file.
+  const sharedCache = Boolean(String(process.env.OB_CACHE_DIR || '').trim());
+  const renderDirOf = file => (sharedCache
+    ? cacheDir(projectDir, 'render', 'shared')
+    : cacheDir(projectDir, 'render', `${path.basename(file, path.extname(file)).replace(/[^\w.-]+/g, '_').slice(0, 40)}-${hashKey(file, 10)}`));
   const srtOptions = { avoidEdgePunctuation: subSpec.avoidEdgePunctuation !== false, maxChars };
   const writeSrt = () => {
     if (!allCues.length || subMode === 'none') return null;
@@ -1147,6 +1132,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       sfx: await withDuration(sfxList),
       texts: nleTexts,
       cues: subMode !== 'none' ? allCues : [],
+      markers: Array.isArray(tl.markers) ? tl.markers : [],
       subtitleStyle: Object.keys(subtitleStyle).length ? subtitleStyle : null,
       srtText: allCues.length && subMode !== 'none' ? formatSrt(allCues, srtOptions) : '',
       coverSrc: nleCoverAbs,
@@ -1239,11 +1225,20 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   };
   const fingerprints = new Map();
   const fp = file => {
-    if (!fingerprints.has(file)) fingerprints.set(file, fileFingerprint(file));
+    if (!fingerprints.has(file)) fingerprints.set(file, contentDigest(file) || fileFingerprint(file));
     return fingerprints.get(file);
   };
-  const segmentKey = win => hashKey({
-    v: RENDER_CACHE_VERSION, settings, encoder, preview, width, height, fps, frames: win.frames,
+  let parsedWindowRange = null;
+  if (input.windowRange !== undefined) {
+    try {
+      parsedWindowRange = parseWindowRange(input.windowRange, windows.length);
+    } catch (err) {
+      throw new NanoError('INVALID', err.message);
+    }
+  }
+  const proxyActive = Boolean(preview && outSpec.proxy);
+  const segKeys = windows.map(win => hashKey({
+    v: RENDER_CACHE_VERSION, settings, encoder, preview, ...(proxyActive ? { proxy: 1 } : {}), width, height, fps, frames: win.frames,
     look: { ...ctx.look, absLut: undefined, lut: ctx.look.absLut ? fp(ctx.look.absLut) : null },
     pieces: piecesForWindow(win, resolvedClips, fps).map(p => {
       const c = resolvedClips[p.clip];
@@ -1259,10 +1254,10 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
     texts: windowTexts(texts, win).map(t => ({ html: hashKey(textHtml(t, width, height), 16), s: Number((t.start - win.start).toFixed(4)), e: Number((t.end - win.start).toFixed(4)), a: t.animation, f: t.fade })),
     sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
-  });
+  }));
 
   const budgetMs = callBudgetMs({ finish });
-  const segFiles = windows.map(w => path.join(renderDir, `v-${segmentKey(w)}.mp4`));
+  const segFiles = segKeys.map(k => path.join(renderDir, `v-${k}.mp4`));
   let rendered = 0;
   const subtitleEngine = !subtitle.burn ? subMode
     : (hasAssFilter ? 'libass' : (locateTools().chrome ? 'chrome_png_overlay' : 'soft_srt_fallback'));
@@ -1280,9 +1275,21 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     next: 'Call ob_render again with the same arguments to continue; finished segments are reused.'
   });
 
+  const rangeFrom = parsedWindowRange ? parsedWindowRange[0] : 0;
+  const rangeTo = parsedWindowRange ? parsedWindowRange[1] : windows.length - 1;
   const missingIndices = [];
-  for (let i = 0; i < windows.length; i++) {
+  for (let i = rangeFrom; i <= rangeTo; i++) {
     if (!fs.existsSync(segFiles[i])) missingIndices.push(i);
+  }
+  if (proxyActive && missingIndices.length > 0) {
+    const proxyMemo = new Map();
+    for (const c of resolvedClips) {
+      if (!proxyMemo.has(c.absSrc)) {
+        proxyMemo.set(c.absSrc, await ensurePreviewProxy(c, width, height, projectDir));
+      }
+      const pFile = proxyMemo.get(c.absSrc);
+      if (pFile) c.proxySrc = pFile;
+    }
   }
 
   // Batch-render any uncached Chrome overlays (text layers & non-libass subtitles) in a single
@@ -1332,8 +1339,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     return { pending: false, gains, levelWarnings, audioFile };
   };
 
-  // Overlap audio loudness + mix with video segment encoding when the call budget is ample.
-  const parallelAudioPromise = (missingIndices.length > 0 && (!Number.isFinite(budgetMs) || budgetMs >= 20_000))
+  // Overlap audio loudness + mix with video segment encoding when the call budget is ample (skip in chunk worker mode).
+  const parallelAudioPromise = (!parsedWindowRange && missingIndices.length > 0 && (!Number.isFinite(budgetMs) || budgetMs >= 20_000))
     ? prepareAudio({ checkBudget: false })
     : null;
   if (parallelAudioPromise) parallelAudioPromise.catch(() => {});
@@ -1381,6 +1388,23 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     if (parallelAudioPromise) await parallelAudioPromise.catch(() => {});
     return pending('video');
   }
+  if (parsedWindowRange) {
+    return {
+      done: false,
+      pending: true,
+      ok: true,
+      outputPath: outPath,
+      phase: 'window_chunk',
+      windowRange: parsedWindowRange,
+      progress: {
+        segmentsDone: segFiles.filter(f => fs.existsSync(f)).length,
+        segmentsTotal: segFiles.length,
+        renderedThisCall: rendered
+      },
+      renderPlan: buildRenderPlan({ windows, keys: segKeys, width, height, fps, totalDuration, preview }),
+      next: 'When all windows finish, call ob_render without windowRange to stitch and verify.'
+    };
+  }
   if (subtitle.burn && subtitleEngine === 'soft_srt_fallback') {
     warnings.push('当前 FFmpeg 未编译 libass 且本机无 Chrome，字幕已回退为外挂 SRT（.srt）');
   }
@@ -1399,7 +1423,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   // Mux: concat video segments without re-encoding, add the mixed audio. The list is opened by name from
   // its own folder: FFmpeg resolves entries against the list's path and drops everything after a '#' in it.
   let compressed = false;
+  let fidelity = null;
   const tmpOut = tempOutputSibling(outPath, '.mp4');
+  let preCompressRef = null;
   try {
     const listFile = path.join(renderDir, `.concat-${process.pid}.txt`);
     writeConcatList(listFile, segFiles);
@@ -1417,18 +1443,32 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     } finally {
       try { removeSafe(listFile); } catch {}
     }
-    if (!preview && maxMB != null) compressed = await limitSize(tmpOut, audioFile, totalDuration, maxMB);
+    if (!preview && maxMB != null) {
+      const limit = Math.floor(maxMB * 1e6);
+      if (fs.statSync(tmpOut).size > limit) {
+        preCompressRef = tempOutputSibling(outPath, '.pre.mp4');
+        fs.copyFileSync(tmpOut, preCompressRef);
+      }
+      compressed = await limitSize(tmpOut, audioFile, totalDuration, maxMB);
+      if (compressed && preCompressRef && fs.existsSync(preCompressRef)) {
+        fidelity = await measureFidelity(preCompressRef, tmpOut, { vmaf: Boolean(outSpec.minVmaf) });
+      }
+    }
     commitTempOutput(tmpOut, outPath);
   } catch (err) {
     try { removeSafe(tmpOut); } catch {}
     throw err;
+  } finally {
+    if (preCompressRef) try { removeSafe(preCompressRef); } catch {}
   }
 
-  // Keep only what the current timeline uses, so the cache stays bounded per output.
-  const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
-  for (const name of fs.readdirSync(renderDir)) {
-    if (!keep.has(name)) {
-      try { removeSafe(path.join(renderDir, name)); } catch {}
+  // Keep only what the current timeline uses, so the cache stays bounded per output (never prune shared cache).
+  if (!sharedCache) {
+    const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
+    for (const name of fs.readdirSync(renderDir)) {
+      if (!keep.has(name)) {
+        try { removeSafe(path.join(renderDir, name)); } catch {}
+      }
     }
   }
 
@@ -1525,15 +1565,30 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   // The file can be intact while a take in it still waits for a look: say so, without blocking.
   qcWarnings.push(...unresolvedTakeWarnings(pieces));
+  const minSsim = outSpec.minSsim != null ? Number(outSpec.minSsim) : (compressed ? 0.9 : null);
+  const minVmaf = outSpec.minVmaf != null ? Number(outSpec.minVmaf) : null;
   const checks = deliveryChecks({
     width, height, fps: Number(outSpec.fps ?? fps), duration: totalDuration,
     maxSeconds, maxMB: preview ? null : maxMB, maxTruePeakDb,
-    lufs: Number.isFinite(tl.audio?.loudnorm) ? tl.audio.loudnorm : null
-  }, finalInfo, measured);
+    lufs: Number.isFinite(tl.audio?.loudnorm) ? tl.audio.loudnorm : null,
+    minSsim, minVmaf
+  }, finalInfo, { ...(measured || {}), ...(fidelity || {}) });
   for (const c of checks.deliveryChecks) {
     if (c.result === 'fail') qcWarnings.push(`交付未达标 ${c.name}：目标 ${c.target}，实测 ${c.actual}`);
     if (c.result === 'unmeasured') qcWarnings.push(`交付未测得 ${c.name}：目标 ${c.target}`);
   }
+  const timelineRev = input.timelinePath
+    ? revisionOf(readTextFile(resolveSafePath(input.timelinePath)))
+    : revisionOf(JSON.stringify(tl));
+  const deliveryManifest = {
+    outputDigest: contentDigest(outPath),
+    timelineRev,
+    encoder: compressed ? 'libx264' : encoder,
+    compressed: Boolean(compressed),
+    inputs: [...new Set(resolvedClips.map(c => c.absSrc))].map(f => ({ file: path.basename(f), digest: fp(f) })),
+    unresolvedMarkers: (Array.isArray(tl.markers) ? tl.markers : []).filter(m => m && !m.resolved).length,
+    ...(fidelity ? { fidelity } : {})
+  };
 
   return {
     done: true,
@@ -1551,9 +1606,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     sizeBytes: finalInfo.sizeBytes,
     encoder: compressed ? 'libx264' : encoder,
     ...(sharpness && { sharpness }),
+    ...(fidelity && { fidelity }),
     encoding: effectiveEncoding(encoder, settings, compressed),
     ...(compressed && { compressed: true }),
     ...checks,
+    manifest: deliveryManifest,
     ...(framing.length && { framing }),
     subtitleEngine,
     cueCount: allCues.length,

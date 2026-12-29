@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discoverBudgetPath, openBudget } from './budget.js';
+import { hashKey } from './cache.js';
 import { checkCompact, compactPage, compactResult, DEFAULT_BYTES, fitReply } from './compact.js';
 import { compileStoryboard } from './compile.js';
 import { callBudgetMs, inspectEnv } from './ffmpeg.js';
@@ -148,6 +149,7 @@ async function callToolInScope(name, args) {
   const backed = production && (name === 'ob_inspect' || input.timelinePath || input.shotsPath);
   // Preserve legacy full replies for environment-only metering; auto-discovered .ob-budget.json defaults to summary.
   if (backed && input.detail === undefined && (budgetSource === 'arg' || budgetSource === 'auto')) input.detail = 'summary';
+  const callHash = hashKey([name, input], 16);
   let reply;
   try {
     let candidate;
@@ -158,16 +160,21 @@ async function callToolInScope(name, args) {
     let getSummary;
     reply = await execute(name, input, fn => { getSummary = fn; });
     const reasons = budget.check(requestBytes, reply);
-    if (reasons.length) {
-      if (candidate) {
+    const failedHits = reply.ok === false ? budget.failedCount(callHash) + 1 : 0;
+    const loopGuard = failedHits >= 2
+      ? { repeatedFailures: failedHits, action: 'change_strategy', hint: '相同调用已连续失败，请改参数、降级方案或人工复核，勿原样重试' }
+      : null;
+    if (reasons.length || loopGuard) {
+      if (reasons.length && candidate) {
         reply = saveHandoff(candidate, getSummary ? getSummary() : reply);
         if (reply.handoffPath) recordProductionFromTool(name, input, reply, reply);
       }
       const budgetHint = {
         reasons,
         calls: budget.calls + 1,
-        failed: budget.failed,
-        action: reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary',
+        failed: budget.failed + (reply.ok === false ? 1 : 0),
+        action: reasons.length ? (reply.handoffPath ? 'use_handoff' : 'handoff_at_boundary') : 'change_strategy',
+        ...(loopGuard ? { loopGuard } : {}),
         ...(budgetSource === 'auto' ? { budgetPath: file } : {})
       };
       reply = { ...reply, budget: budgetHint };
@@ -179,10 +186,17 @@ async function callToolInScope(name, args) {
       }
     }
   } catch (err) {
-    budget.record(name, requestBytes, toolError(err), true);
+    const failedHits = budget.failedCount(callHash) + 1;
+    budget.record(name, requestBytes, toolError(err), true, callHash);
+    if (failedHits >= 2 && err instanceof NanoError) {
+      err.details = {
+        ...(err.details || {}),
+        loopGuard: { repeatedFailures: failedHits, action: 'change_strategy', hint: '相同调用已连续失败，请改参数、降级方案或人工复核，勿原样重试' }
+      };
+    }
     throw err;
   }
-  const budgetError = budget.record(name, requestBytes, reply, reply.ok === false);
+  const budgetError = budget.record(name, requestBytes, reply, reply.ok === false, callHash);
   if (budgetError) {
     const warning = { ...reply, budgetError };
     return input.detail === 'compact' ? fitReply(warning, input.maxBytes) : warning;

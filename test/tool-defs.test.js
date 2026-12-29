@@ -140,6 +140,9 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   for (const detail of ['full', 'summary', 'compact']) await call('ob_inspect', { inputs: [{ shotsPath: boardPath }], transcribe: 'false', detail });
   const cut = await call('ob_render', { timelinePath: file('rough.json'), ops: [{ op: 'from_shots', shotsPath: 'board.json', partial: true }] });
   assert.equal(cut.fromShots.clips, 1);
+  await call('ob_render', { timelinePath: file('rough.json'), ops: [{ op: 'merge', fragments: [{ clips: [{ id: 's1', note: 'merged' }] }] }] });
+  const otioOut = await call('ob_render', { timelinePath: file('rough.json'), draftOnly: true });
+  await call('ob_render', { timelinePath: file('from-nle.json'), ops: [{ op: 'from_nle', nlePath: otioOut.nlePath }] });
 
   await call('ob_frame', { mode: 'tail', src: clip, out: file('tail.png') });
   await call('ob_frame', { mode: 'times', src: clip, times: [0, 1], out: file('t.png') });

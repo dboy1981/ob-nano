@@ -7,21 +7,73 @@ import { throwIfCancelled } from './cancel.js';
 import { atomicWriteFile, resolveSafePath } from './security.js';
 
 export const CACHE_DIR_NAME = '.ob-cache';
+const FULL_HASH_MAX_BYTES = 4 * 1024 * 1024;
+const SAMPLE_CHUNK_BYTES = 64 * 1024;
+
+// Optional shared content-addressed cache root via OB_CACHE_DIR (for cross-worker/container reuse).
+export function cacheRoot(baseDir, env = process.env) {
+  const shared = String(env?.OB_CACHE_DIR || '').trim();
+  if (shared) return resolveSafePath(shared);
+  return resolveSafePath(path.join(baseDir, CACHE_DIR_NAME));
+}
 
 export function cacheDir(baseDir, ...parts) {
-  const dir = resolveSafePath(path.join(baseDir, CACHE_DIR_NAME, ...parts));
+  const dir = resolveSafePath(path.join(cacheRoot(baseDir), ...parts));
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-// Cheap metadata for large footage. Small assets can change without changing size or mtime.
-export function fileFingerprint(absPath) {
-  const st = fs.statSync(absPath);
-  const id = path.resolve(absPath);
-  if (st.isFile() && st.size <= 4 * 1024 * 1024) {
-    return `${id}|${crypto.createHash('sha256').update(fs.readFileSync(absPath)).digest('hex')}`;
+// Deterministic content digest independent of mtime/ctime and absolute path.
+// Small files (<= 4 MiB) are fully SHA-256 hashed; larger files hash size + 5 fixed 64 KiB windows.
+export function contentDigest(absPath) {
+  const fd = fs.openSync(absPath, 'r');
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    const size = st.size;
+    const hash = crypto.createHash('sha256');
+    if (size <= FULL_HASH_MAX_BYTES) {
+      const buf = Buffer.allocUnsafe(size);
+      let offset = 0;
+      while (offset < size) {
+        const n = fs.readSync(fd, buf, offset, size - offset, offset);
+        if (n <= 0) break;
+        offset += n;
+      }
+      hash.update(buf.subarray(0, offset));
+      return `full:${size}:${hash.digest('hex').slice(0, 32)}`;
+    }
+    hash.update(`sampled:${size}:`);
+    const maxStart = size - SAMPLE_CHUNK_BYTES;
+    const offsets = [
+      0,
+      Math.min(maxStart, Math.floor(size / 4)),
+      Math.min(maxStart, Math.floor(maxStart / 2)),
+      Math.min(maxStart, Math.floor((size * 3) / 4)),
+      maxStart
+    ];
+    const buf = Buffer.allocUnsafe(SAMPLE_CHUNK_BYTES);
+    for (const pos of offsets) {
+      let read = 0;
+      while (read < SAMPLE_CHUNK_BYTES) {
+        const n = fs.readSync(fd, buf, read, SAMPLE_CHUNK_BYTES - read, pos + read);
+        if (n <= 0) break;
+        read += n;
+      }
+      hash.update(String(pos)).update(':').update(buf.subarray(0, read));
+    }
+    return `sampled:${size}:${hash.digest('hex').slice(0, 32)}`;
+  } finally {
+    fs.closeSync(fd);
   }
-  return `${id}|${st.size}|${st.mtimeMs}|${st.ctimeMs}`;
+}
+
+// Content-based local file fingerprint (immune to mtime/ctime drift across copies and workers).
+export function fileFingerprint(absPath) {
+  const id = path.resolve(absPath);
+  const st = fs.statSync(id);
+  if (st.isFile()) return `${id}|${contentDigest(id)}`;
+  return `${id}|dir|${st.size}`;
 }
 
 export function hashKey(value, length = 20) {

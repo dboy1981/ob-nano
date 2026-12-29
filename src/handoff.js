@@ -1,7 +1,7 @@
 // Explicit, immutable stage handoffs. No conversation access, executable instructions or job queue.
 import fs from 'node:fs';
 import path from 'node:path';
-import { hashKey } from './cache.js';
+import { contentDigest, hashKey } from './cache.js';
 import { readSnapshot, saveSnapshot } from './reports.js';
 import { detectSecrets, need, readTextFile, resolveSafePath } from './security.js';
 import { revisionOf } from './timeline-edit.js';
@@ -9,12 +9,30 @@ import { revisionOf } from './timeline-edit.js';
 const MAX_JSON = 32 * 1024 * 1024;
 const MAX_REPLY = 8192;
 const STAGES = new Set(['storyboard', 'inspection', 'review', 'edit', 'plan', 'preview', 'render']);
+const FILE_KEYS = ['shotsPath', 'castPath', 'scenesPath', 'timelinePath'];
+const SUMMARY_PATH_KEYS = ['reportPath', 'contactSheet', 'outputPath', 'srtPath', 'nlePath'];
+
+function toRelPosix(base, target) {
+  if (!base || !target) return null;
+  const rel = path.relative(path.resolve(base), path.resolve(target));
+  if (!rel) return '.';
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
+}
+
+function fromRelPosix(base, rel) {
+  if (typeof rel !== 'string' || !rel) return null;
+  if (rel === '.') return resolveSafePath(base);
+  const parts = rel.split('/');
+  need(parts.every(p => p && p !== '.' && p !== '..' && !p.includes('\\')), '无效的交接相对路径');
+  return resolveSafePath(path.join(base, ...parts));
+}
 
 function stamp(file, cwd) {
   const location = resolveSafePath(file, { cwd, mustExist: true });
   const stat = fs.statSync(location);
   need(stat.isFile(), '交接素材须为普通文件');
-  return [stat.size, stat.mtimeMs];
+  return contentDigest(location);
 }
 
 function version(files) {
@@ -75,13 +93,13 @@ export function prepareHandoff(tool, args) {
 function outputStamp(entry) {
   const location = resolveSafePath(entry, { mustExist: true });
   const stat = fs.statSync(location);
-  if (stat.isFile()) return [stat.size, stat.mtimeMs];
+  if (stat.isFile()) return contentDigest(location);
   need(stat.isDirectory(), '交接产物须为普通文件或目录');
   const names = fs.readdirSync(location).sort();
   return names.map(name => {
     const p = path.join(location, name);
     const st = fs.statSync(p);
-    return st.isFile() ? [name, st.size, st.mtimeMs] : [name, 'dir'];
+    return st.isFile() ? [name, contentDigest(p)] : [name, 'dir'];
   });
 }
 
@@ -95,6 +113,48 @@ function outputStamps(summary) {
   return outputs.filter(Boolean).map(file => outputStamp(file));
 }
 
+function collectRelPaths(base, files, summary) {
+  const relFiles = {};
+  for (const key of FILE_KEYS) {
+    const rel = toRelPosix(base, files[key]);
+    if (rel) relFiles[key] = rel;
+  }
+  if (Array.isArray(files.media)) {
+    const relMedia = files.media.map(file => toRelPosix(base, file));
+    if (relMedia.some(Boolean)) relFiles.media = relMedia;
+  }
+  const relSummary = {};
+  for (const key of SUMMARY_PATH_KEYS) {
+    if (typeof summary[key] !== 'string') continue;
+    const rel = toRelPosix(base, summary[key]);
+    if (rel) relSummary[key] = rel;
+  }
+  return {
+    ...(Object.keys(relFiles).length ? { relFiles } : {}),
+    ...(Object.keys(relSummary).length ? { relSummary } : {})
+  };
+}
+
+function resolveRelocated(handoffBase, files, summary, relFiles, relSummary) {
+  const resolvedFiles = {};
+  for (const key of FILE_KEYS) {
+    if (!files[key]) continue;
+    resolvedFiles[key] = relFiles?.[key] ? fromRelPosix(handoffBase, relFiles[key]) : files[key];
+  }
+  if (Array.isArray(files.media)) {
+    resolvedFiles.media = files.media.map((file, i) => (
+      relFiles?.media?.[i] ? fromRelPosix(handoffBase, relFiles.media[i]) : file
+    ));
+  }
+  const resolvedSummary = { ...summary };
+  for (const key of SUMMARY_PATH_KEYS) {
+    if (typeof resolvedSummary[key] === 'string' && relSummary?.[key]) {
+      resolvedSummary[key] = fromRelPosix(handoffBase, relSummary[key]);
+    }
+  }
+  return { files: resolvedFiles, summary: resolvedSummary };
+}
+
 export function saveHandoff(snapshot, summary) {
   if (summary.reportError) return { ...summary, handoffError: summary.reportError };
   try {
@@ -104,11 +164,17 @@ export function saveHandoff(snapshot, summary) {
     if (stage === 'edit' ? versions.timelinePath !== summary.rev : hashKey(versions) !== hashKey(snapshot.versions)) {
       return { ...summary, handoffError: 'INPUT_CHANGED' };
     }
-    const data = { ...snapshot, versions, summary, outputs: outputStamps(summary) };
+    const base = path.dirname(files.timelinePath || files.shotsPath || files.media[0]);
+    const data = {
+      ...snapshot,
+      versions,
+      summary,
+      outputs: outputStamps(summary),
+      ...collectRelPaths(base, files, summary)
+    };
     const text = JSON.stringify(data);
     if (detectSecrets(text)) return { ...summary, handoffError: 'SECRET_BLOCKED' };
     if (Buffer.byteLength(text) >= 65536) return { ...summary, handoffError: 'HANDOFF_TOO_LARGE' };
-    const base = path.dirname(files.timelinePath || files.shotsPath || files.media[0]);
     return { ...summary, handoffPath: saveSnapshot(base, 'handoff', data) };
   } catch {
     // A committed edit must never become a retryable tool failure for lack of a cache.
@@ -133,10 +199,13 @@ function nextStep(stage, summary) {
 }
 
 export function readHandoff(handoffPath) {
-  const data = readSnapshot(handoffPath, true);
+  const safeHandoff = resolveSafePath(handoffPath, { mustExist: true });
+  const data = readSnapshot(safeHandoff, true);
   need(data?.format === 1 && STAGES.has(data.stage) && !detectSecrets(JSON.stringify(data)), '无效的交接文件');
-  const { stage, files, summary, brief, versions } = data;
-  need(files && versions && summary && typeof brief === 'string' && brief.length <= 480, '交接信息不完整');
+  const { stage, brief, versions } = data;
+  need(data.files && versions && data.summary && typeof brief === 'string' && brief.length <= 480, '交接信息不完整');
+  const handoffBase = path.dirname(path.dirname(path.dirname(safeHandoff)));
+  const { files, summary } = resolveRelocated(handoffBase, data.files, data.summary, data.relFiles, data.relSummary);
   const changes = [];
   try {
     const now = version(files);
@@ -151,7 +220,7 @@ export function readHandoff(handoffPath) {
   // The reply is a read-only hint. Never replay an edit, even if the revision still matches.
   const { media } = files;
   const paths = {};
-  for (const key of ['shotsPath', 'castPath', 'scenesPath', 'timelinePath']) {
+  for (const key of FILE_KEYS) {
     if (files[key]) paths[key] = resolveSafePath(files[key]);
   }
   const reply = { stage, brief, ...paths, ...(media && { inputCount: media.length }),

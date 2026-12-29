@@ -14,6 +14,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ...['photo-core', 'product-camera', 'sound-design', 'sharpness'].map(name => ['./' + name, 'src/' + name + '.js']),
     ['./audio-edit', 'src/audio-edit.js'],
     ['./jianying-draft', 'src/jianying-draft.js'],
+    ['./nle-import', 'src/nle-import.js'],
     ['./music-video', 'src/music-video.js'],
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
@@ -23,6 +24,9 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./framing', 'src/framing.js'],
     ['./delivery', 'src/delivery.js'],
     ['./stillness', 'src/stillness.js'],
+    ['./rational-time', 'src/rational-time.js'],
+    ['./render-plan', 'src/render-plan.js'],
+    ['./timeline-merge', 'src/timeline-merge.js'],
     ['./pptx', 'src/pptx.js']
   ];
   for (const [key, relPath] of pureExports) {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { defaultSystemWikiDir, runWiki } from '../src/wiki.js';
+import { defaultSystemWikiDir, listPreferenceSummaries, runWiki } from '../src/wiki.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin/ob-nano.js');
@@ -208,4 +208,74 @@ test('ob_wiki: 密钥防泄密拦截、路径穿越防御与 CLI 直接调用', 
   const parsed = JSON.parse(out);
   assert.equal(parsed.scope, 'user');
   assert.equal(parsed.key, 'skills/hook-rule');
+});
+
+test('ob_wiki: 临时笔记 expires 过期隔离、重复标题 lint 巡检与清除过期时间', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-wiki-exp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { OB_WIKI_DIR: dir };
+  const beforeExpiry = Date.parse('2026-05-01T12:00:00Z');
+  const afterExpiry = Date.parse('2026-06-15T12:00:00Z');
+
+  assert.throws(() => runWiki({
+    action: 'write',
+    category: 'skills',
+    slug: 'bad-date',
+    expires: '2026-02-30',
+    body: 'invalid calendar date'
+  }, { env }), err => err.code === 'INVALID');
+
+  const w = runWiki({
+    action: 'write',
+    category: 'preferences',
+    slug: 'temp-workaround',
+    title: '临时绕行',
+    expires: '2026-06-01',
+    body: '模型当前版本尾帧偏暗，临时多留 0.3 秒。'
+  }, { env, nowMs: beforeExpiry });
+  assert.equal(w.expires, '2026-06-01');
+
+  // Before expiry: visible in search and preference summaries
+  assert.equal(runWiki({ action: 'search', scope: 'user', query: '尾帧偏暗' }, { env, nowMs: beforeExpiry }).totalMatches, 1);
+  assert.equal(listPreferenceSummaries(dir, { nowMs: beforeExpiry }).length, 1);
+
+  // After expiry: hidden from default search and preference summaries, visible with includeExpired / read / lint
+  const hidden = runWiki({ action: 'search', scope: 'user', query: '尾帧偏暗' }, { env, nowMs: afterExpiry });
+  assert.equal(hidden.totalMatches, 0);
+  assert.equal(hidden.skippedExpired, 1);
+  assert.equal(listPreferenceSummaries(dir, { nowMs: afterExpiry }).length, 0);
+
+  const shown = runWiki({ action: 'search', scope: 'user', query: '尾帧偏暗', includeExpired: true }, { env, nowMs: afterExpiry });
+  assert.equal(shown.totalMatches, 1);
+  assert.equal(shown.results[0].expired, true);
+
+  const readExp = runWiki({ action: 'read', scope: 'user', key: 'preferences/temp-workaround' }, { env, nowMs: afterExpiry });
+  assert.equal(readExp.expired, true);
+
+  // Duplicate title in same category detected by lint
+  runWiki({
+    action: 'write',
+    category: 'preferences',
+    slug: 'temp-workaround-2',
+    title: '临时绕行',
+    body: '另一份同名偏好。'
+  }, { env, nowMs: afterExpiry });
+
+  const lint = runWiki({ action: 'lint', scope: 'user' }, { env, nowMs: afterExpiry });
+  assert.equal(lint.expired.length, 1);
+  assert.equal(lint.expired[0].key, 'preferences/temp-workaround');
+  assert.equal(lint.duplicateTitles.length, 1);
+  assert.deepEqual(lint.duplicateTitles[0].keys.sort(), ['preferences/temp-workaround', 'preferences/temp-workaround-2']);
+
+  // Clearing expires makes the note active again
+  const cleared = runWiki({
+    action: 'write',
+    category: 'preferences',
+    slug: 'temp-workaround',
+    mode: 'append',
+    expires: '',
+    body: '已升级为长期规则。'
+  }, { env, nowMs: afterExpiry });
+  assert.equal(cleared.expires, undefined);
+  assert.equal(runWiki({ action: 'search', scope: 'user', query: '尾帧偏暗' }, { env, nowMs: afterExpiry }).totalMatches, 1);
 });

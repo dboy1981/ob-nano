@@ -21,6 +21,7 @@
     "./audio-edit": "./src/audio-edit.js",
     "./wiki": "./src/wiki.js",
     "./nle-export": "./src/nle-export.js",
+    "./nle-import": "./src/nle-import.js",
     "./jianying-draft": "./src/jianying-draft.js",
     "./music-video": "./src/music-video.js",
     "./identity-core": "./src/identity-core.js",
@@ -36,6 +37,9 @@
     "./delivery": "./src/delivery.js",
     "./visual-review": "./src/visual-review.js",
     "./stillness": "./src/stillness.js",
+    "./rational-time": "./src/rational-time.js",
+    "./render-plan": "./src/render-plan.js",
+    "./timeline-merge": "./src/timeline-merge.js",
     "./html-motion": "./src/html-motion.js",
     "./pptx": "./src/pptx.js"
   },
