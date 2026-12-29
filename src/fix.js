@@ -7,7 +7,10 @@ import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, w
 import { buildCropBarsFilter } from './black-bars.js';
 import { findBlackBars, findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
+import { filterRedactionsInRange, normalizeRedactions, redactionGraph, summarizeRedactions } from './redact.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+
+const IMAGE_OUT_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 function buildAtempoChain(speed) {
   const filters = [];
@@ -63,13 +66,19 @@ export async function fixClip(input = {}) {
     need(typeof input.cropBars === 'boolean', 'cropBars 须为布尔值');
     if (input.cropBars) need(!audioEncoder(out) && !input.splice && !input.lipSync, 'cropBars 仅限单段视频');
   }
+  let redactions = [];
+  if (input.redactions != null) {
+    try { redactions = normalizeRedactions(input.redactions, 'redactions'); }
+    catch (err) { throw new NanoError('INVALID', err.message); }
+    if (redactions.length) need(!audioEncoder(out) && !input.splice && !input.lipSync, 'redactions 仅限单段视频或图片');
+  }
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
   const appliedOps = [];
   const range = input.dubRange;
   if (range !== undefined) {
     need(input.lipSync === true && input.dub && !input.splice && !input.trim && !input.cuts && !input.speed &&
-      !input.dubFit && !input.autoTrim && !input.audioShift && !input.zoomEnd && !input.colorRef && !input.cropBars,
+      !input.dubFit && !input.autoTrim && !input.audioShift && !input.zoomEnd && !input.colorRef && !input.cropBars && !redactions.length,
       'dubRange 仅用于 lipSync=true + dub，不能同时应用其他修复');
     need(Array.isArray(range) && range.length === 2 && range.every(Number.isFinite) &&
       range[0] >= 0 && range[1] - range[0] >= 0.5 && range[1] - range[0] <= 30, 'dubRange 须为歌曲中的 [起点秒, 终点秒]，长度 0.5–30 秒');
@@ -160,6 +169,40 @@ export async function fixClip(input = {}) {
   assertDistinctOutput(out, [src, dubPath]);
   const info = await probeMedia(src);
   need(info.video, '输入文件缺少视频轨');
+  const outExt = path.extname(out).toLowerCase();
+  if (IMAGE_OUT_EXTS.has(outExt)) {
+    need(redactions.length > 0, '图片输出仅支持 redactions 局部遮挡');
+    need(!dubPath && !input.trim && !input.cuts && !input.autoTrim && input.speed == null &&
+      input.zoomEnd == null && !input.colorRef && !input.cropBars && !input.detailFilter &&
+      input.audioShift == null && !input.lipSync, '图片输出仅支持 redactions，不能同时使用视频/音频修复参数');
+    const tmp = tempOutputSibling(out, outExt);
+    try {
+      const graph = redactionGraph(redactions, {
+        inLabel: '0:v',
+        outLabel: 'vout',
+        width: info.video.width,
+        height: info.video.height,
+        tag: 'rdimg',
+        ignoreTime: true
+      });
+      await runFfmpeg([
+        '-nostdin', '-v', 'error', '-y', '-i', src,
+        '-filter_complex', graph, '-map', '[vout]',
+        '-frames:v', '1', tmp
+      ], { step: 'ob_fix_image_redact', timeoutMs: 45_000 });
+      commitTempOutput(tmp, out);
+      const outInfo = await probeMedia(out);
+      return {
+        out,
+        duration: 0,
+        appliedOps: [summarizeRedactions(redactions)],
+        verified: Boolean(outInfo.video)
+      };
+    } catch (err) {
+      try { removeSafe(tmp); } catch {}
+      throw err;
+    }
+  }
   const dur = info.video.duration ?? info.duration ?? 0;
 
   // Optional external pixel-level lip-sync bridge (configured via OB_NANO_LIPSYNC_CMD / ~/.ob-nano/lipsync/run.py).
@@ -285,6 +328,7 @@ export async function fixClip(input = {}) {
       ? invertCutsToSegments(baseEnd - baseStart, input.cuts.map(([a, b]) => [a - baseStart, b - baseStart])).map(([a, b]) => [a + baseStart, b + baseStart])
       : [[baseStart, baseEnd]];
     if (hasCuts) appliedOps.push(`cuts(${input.cuts.length})`);
+    if (redactions.length) appliedOps.push(summarizeRedactions(redactions));
 
     const vChain = [];
     if (cropBarsFilter) vChain.push(cropBarsFilter);
@@ -318,7 +362,20 @@ export async function fixClip(input = {}) {
     const useOriginalAudio = Boolean(info.audio && !dubPath);
     for (let i = 0; i < keepSegments.length; i++) {
       const [s, e] = keepSegments[i];
-      filterParts.push(`[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+      const segRedactions = filterRedactionsInRange(redactions, s, e);
+      if (segRedactions.length) {
+        filterParts.push(`[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)}[vr${i}]`);
+        filterParts.push(redactionGraph(segRedactions, {
+          inLabel: `vr${i}`,
+          outLabel: `vrd${i}`,
+          width: info.video.width,
+          height: info.video.height,
+          tag: `rd${i}`
+        }));
+        filterParts.push(`[vrd${i}]setpts=PTS-STARTPTS[v${i}]`);
+      } else {
+        filterParts.push(`[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+      }
       if (useOriginalAudio) {
         // Sound may start later than the picture or have a hole: silence keeps its place.
         filterParts.push(`[0:a]atrim=start=${s.toFixed(3)}:end=${e.toFixed(3)},asetpts=PTS-${s.toFixed(3)}/TB,aresample=async=1:first_pts=0[a${i}]`);

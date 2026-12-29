@@ -17,11 +17,12 @@ import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { findDubs, findTakes, loadShots } from './takes.js';
 import { importNleData } from './nle-import.js';
 import { mergeTimelineFragments } from './timeline-merge.js';
+import { normalizeRedactions } from './redact.js';
 import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'redactions', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'focus', 'motion', 'look']);
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
@@ -60,7 +61,14 @@ async function normalizeClip(clip, sourceInfo, outputPath) {
   if (audioOnly) {
     need(info.hasAudio, `素材没有音轨：${clip.src}`);
     need(!clip.ramp && (!clip.transitionIn || clip.transitionIn.type === 'cut'), '纯音频不支持曲线变速或视频转场');
-  } else need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+    need(!clip.redactions?.length, '纯音频不支持局部打码');
+  } else {
+    need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+    if (clip.redactions != null) {
+      try { normalizeRedactions(clip.redactions, 'clip.redactions'); }
+      catch (err) { throw new NanoError('INVALID', err.message); }
+    }
+  }
   const duration = audioOnly ? info.audioDuration : info.duration;
   const a = Array.isArray(clip.trim) ? Math.max(0, Number(clip.trim[0]) || 0) : 0;
   const b = Array.isArray(clip.trim) && clip.trim[1] != null ? Math.min(duration, Number(clip.trim[1])) : duration;

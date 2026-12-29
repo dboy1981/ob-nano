@@ -7,9 +7,35 @@ export { alignDialogueToRanges, splitDialogueClauses } from './subtitle-align.js
 const NO_LINE_START = new Set([...'，。！？；：、）》」』】”’〉〕…—,.!?;:)]}']);
 const NO_LINE_END = new Set([...'（《「『【“‘〈〔([{']);
 const BREAK_AFTER = new Set([...'。！？；，、：…—.!?;,:']);
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const CJK_SUFFIX = new Set([...'者率流器员们度性化式型版']);
+const NUM_UNIT = new Set([...'秒分时天年月日帧倍次个条段张页行字元块万亿千百%％']);
+const ZH_SEGMENTER = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'word' }) : null;
 const isAsciiWord = ch => ch != null && /[A-Za-z0-9]/.test(ch);
 const isSpace = ch => ch != null && /\s/.test(ch);
 const visibleCount = arr => arr.filter(ch => !NO_LINE_START.has(ch) && !NO_LINE_END.has(ch) && !isSpace(ch)).length;
+
+// Deterministic zero-dependency word spans via V8's built-in Intl.Segmenter so CJK phrases and
+// number+unit pairs (e.g. "开发者", "工作流", "120帧") are not split mid-word when wrapping.
+function wordSpansOf(text) {
+  if (!ZH_SEGMENTER) return null;
+  const tokens = [];
+  let pos = 0;
+  for (const { segment, isWordLike } of ZH_SEGMENTER.segment(text)) {
+    const len = [...segment].length;
+    const prev = tokens.at(-1);
+    const attachSuffix = prev && prev.isWordLike && len === 1 && CJK_SUFFIX.has(segment) && CJK_CHAR.test(prev.text);
+    const attachUnit = prev && len === 1 && NUM_UNIT.has(segment) && /^\d+(?:\.\d+)?$/.test(prev.text);
+    if (attachSuffix || attachUnit) {
+      prev.end += len;
+      prev.text += segment;
+    } else {
+      tokens.push({ start: pos, end: pos + len, text: segment, isWordLike });
+    }
+    pos += len;
+  }
+  return tokens.filter(t => t.isWordLike && t.end - t.start >= 2).map(t => [t.start, t.end]);
+}
 
 function fitsOneLine(chars, start, limit) {
   const rem = chars.length - start;
@@ -17,7 +43,7 @@ function fitsOneLine(chars, start, limit) {
   return rem <= limit + 2 && chars.slice(start + limit).every(ch => NO_LINE_START.has(ch));
 }
 
-function adjustCut(chars, start, cut, limit) {
+function adjustCut(chars, start, cut, limit, wordSpans = null) {
   let end = Math.max(start + 1, Math.min(chars.length, cut));
   // Keep ASCII words / numbers intact when a boundary lies nearby.
   if (end < chars.length && isAsciiWord(chars[end - 1]) && isAsciiWord(chars[end])) {
@@ -33,6 +59,22 @@ function adjustCut(chars, start, cut, limit) {
       end = right;
     } else if (canLeft) {
       end = left;
+    }
+  }
+  // Keep segmented CJK words and number+unit pairs intact when a clean boundary fits the line.
+  if (wordSpans?.length && end < chars.length) {
+    const span = wordSpans.find(([ws, we]) => ws < end && end < we);
+    if (span) {
+      const [ws, we] = span;
+      const canLeft = ws > start && ws - start >= 2 && visibleCount(chars.slice(ws)) >= 2;
+      const canRight = we - start <= limit && (we === chars.length || visibleCount(chars.slice(we)) >= 2);
+      if (canLeft && canRight) {
+        end = (end - ws) <= (we - end) ? ws : we;
+      } else if (canRight) {
+        end = we;
+      } else if (canLeft) {
+        end = ws;
+      }
     }
   }
   // Avoid orphan leading punctuation on next line (allow up to +2 hanging punctuation).
@@ -88,6 +130,7 @@ export function wrapAvoidEdgePunctuation(text, maxChars = 16) {
   const limit = Math.max(2, Math.floor(Number(maxChars) || 16));
   const chars = [...raw];
   if (fitsOneLine(chars, 0, limit)) return chars.join('');
+  const wordSpans = wordSpansOf(raw);
 
   const lines = [];
   let i = 0;
@@ -102,7 +145,7 @@ export function wrapAvoidEdgePunctuation(text, maxChars = 16) {
     const remLines = Math.max(2, Math.ceil(rem / limit));
     const ideal = Math.ceil(rem / remLines);
     const natural = pickNaturalCut(chars, i, ideal, limit, remLines);
-    const end = adjustCut(chars, i, natural ?? (i + ideal), limit);
+    const end = adjustCut(chars, i, natural ?? (i + ideal), limit, wordSpans);
     const line = chars.slice(i, end).join('').trimEnd();
     if (line) lines.push(line);
     i = end;

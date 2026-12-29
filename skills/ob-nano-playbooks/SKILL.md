@@ -14,12 +14,15 @@ Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano
 
 ## 1. Talking head (口播精剪)
 
+0. Before shooting tutorials or screen demos, record the screen operation and the talking-head voice separately (use a teleprompter script for speech and reuse existing screenshots/diagrams) so the edit stays clean.
 1. `ob_inspect` the takes (with whisper.cpp this caches transcripts and sentence `segments`).
 2. Draft `timeline.json` with one clip per take, `audio.voiceEnhance: true`, and `subtitles: {mode:"burn_in"}` if the user wants captions.
 3. `ob_compile({timelinePath})` lists long pauses, fillers, stutters, restarted sentences and cuts inside words. Summarise these for the user, then apply `suggestedOps`.
 4. For a time limit set `output.maxSeconds`. After any cleanup edits, review again, select numbered `script` lines within the brief and pass `expect:rev` with `ops:[{op:"keep_sentences",ids:[1,3],scriptRev}]`. Check the duration again.
-5. For visual storytelling (口播画面), read `ob-nano://skills/ob-nano-visual-director` after the speech cut. Place evidence on the words it explains and keep reactions on camera. For cleanup alone preserve the framing. Cover a distracting jump with a relevant cutaway or a motivated change of scale. Never pair `focus:"auto"` with `motion`.
-6. When a name matters, put a short `lower_third` in free space on first appearance. Review a muted preview for clarity and again with sound for lip sync and timing. Check the final framing.
+5. **Draft-script subtitle repair (原稿纠错与断句):** When the user provides a written draft, compare it against `ob_compile`'s `script` to fix ASR misrecognitions (especially English/technical terms and homophones) while keeping intentional ad-libs as spoken. Write the corrected text into each clip's `dialogue` (or `subtitles.cues` with `subtitles.sync:true`); OB-Nano aligns each phrase back to the recorded voice and wraps lines on word boundaries (insert explicit `\n` only where you want a custom semantic break).
+6. **Screen-recording privacy redaction (录屏/截图打码):** For tutorials or demos, inspect sampled frames (`ob_frame` `mode:"times"` / `mode:"scenes"`) for URLs, QR codes, tokens, or account IDs that can leak secrets or trigger platform throttling. Mask them with `redactions` on the clip in `timeline.json` or bake a safe copy via `ob_fix` (supports `.mp4` and `.png/.jpg/.webp` screenshots; prefer `mode:"solid"` over light `blur` for passwords/URLs), then re-check the masked frame with `ob_frame`.
+7. For visual storytelling (口播画面), read `ob-nano://skills/ob-nano-visual-director` after the speech cut. Place evidence on the words it explains and keep reactions on camera. For cleanup alone preserve the framing. Cover a distracting jump with a relevant cutaway or a motivated change of scale. Never pair `focus:"auto"` with `motion`.
+8. When a name matters, put a short `lower_third` in free space on first appearance. Review a muted preview for clarity and again with sound for lip sync and timing. Check the final framing.
 
 ## 2. Beat-synced montage (卡点混剪)
 

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { cacheDir, fileFingerprint, writeJsonCache } from '../src/cache.js';
 import { runFfmpeg } from '../src/ffmpeg.js';
 import { alignLine, lineLimit, settleWords, speechUnits, splitDialogueClauses, strayCues, syncCues } from '../src/subtitle-align.js';
-import { parseSrt } from '../src/subtitles.js';
+import { parseSrt, wrapAvoidEdgePunctuation } from '../src/subtitles.js';
 
 const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ob-nano.js');
 // One timed word per character, punctuation on the character before it, as the transcript has them.
@@ -140,4 +140,30 @@ test('标准 MCP stdio：译文 SRT 时间不准会提醒并给出一键修正�
   near(synced.cues.map(c => c.end), [2, 5, 9]);
   assert.deepEqual(synced.reply.cueSync, { total: 3, moved: 3 });
   assert.doesNotMatch(render({ clips, subtitles: { ...subtitles, sync: false } }).reply.qcWarnings.join('\n'), /对不上/);
+});
+
+test('中文分词换行与中英混排原稿纠错对齐：不劈词且保留原声时间', () => {
+  const devWrapped = wrapAvoidEdgePunctuation('你需要注册一个开发者账号才能继续操作', 16).split('\n');
+  assert.equal(devWrapped.length, 2, JSON.stringify(devWrapped));
+  assert.ok(devWrapped.some(line => line.includes('开发者')), `开发者不应被劈开: ${JSON.stringify(devWrapped)}`);
+
+  const numUnitWrapped = wrapAvoidEdgePunctuation('支持4K分辨率和120帧每秒的高清输出', 16).split('\n');
+  assert.equal(numUnitWrapped.length, 2, JSON.stringify(numUnitWrapped));
+  assert.ok(numUnitWrapped.some(line => line.includes('120帧')), `数字与单位不应被劈开: ${JSON.stringify(numUnitWrapped)}`);
+  assert.ok(numUnitWrapped.some(line => line.includes('分辨率')), `分辨率不应被劈开: ${JSON.stringify(numUnitWrapped)}`);
+
+  // Explicit manual semantic break is preserved as-is.
+  assert.equal(wrapAvoidEdgePunctuation('你需要注册一个\n开发者账号才能继续操作', 16), '你需要注册一个\n开发者账号才能继续操作');
+
+  // Corrected mixed Chinese/English script aligns to Whisper words even when English terms were misheard as Chinese homophones.
+  const heard = [
+    ...say('我们用克劳德扣调用', 0.6, 2.2),
+    { w: 'M', s: 2.2, e: 2.35 }, { w: 'C', s: 2.35, e: 2.5 }, { w: 'P', s: 2.5, e: 2.65 },
+    ...say('协议，', 2.65, 3.1),
+    ...say('然后打开终端测试。', 3.8, 5.2)
+  ];
+  const corrected = alignLine('我们用 Claude Code 调用 MCP 协议，然后打开终端测试。', { words: heard, start: 0, end: 6 });
+  assert.deepEqual(corrected.map(c => c.text), ['我们用 Claude Code 调用 MCP 协议，', '然后打开终端测试。']);
+  near(starts(corrected), [0.6, 3.8], 0.15);
+  near(corrected.map(c => c.end), [3.1, 5.2], 0.15);
 });

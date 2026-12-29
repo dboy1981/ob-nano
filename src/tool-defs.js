@@ -242,9 +242,10 @@ export const TOOLS = Object.freeze([
       properties: {
         projectDir, budgetPath,
         src: str('Clip to repair; required unless splice is used'),
-        out: str('New .mp4 or audio-only .mp3/.wav/.flac/.m4a/.aac file, distinct from sources'),
+        out: str('New .mp4, audio-only .mp3/.wav/.flac/.m4a/.aac, or image (.png/.jpg/.webp with redactions), distinct from sources'),
         audio: obj('Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds'),
         detailFilter: obj('Video: sharpen, denoise (0–1)'),
+        redactions: list('Mask rects [{rect:[x,y,w,h] 0-1, start?, end?, mode:solid|mosaic|blur, color?, strength?}] in source coords/s', 'object'),
         cropBars: bool('Remove letterbox/pillarbox black bars and refill frame'),
         autoTrim: bool('Cut a frozen or black head and tail without cutting speech'),
         trim: list('Keep only [start, end]', 'number'),
