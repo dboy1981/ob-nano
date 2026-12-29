@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, synthTag, writeConcatList } from './ffmpeg.js';
 import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
+import { resolveRecipeParams, validateMotionRecipe } from './motion-recipe.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { LAST_BREATH, measureDub } from './sound.js';
@@ -667,17 +668,37 @@ export async function synthesizeLocal(input = {}) {
       throw new NanoError('TOOL_MISSING', 'html 模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
     }
     // A page file is opened where it is, so the images and scripts beside it load by relative path.
-    const htmlFile = !input.html && input.htmlPath ? resolveSafePath(input.htmlPath, { mustExist: true }) : null;
+    // htmlPath may also point to a portable recipe.json manifest whose entry resolves relative to itself.
+    let rawPath = !input.html && input.htmlPath ? resolveSafePath(input.htmlPath, { mustExist: true }) : null;
+    let htmlFile = rawPath;
+    let recipe = null;
+    let resolvedParams = null;
+    try {
+      if (rawPath && path.extname(rawPath).toLowerCase() === '.json') {
+        recipe = validateMotionRecipe(readJsonFile(rawPath));
+        need(recipe.kind === 'html', `html 模式仅支持 kind:"html" 的动效配方（当前 ${recipe.kind}）`);
+        htmlFile = resolveSafePath(recipe.entry, { cwd: path.dirname(rawPath), mustExist: true });
+        resolvedParams = resolveRecipeParams(recipe.paramsSchema, recipe.defaults, input.params);
+      } else if (input.params != null) {
+        resolvedParams = resolveRecipeParams(null, null, input.params);
+      }
+    } catch (err) {
+      if (err instanceof NanoError) throw err;
+      throw new NanoError('INVALID_INPUT', err.message);
+    }
+    assertDistinctOutput(out, [rawPath, htmlFile].filter(Boolean));
     const htmlContent = input.html || (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : null);
     need(htmlContent, 'html 模式需要提供 html 字符串或 htmlPath');
-    const duration = Math.max(0.5, Math.min(30, Number(input.duration) || 3));
-    const fps = Math.max(12, Math.min(60, Number(input.fps) || 24));
-    const { width, height } = resolveCanvasSize(input.aspect || '9:16', input.resolution || '1080p');
-    const transparent = Boolean(input.transparent);
+    const duration = Math.max(0.5, Math.min(30, Number(input.duration ?? recipe?.duration) || 3));
+    const fps = Math.max(12, Math.min(60, Number(input.fps ?? recipe?.fps) || 24));
+    const { width, height } = resolveCanvasSize(input.aspect ?? recipe?.aspect ?? '9:16', input.resolution ?? recipe?.resolution ?? '1080p');
+    const transparent = input.transparent != null ? Boolean(input.transparent) : Boolean(recipe?.transparent);
     const outExt = path.extname(out).toLowerCase();
     const tmpExt = transparent ? (outExt === '.webm' ? '.webm' : '.mov') : '.mp4';
     const tmp = tempOutputSibling(out, tmpExt);
-    const animated = shouldAnimateHtml(htmlContent, input.animate);
+    const explicitAnimate = input.animate != null ? input.animate : recipe?.animate;
+    const animated = shouldAnimateHtml(htmlContent, explicitAnimate);
+    const hasParams = Boolean(resolvedParams && Object.keys(resolvedParams).length);
 
     try {
       if (animated) {
@@ -690,17 +711,28 @@ export async function synthesizeLocal(input = {}) {
           fps,
           duration,
           transparent,
+          params: resolvedParams,
           ext: tmpExt
         });
         commitTempOutput(tmp, out);
-        return { mode: 'html', out, duration, transparent, animated: true, frames: res.frames, res: `${width}x${height}`, ...(res.warnings.length ? { warnings: res.warnings } : {}) };
+        return {
+          mode: 'html',
+          out,
+          duration,
+          transparent,
+          animated: true,
+          frames: res.frames,
+          res: `${width}x${height}`,
+          ...(recipe ? { recipe: recipe.name } : {}),
+          ...(res.warnings.length ? { warnings: res.warnings } : {})
+        };
       }
 
       let warnings = [];
       await withTempDir('html', async dir => {
         const pngFile = path.join(dir, 'card.png');
-        if (needsCdpPage(htmlContent)) {
-          ({ warnings } = await captureHtmlStill({ htmlContent, htmlFile, pngPath: pngFile, width, height, transparent }));
+        if (needsCdpPage(htmlContent) || hasParams) {
+          ({ warnings } = await captureHtmlStill({ htmlContent, htmlFile, pngPath: pngFile, width, height, transparent, params: resolvedParams, duration, fps }));
         } else {
           let cardFile = htmlFile;
           if (!cardFile) {
@@ -741,7 +773,16 @@ export async function synthesizeLocal(input = {}) {
         }
       });
       commitTempOutput(tmp, out);
-      return { mode: 'html', out, duration, transparent, animated: false, res: `${width}x${height}`, ...(warnings.length ? { warnings } : {}) };
+      return {
+        mode: 'html',
+        out,
+        duration,
+        transparent,
+        animated: false,
+        res: `${width}x${height}`,
+        ...(recipe ? { recipe: recipe.name } : {}),
+        ...(warnings.length ? { warnings } : {})
+      };
     } catch (err) {
       try { removeSafe(tmp); } catch {}
       throw err;

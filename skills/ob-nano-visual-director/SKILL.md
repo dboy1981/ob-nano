@@ -69,7 +69,7 @@ description: Direct talking heads, digital presenters and narrated explainers (�
 {"output":{"path":"out/explain.mp4","aspect":"9:16","resolution":"1080p","visualReview":true,"verifySheet":true},"clips":[{"src":"presenter.mp4","trim":[0,8],"overlays":[{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}]}]}
 ```
 
-**机制动效**。将下面保存为 retention.html，用 `ob_synth({"mode":"html","htmlPath":"retention.html","out":"retention.mp4","duration":4,"aspect":"9:16","resolution":"720p"})`。先展示一组圆片，随后一部分从槽底滑出，留下的圆片与口播中的“留下来”对齐。只作示意，替换为真实比例前先核对数据。需要 Chrome。没有 Chrome 时用已有实拍插镜或分阶段静帧替代。
+**机制动效与可复用配方**。将下面保存为 retention.html，用 `ob_synth({"mode":"html","htmlPath":"retention.html","out":"retention.mp4","duration":4,"aspect":"9:16","resolution":"720p"})`。可复用的机制动效、数据卡或标题动效建议写成参数化模板：页面脚本直接读取 `window.__obParams`（由 `ob_synth` 的 `params` 对象注入）和 `window.__obMeta`（`width/height/fps/duration/transparent`），并可配同目录 `recipe.json`（含 `name`/`kind:"html"`/`entry`/`paramsSchema`/`defaults`/`limits`），下次传 `htmlPath:"recipe.json"` + `params:{...}` 即可换词换色复用，并在 `ob_wiki(category="skills")` 登记检索条目。先展示一组圆片，随后一部分从槽底滑出，留下的圆片与口播中的“留下来”对齐。只作示意，替换为真实比例前先核对数据。需要 Chrome。没有 Chrome 时用已有实拍插镜或分阶段静帧替代。
 
 ```html
 <!doctype html><meta charset="utf-8">
@@ -118,5 +118,5 @@ window.__obSeek = t => {
 - 用 `ob_render({timelinePath,dryRun:true})` 检查时长、配音、取景与 `visualIssues`。保持人声连续，跨镜配音按实际重叠后的输出时长算 `lCutSec`。叠层时间相对所属片段，文字相对成片。自动取景与推拉不能同时用。
 - 用 `preview:true` 预览。用 `ob_frame({mode:"times",src:previewPath,times:[0.5,3,6],width:320,out:"qc/check.jpg"})` 看开头、证据和结尾，按实长换时间。另用 `mode:"scenes"` 出联系表，长镜检查变化前后。不要仅凭抽帧判断运动和口型。
 - 静音看一遍，检查前三秒的问题、每镜唯一焦点、画面新增的信息、静音能否理解、相邻镜头是否机械重复、动作是否帮助解释、风格是否统一、收尾能否记住。再开声音核对触发词、表情、口型、停顿与字幕。按手机宽度查遮挡和小字。
-- `TEXT_LOAD` 缩短文字或留足阅读时间，`TEXT_ANCHOR` / `TEXT_STACK` 错开重叠图层，`REUSED_RANGE` 核对同一段素材重用的理由，`LOW_CHANGE` 查看是否需要证据插镜。保留有价值的停顿或首尾呼应。自动提示只供复核，空列表不能证明画面好看。`UNMEASURED` 表示成片画面检查未完成。
-- 按「时间点、观察、改法、复看结果」记录，优先修误导、遮挡、节奏和重复。修改已有时间线用 `ops` 和 `expect:rev`，复看改动及前后衔接，再检查成片。无法查看时明确标明，切勿声称已完成视觉验收。
+- `TEXT_LOAD` 缩短文字或留足阅读时间，`TEXT_ANCHOR` / `TEXT_STACK` 错开重叠图层，`REUSED_RANGE` 核对同一段素材重用的理由，`LOW_CHANGE` 查看是否需要证据插镜，`SUBTLE_FLICKER` / `FRAME_STUTTER` 复核细微闪烁与运动掉帧。保留有价值的停顿或首尾呼应。自动提示只供复核，空列表不能证明画面好看。`UNMEASURED` 表示成片画面检查未完成。
+- 按「时间点、观察、改法、复看结果」记录，优先修误导、遮挡、节奏和重复。每轮返修只改 1–2 个具体问题，并与当前最佳版本或视觉靶标图用 `ob_frame({mode:"pair", ...})` 比对图像与 `diff`（相似度、亮度/色偏与变化区域占比），变差即回退。修改已有时间线用 `ops` 和 `expect:rev`，复看改动及前后衔接，再检查成片。无法查看时明确标明，切勿声称已完成视觉验收。

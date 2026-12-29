@@ -75,3 +75,10 @@ roi 是归一化 x,y,w,h。优先对照同机位清晰样本，分数 0–100 �
 用户想先在剪映里调时，把 `dryRun` 换成 `draftOnly:true`，不渲染成片、直接出草稿。
 
 `verifySheet` 传具体图片路径时，即使零告警也会按镜头中点自动输出审片联系表，无需另行抽帧拼图。
+
+## 靶标定稿、返工守门与动效沉淀
+
+- **先定靶标再动工**：做高要求商业/文物片时，先出 1–3 张关键静态帧（Lookdev 效果图或 540p 单帧）请用户拍板构图、光向与色调，再做动态运镜。
+- **单变量迭代 + Best-So-Far 守门**：返修只改 1–2 个具体问题，先过 `ob_inspect` 拦截 `SUBTLE_FLICKER`（细微高频闪动）与 `FRAME_STUTTER`（运动掉帧），再用 `ob_frame({mode:"pair", src:"target.png", compareSrc:"v2.mp4", ...})` 同时对照成图与 `diff`（`similarity` / `lumaDelta` / `contrastRatio` / `rgbShift` / `changedRatio`）。若新版本清晰度或靶标贴合度退化，回退保留最佳版本。
+- **沉淀可复用配方**：反复调通的 HTML/WebGL 扫光、标注或揭幕动效，写成独立目录（`recipe.json` + `.html`，读取 `window.__obParams` 与 `window.__obMeta`）供 `ob_synth({mode:"html", htmlPath:"recipe.json", params:{...}, out})` 一键复用，并用 `ob_wiki(action="write", category="skills", ...)` 记录参数与适用限制（私有素材与配方留在用户本地目录，勿写入系统 Wiki）。
+- **按需外接 Blender**：仅在需要真实三维几何、玻璃折射或物理动画时，由宿主通过外部 Blender（如 `blender-mcp` 或命令行）渲染干净底片，再回流 OB-Nano 做 `ob_inspect`、`ob_frame(mode="pair")` 靶标核对、音效与 `ob_render` 交付。

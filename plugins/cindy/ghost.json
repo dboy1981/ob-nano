@@ -685,54 +685,58 @@
           },
           "html": {
             "type": "string",
-            "description": "html: page source"
+            "description": "html: source"
           },
           "htmlPath": {
             "type": "string",
-            "description": "html: page file; may use sibling files"
+            "description": "html: .html or recipe.json"
+          },
+          "params": {
+            "type": "object",
+            "description": "html: __obParams JSON"
           },
           "transparent": {
             "type": "boolean",
-            "description": "html: alpha (.mov ProRes 4444 or .webm VP9)"
+            "description": "html: alpha (.mov/.webm)"
           },
           "animate": {
             "type": "boolean",
-            "description": "html: frame-by-frame motion (auto on with __obSeek or __timelines)"
+            "description": "html: frame motion (auto for __obSeek/__timelines)"
           },
           "slides": {
             "type": "array",
             "items": {
               "type": "object"
             },
-            "description": "animatic: [{image, audio, duration (0.5-20 s)}]"
+            "description": "animatic: [{image,audio,duration}]"
           },
           "text": {
             "type": "string",
-            "description": "tts: text, one sentence per line (max 200)"
+            "description": "tts: 1 line/sentence (max 200)"
           },
           "speed": {
             "type": "number",
-            "description": "tts: speech rate 0.5-2 (default 1)"
+            "description": "tts: rate 0.5-2 (1)"
           },
           "srtOut": {
             "type": "string",
-            "description": "tts: optional .srt path to write per-line timed subtitles"
+            "description": "tts: timed .srt path"
           },
           "verifyTranscript": {
             "type": "boolean",
-            "description": "tts: verify pronunciation via local Whisper and flag mismatches"
+            "description": "tts: check pronunciation via Whisper"
           },
           "shotsPath": {
             "type": "string",
-            "description": "tts: shots.json for batch dubs"
+            "description": "tts: shots.json batch"
           },
           "castPath": {
             "type": "string",
-            "description": "tts: cast.json for voices"
+            "description": "tts: cast.json voices"
           },
           "voice": {
             "type": "string",
-            "description": "tts: voice, e.g. zf_xiaobei or zh-CN-YunxiNeural"
+            "description": "tts: voice id"
           },
           "sfxKind": {
             "enum": [
@@ -750,7 +754,7 @@
               "chime",
               "rain"
             ],
-            "description": "sfx: sound (default impact)"
+            "description": "sfx: kind (impact)"
           }
         },
         "required": [

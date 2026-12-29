@@ -176,6 +176,10 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
     const html = '<body><script>throw new Error("boom"); window.__obSeek = () => {};</script></body>';
     const broken = await call('ob_synth', { mode: 'html', html, out: file('broken.mp4'), duration: 0.5, fps: 12, resolution: '720p' });
     assert.match(broken.warnings[0], /boom/);
+    fs.writeFileSync(file('card.html'), '<body><script>document.body.style.background=(window.__obParams&&window.__obParams.bg)||"#000";</script></body>', 'utf8');
+    const recipePath = writeJson('card.recipe.json', { name: 'card-demo', kind: 'html', entry: 'card.html', duration: 0.5, fps: 12, resolution: '540p', defaults: { bg: '#224466' } });
+    const rec = await call('ob_synth', { mode: 'html', htmlPath: recipePath, params: { bg: '#336699' }, out: file('recipe.mp4') });
+    assert.equal(rec.recipe, 'card-demo');
   }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
   await call('ob_frame', { mode: 'beats', src: file('score.wav') });
@@ -205,7 +209,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   assert.equal(stopped.phase, 'review');
 
   // Speech engines and Chrome are optional, so their fields cannot be produced on every machine.
-  const unreachable = { ob_synth: ['engine', 'segments', ...(hasChrome ? [] : ['warnings'])] };
+  const unreachable = { ob_synth: ['engine', 'segments', ...(hasChrome ? [] : ['warnings', 'recipe'])] };
   for (const tool of tools) {
     const missing = Object.keys(tool.outputSchema.properties).filter(k => !seen[tool.name].has(k) && !unreachable[tool.name]?.includes(k));
     assert.deepEqual(missing, [], `${tool.name} 声明了从未返回的字段`);

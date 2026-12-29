@@ -9,6 +9,7 @@ import { detectScenes, findSimilar, syncTakes } from './footage.js';
 import { buildTimeStrip } from './contact-sheet.js';
 import { beatsReport, musicVideoReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
+import { compareRgbFrames } from './lookdev-diff.js';
 import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildCropFilter(crop, width) {
@@ -60,12 +61,18 @@ function pairCrops(crop, a, b) {
   return [filter(1, 1), filter(b.width / a.width, b.height / a.height)];
 }
 
-// Before/after checks: catch a fix that never reached the picture.
-async function unchangedWarnings(a, b) {
-  if (await sameBytes(a.file, b.file)) return ['两个文件完全相同；如果这是改前改后对比，改动没有生效，请确认已重新渲染'];
-  const [x, y] = await Promise.all([a, b].map(m => extractRawRgb(m.file, m.at, { crop: m.crop })));
-  if (!x || !y || x.some((v, i) => Math.abs(v - y[i]) > 12)) return [];
-  return ['这两帧看不出差别；如果这是改前改后对比，问题可能还在，或用 crop 放大出问题的区域再看'];
+// Before/after & lookdev checks: compute quantitative diff and catch fixes that never reached the picture.
+async function comparePairFrames(a, b, samePath) {
+  const warnings = [];
+  if (!samePath && await sameBytes(a.file, b.file)) {
+    warnings.push('两个文件完全相同；如果这是改前改后对比，改动没有生效，请确认已重新渲染');
+  }
+  const [x, y] = await Promise.all([a, b].map(m => extractRawRgb(m.file, m.at, { side: 160, crop: m.crop })));
+  const diff = x && y ? compareRgbFrames(x, y, 160) : null;
+  if (!samePath && !warnings.length && x && y && !x.some((v, i) => Math.abs(v - y[i]) > 12)) {
+    warnings.push('这两帧看不出差别；如果这是改前改后对比，问题可能还在，或用 crop 放大出问题的区域再看');
+  }
+  return { diff, warnings };
 }
 
 const evenHeight = (crop, w) => Math.max(2, Math.round((w * crop[3]) / crop[2] / 2) * 2);
@@ -308,9 +315,12 @@ export async function extractFrame(input = {}) {
         '-map', '[out]', '-frames:v', '1', '-q:v', '3', tmp
       ], { step: 'pair_compare', timeoutMs: 30_000 });
       commitTempOutput(tmp, out);
-      const warnings = src === compareSrc ? [] : await unchangedWarnings(
-        { file: src, at: Number(timeA), crop: cropA }, { file: compareSrc, at: Number(timeB), crop: cropB });
-      return { mode: 'pair', out, times: [timeA, timeB], ...(warnings.length ? { warnings } : {}) };
+      const { diff, warnings } = await comparePairFrames(
+        { file: src, at: Number(timeA), crop: cropA },
+        { file: compareSrc, at: Number(timeB), crop: cropB },
+        src === compareSrc
+      );
+      return { mode: 'pair', out, times: [timeA, timeB], ...(diff ? { diff } : {}), ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
       try { removeSafe(tmp); } catch {}
       throw err;
