@@ -1,6 +1,6 @@
 ---
 name: ob-nano-short-drama
-description: 5-step industrial AI short-drama pipeline using OB-Nano: workspace layout, 4-panel asset locking, wave concurrency, batch QC, and declarative final render.
+description: 5-step industrial AI short-drama pipeline using OB-Nano: workspace layout, 4-panel asset locking, wave concurrency, batch QC, and declarative final render. Not for standalone audio, subtitle, or trim edits on existing footage, talking-head explainers, or music videos.
 ---
 
 # OB-Nano 5-Step Short-Drama Pipeline

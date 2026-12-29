@@ -1,6 +1,6 @@
 ---
 name: ob-nano-visual-director
-description: Direct talking heads, digital presenters and narrated explainers (口播画面、数字人、知识科普、商业分析). Plan visual beats, prompts, cutaways and graphics, then review the preview for clarity and rhythm.
+description: Direct talking heads, digital presenters and narrated explainers (口播画面、数字人、知识科普、商业分析). Plan visual beats, prompts, cutaways and graphics, then review the preview for clarity and rhythm. Not for pure pause removal, subtitle styling/translation, dubbing-only tasks (use ob-nano-playbooks), or scripted multi-character dramas.
 ---
 
 # 口播视觉导演 · Spoken video direction

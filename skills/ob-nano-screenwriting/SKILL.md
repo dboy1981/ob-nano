@@ -1,6 +1,6 @@
 ---
 name: ob-nano-screenwriting
-description: Write or fix a short-drama script and its characters (写剧本, 短剧剧本, 人设, 分集大纲, 改台词, 钩子). Story card, character cards with outfits, episode beats, dialogue rules and series state, written straight into cast.json and shots.json. Use when there is no approved script yet, or characters, hooks or dialogue feel weak.
+description: Write or fix a short-drama script and its characters (写剧本, 短剧剧本, 人设, 分集大纲, 改台词, 钩子). Story card, character cards with outfits, episode beats, dialogue rules and series state, written straight into cast.json and shots.json. Use when there is no approved script yet, or characters, hooks or dialogue feel weak. Not for talking-head/explainer scripts, simple subtitle/audio edits, or rendering an already-shot timeline.
 ---
 
 # OB-Nano Screenwriting
@@ -46,12 +46,12 @@ If swapping names turns it into any other drama, make the goal, secret or relati
 }
 ```
 
-- `look`: only what never changes and a camera can see: age, hair, build, one or two marks. No personality words. Leads should differ in silhouette and hair, not only face.
-- `outfits`: clothes, one per story situation. Each `ref` should show the same face in those clothes; it replaces the base `ref`. With one costume, put it in `look` and skip `outfits`.
-- `story`: for you only, never sent to a prompt. `want` and `fear` must pull against each other. `speech` must be different enough that a line is recognisable with the name covered.
-- Start with 2–3 leads and at most 5 speaking roles.
+- `look`: unchanging, camera-visible traits only (age, hair, build, 1–2 marks). No personality words; vary silhouettes and hair across leads.
+- `outfits`: one per story situation. Each `ref` shows the same face in those clothes and replaces base `ref`. Single costume: put it in `look`, skip `outfits`.
+- `story`: internal only, never sent to prompts. `want` and `fear` pull against each other; `speech` makes each voice recognisable without names.
+- Start with 2–3 leads and ≤5 speaking roles.
 
-**Stop here once.** Summarise pitch, characters, episode line and 2–3 film-reference visual directions (de-brand the pick into concrete palette/material/ban rules in `shots.json` `style`, see `ob-nano-prompt-craft`), then get a yes before generating media.
+**Stop here once.** Summarise pitch, characters, episode line and 2–3 film-reference directions (de-brand the pick into `shots.json` `style`, see `ob-nano-prompt-craft`), then get a yes before generating media.
 
 ## 3. Episode beats
 
@@ -84,8 +84,8 @@ One episode moves one question forward. Cut any scene that changes neither power
 
 - `beat` is a note for you; `ob_compile` ignores it. Set `wear` for every character who has `outfits`, and `speaker` when several people are in frame.
 - One shot, one action and at most one speaker. Turn feelings into something visible: not "她很绝望" but "她把戒指放回盒子，盖了两次才盖上".
-- **Dialogue**: one line does one job (attack, dodge, ask, reveal). About 15 Chinese characters or fewer. Cut lines that explain what the picture shows or what both people already know. Let people dodge questions.
-- Keep silent reaction shots of the listener.
+- **Dialogue**: one line, one job (attack, dodge, ask, reveal); ≤15 Chinese chars. Cut lines repeating what the picture shows; let people dodge questions.
+- Keep silent reaction shots and prop inserts; see `ob-nano-prompt-craft` (AI-Safe Drama Directing & Stop Rules) for staging and sound-led cuts.
 
 Read it once first: does it start in conflict, does the turn change something, does the end leave a question, is each voice recognisable? Fix only what fails.
 

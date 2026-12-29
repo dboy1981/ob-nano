@@ -1,6 +1,6 @@
 ---
 name: ob-nano-setup
-description: Install OpenBacklot Nano (OB-Nano) on this computer and connect it as a stdio MCP server to the current agent (Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client). Use when the user asks to install, connect, update, verify, or uninstall OB-Nano.
+description: Install OpenBacklot Nano (OB-Nano) on this computer and connect it as a stdio MCP server to the current agent (Claude Code, Codex, Cursor, Antigravity, OpenCode, Claude Desktop, or any MCP client). Use when the user asks to install, connect, update, verify, or uninstall OB-Nano. Not for editing media, writing scripts, or rendering timelines once OB-Nano is already connected.
 ---
 
 # Install and Connect OB-Nano

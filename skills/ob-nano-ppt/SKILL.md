@@ -1,6 +1,6 @@
 ---
 name: ob-nano-ppt
-description: Art-director PPT design system & visual QA workflow for ob_synth(mode="ppt"): anti-slop layout craft, 60-30-10 color rhythm, Bento/Hero Stat decks, image art direction, mandatory contact-sheet self-review, and multi-format export (.pptx / .html / .jpg / .mp4 / timeline.json).
+description: Art-director PPT design system & visual QA workflow for ob_synth(mode="ppt"): anti-slop layout craft, 60-30-10 color rhythm, Bento/Hero Stat decks, image art direction, mandatory contact-sheet self-review, and multi-format export (.pptx / .html / .jpg / .mp4 / timeline.json). Not for editing raw camera footage, short-drama storyboards, or standalone audio files.
 ---
 
 # OB-Nano PPT Art-Director & Production Guide

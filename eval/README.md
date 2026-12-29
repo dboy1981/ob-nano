@@ -46,7 +46,18 @@ node eval/agent/run.js score <文件夹> [--json]
 真实观感需要单独盲评。把同一份文案、素材和音轨复制到两份独立工程，保持模型、画幅、时长上限和生成预算一致。两个全新会话各用一个版本的 Skill，保存最终 MP4。每次比较用一个新目录。
 
 ```sh
-node eval/agent/blind.js old.mp4 new.mp4 pair01
+node eval/agent/blind.js old.mp4 new.mp4 pair01           # 口播视觉盲评（默认）
+node eval/agent/blind.js old.mp4 new.mp4 pair02 --drama   # 短剧视听盲评（调度/反应镜/声画/克制）
 ```
 
 命令随机分配 A、B，去掉容器元数据与章节，保留首条视频和可选首条音频。字幕若是评审内容，应先烧进画面。确保画面和声音没有透露版本。仅向评审提供 `pair01/review`，其中有两条视频和八项问卷。先静音复述，再开声音评时机，写下时间点和理由后才打开 `pair01/key.json`。1 和 2 对应命令里的第一个和第二个输入。多轮汇总各项胜、平、负和主要误读，保留样本数与制作成本。技术检查通过不能替代观众评价。
+
+## Skill 路由正负样本集
+
+防止随着 Skill 数量增加出现误触发或串台。用例与脚本在 `eval/skills/`，覆盖全部公开 Skill 的正例（`should_trigger`）、反例（`should_not_trigger`）与边界样本（`edge_case`）。
+
+```sh
+node eval/skills/run.js validate                   # 校验全部 Skill 反触发声明与正负样本覆盖
+node eval/skills/run.js prompts                    # 导出不含答案的盲测提示词，交给任意 Agent 平台跑路由
+node eval/skills/run.js score answers.json --json  # 对 Agent 实际加载的 Skill 记录离线判分
+```

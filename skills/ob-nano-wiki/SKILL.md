@@ -1,6 +1,6 @@
 ---
 name: ob-nano-wiki
-description: Maintain and query OB-Nano's lightweight local grep + LLM wiki memory across Agent platforms (preferences, non-sensitive config, production logs, skills, entities).
+description: Maintain and query OB-Nano's lightweight local grep + LLM wiki memory across Agent platforms (preferences, non-sensitive config, production logs, skills, entities). Not for storing API keys/secrets or editing video/audio timelines.
 ---
 
 # OB-Nano Grep + LLM Wiki Memory

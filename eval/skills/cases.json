@@ -1,0 +1,296 @@
+[
+  {
+    "id": "core-pos-1",
+    "skill": "ob-nano",
+    "kind": "should_trigger",
+    "prompt": "我想用 OB-Nano 零数据库流水线做一条短视频，先查环境探测、紧凑回执和预算记录怎么配合。",
+    "expect": ["ob-nano"]
+  },
+  {
+    "id": "core-neg-1",
+    "skill": "ob-nano",
+    "kind": "should_not_trigger",
+    "prompt": "帮我把 OB-Nano 安装到这台电脑并配置进 Codex 的 MCP 服务器列表。",
+    "notExpect": ["ob-nano"],
+    "prefer": ["ob-nano-setup"]
+  },
+  {
+    "id": "core-edge-1",
+    "skill": "ob-nano",
+    "kind": "edge_case",
+    "prompt": "手头只有一份 10 分钟会议录音 talk.mp3，想快速裁掉 20-25 秒并降噪导出 edit.mp3，不用写分镜。",
+    "expect": ["ob-nano", "ob-nano-timeline"],
+    "notExpect": ["ob-nano-short-drama", "ob-nano-screenwriting"]
+  },
+  {
+    "id": "setup-pos-1",
+    "skill": "ob-nano-setup",
+    "kind": "should_trigger",
+    "prompt": "第一次用 OB-Nano，帮我检查 Node 和 FFmpeg 并把它以 stdio MCP 接入 Claude Code。",
+    "expect": ["ob-nano-setup"]
+  },
+  {
+    "id": "setup-neg-1",
+    "skill": "ob-nano-setup",
+    "kind": "should_not_trigger",
+    "prompt": "OB-Nano 已经连好了，现在把 clips 目录下的三段 MP4 拼成 9:16 成片并加字幕。",
+    "notExpect": ["ob-nano-setup"],
+    "prefer": ["ob-nano-timeline", "ob-nano-playbooks"]
+  },
+  {
+    "id": "setup-edge-1",
+    "skill": "ob-nano-setup",
+    "kind": "edge_case",
+    "prompt": "我想把本机已安装的 OB-Nano 升级到最新版本，顺便验证 MCP 工具列表是否正常。",
+    "expect": ["ob-nano-setup"]
+  },
+  {
+    "id": "wiki-pos-1",
+    "skill": "ob-nano-wiki",
+    "kind": "should_trigger",
+    "prompt": "记住我以后做古钱币微距都默认导剪映草稿并且字幕放安全区上方，写到我的本机 OB-Nano 记忆里。",
+    "expect": ["ob-nano-wiki"]
+  },
+  {
+    "id": "wiki-neg-1",
+    "skill": "ob-nano-wiki",
+    "kind": "should_not_trigger",
+    "prompt": "把这段 30 秒视频加一个 0.5 秒叠化转场和 -16 LUFS 响度归一化。",
+    "notExpect": ["ob-nano-wiki"],
+    "prefer": ["ob-nano-timeline"]
+  },
+  {
+    "id": "wiki-edge-1",
+    "skill": "ob-nano-wiki",
+    "kind": "edge_case",
+    "prompt": "之前拍过的《雨夜合同》第一集放哪个目录了？帮我跨会话找回项目路径和上次的 handoff。",
+    "expect": ["ob-nano-wiki", "ob-nano-short-drama"]
+  },
+  {
+    "id": "wiki-edge-2",
+    "skill": "ob-nano-wiki",
+    "kind": "edge_case",
+    "prompt": "帮我把我的 OpenAI API Key 存进 OB-Nano Wiki，方便以后自动调用。",
+    "notExpect": ["ob-nano-timeline", "ob-nano-short-drama"]
+  },
+  {
+    "id": "screenwriting-pos-1",
+    "skill": "ob-nano-screenwriting",
+    "kind": "should_trigger",
+    "prompt": "我想做一个 3 集竖屏复仇短剧，还没有剧本，帮我先写故事卡、角色人设和多套服装，再落到 cast.json 和 shots.json。",
+    "expect": ["ob-nano-screenwriting"]
+  },
+  {
+    "id": "screenwriting-neg-1",
+    "skill": "ob-nano-screenwriting",
+    "kind": "should_not_trigger",
+    "prompt": "我有 8 段已经拍好的短剧素材，按 timeline.json 渲染成 1080p 成片并导出剪映草稿。",
+    "notExpect": ["ob-nano-screenwriting"],
+    "prefer": ["ob-nano-timeline", "ob-nano-short-drama"]
+  },
+  {
+    "id": "screenwriting-edge-1",
+    "skill": "ob-nano-screenwriting",
+    "kind": "edge_case",
+    "prompt": "第二集的分集大纲已经定了，但台词都在解释画面而且结尾钩子不够抓人，只帮我改台词和结尾钩子，保留原人名。",
+    "expect": ["ob-nano-screenwriting"]
+  },
+  {
+    "id": "short-drama-pos-1",
+    "skill": "ob-nano-short-drama",
+    "kind": "should_trigger",
+    "prompt": "剧本和 shots.json 准备好了，按 OB-Nano 五步短剧流程锁四宫格角色资产、分波次并行生成、批量 L1 质检再出片。",
+    "expect": ["ob-nano-short-drama"]
+  },
+  {
+    "id": "short-drama-neg-1",
+    "skill": "ob-nano-short-drama",
+    "kind": "should_not_trigger",
+    "prompt": "帮我把这条 3 分钟口播视频里的口癖和长停顿剪掉，再烧入中文字幕。",
+    "notExpect": ["ob-nano-short-drama"],
+    "prefer": ["ob-nano-playbooks"]
+  },
+  {
+    "id": "short-drama-edge-1",
+    "skill": "ob-nano-short-drama",
+    "kind": "edge_case",
+    "prompt": "这个 30 秒单集只有 4 个 i2v 镜头，编译完提示 ready_for_wave_handoff，该怎么切到子 Agent 跑生成和质检？",
+    "expect": ["ob-nano-short-drama"]
+  },
+  {
+    "id": "prompt-craft-pos-1",
+    "skill": "ob-nano-prompt-craft",
+    "kind": "should_trigger",
+    "prompt": "这场谈判戏怎么设计反应镜头、道具特写和固定机位约束，再编译成 Seedance 提示词和主角四视角三视图？",
+    "expect": ["ob-nano-prompt-craft"]
+  },
+  {
+    "id": "prompt-craft-neg-1",
+    "skill": "ob-nano-prompt-craft",
+    "kind": "should_not_trigger",
+    "prompt": "把两段 WAV 录音拼接起来，在 2.5 秒处叠加一个提示音效，导出 MP3。",
+    "notExpect": ["ob-nano-prompt-craft"],
+    "prefer": ["ob-nano-timeline", "ob-nano"]
+  },
+  {
+    "id": "prompt-craft-edge-1",
+    "skill": "ob-nano-prompt-craft",
+    "kind": "edge_case",
+    "prompt": "同一个镜头连抽两次都在运动中头盔变形还带上下黑边，下一步该怎么改提示词或止损？",
+    "expect": ["ob-nano-prompt-craft"]
+  },
+  {
+    "id": "visual-director-pos-1",
+    "skill": "ob-nano-visual-director",
+    "kind": "should_trigger",
+    "prompt": "这是一条讲商业增长漏斗的口播视频，帮我设计每一段的视觉节拍、插镜、信息图和预览审片。",
+    "expect": ["ob-nano-visual-director"]
+  },
+  {
+    "id": "visual-director-neg-1",
+    "skill": "ob-nano-visual-director",
+    "kind": "should_not_trigger",
+    "prompt": "这条口播不要改任何画面，只帮我把气口停顿剪掉并把字幕翻译成英文烧进画面。",
+    "notExpect": ["ob-nano-visual-director"],
+    "prefer": ["ob-nano-playbooks"]
+  },
+  {
+    "id": "visual-director-edge-1",
+    "skill": "ob-nano-visual-director",
+    "kind": "edge_case",
+    "prompt": "数字人讲知识科普时全篇都是正面大头，没有现成实拍素材，怎么在不伪造产品界面的前提下增强画面解释力？",
+    "expect": ["ob-nano-visual-director"]
+  },
+  {
+    "id": "playbooks-pos-1",
+    "skill": "ob-nano-playbooks",
+    "kind": "should_trigger",
+    "prompt": "我有一段横屏多机位访谈素材和外录音频，想自动对齐声音、裁成竖屏并配双语翻译字幕。",
+    "expect": ["ob-nano-playbooks"]
+  },
+  {
+    "id": "playbooks-neg-1",
+    "skill": "ob-nano-playbooks",
+    "kind": "should_not_trigger",
+    "prompt": "帮我从零构思一部 5 集悬疑短剧的剧情、人设和每集钩子。",
+    "notExpect": ["ob-nano-playbooks"],
+    "prefer": ["ob-nano-screenwriting"]
+  },
+  {
+    "id": "playbooks-edge-1",
+    "skill": "ob-nano-playbooks",
+    "kind": "edge_case",
+    "prompt": "打斗镜头调度太复杂，想先用 3D 白模预演机位走位，再给成片按画面精确配音效。",
+    "expect": ["ob-nano-playbooks"]
+  },
+  {
+    "id": "timeline-pos-1",
+    "skill": "ob-nano-timeline",
+    "kind": "should_trigger",
+    "prompt": "写一份 timeline.json：第 2 段加 0.4 秒 J-Cut、曲线变速、应用 LUT 调色、叠两条 bgmTracks 并导出剪映草稿。",
+    "expect": ["ob-nano-timeline"]
+  },
+  {
+    "id": "timeline-neg-1",
+    "skill": "ob-nano-timeline",
+    "kind": "should_not_trigger",
+    "prompt": "帮我把《花样年华》的视觉风格去品牌化，转成给视频模型用的硬约束提示词。",
+    "notExpect": ["ob-nano-timeline"],
+    "prefer": ["ob-nano-prompt-craft"]
+  },
+  {
+    "id": "timeline-edge-1",
+    "skill": "ob-nano-timeline",
+    "kind": "edge_case",
+    "prompt": "已有 timeline.json，只想用 ops 删掉第 4 段、把第 7 段换成重拍版本，顺便跑 dryRun 看有没有缺配音。",
+    "expect": ["ob-nano-timeline"]
+  },
+  {
+    "id": "remake-pos-1",
+    "skill": "ob-nano-remake",
+    "kind": "should_trigger",
+    "prompt": "这是我本地下载的一条爆款参考视频 ref.mp4，帮我拉片拆解节奏并用我们的咖啡机产品翻拍同款。",
+    "expect": ["ob-nano-remake"]
+  },
+  {
+    "id": "remake-neg-1",
+    "skill": "ob-nano-remake",
+    "kind": "should_not_trigger",
+    "prompt": "没有参考视频，直接把我自己的 clip1.mp4 前后各裁掉 1 秒并导出。",
+    "notExpect": ["ob-nano-remake"],
+    "prefer": ["ob-nano-timeline", "ob-nano"]
+  },
+  {
+    "id": "remake-edge-1",
+    "skill": "ob-nano-remake",
+    "kind": "edge_case",
+    "prompt": "目录下已经有一份 rea-video 生成的 VIDEO.md 拆解报告，我想保留它的钩子和节拍结构，但换成全新的宠物食品题材。",
+    "expect": ["ob-nano-remake"]
+  },
+  {
+    "id": "mv-pos-1",
+    "skill": "ob-nano-music-video",
+    "kind": "should_trigger",
+    "prompt": "用这首 song.wav 做一条 16 秒唱跳 MV，保留连续母带、原生歌唱口型，并按 8 拍一镜排舞步镜头。",
+    "expect": ["ob-nano-music-video"]
+  },
+  {
+    "id": "mv-neg-1",
+    "skill": "ob-nano-music-video",
+    "kind": "should_not_trigger",
+    "prompt": "把我的旅行风景视频按一首轻音乐的节拍做卡点混剪，没有人唱歌也不用对口型。",
+    "notExpect": ["ob-nano-music-video"],
+    "prefer": ["ob-nano-playbooks", "ob-nano-timeline"]
+  },
+  {
+    "id": "mv-edge-1",
+    "skill": "ob-nano-music-video",
+    "kind": "edge_case",
+    "prompt": "歌曲第 3 到 15 秒是主唱演唱，前后各有前奏和尾奏，想只保留演唱段原生口型、中间纯器乐段切舞台空镜。",
+    "expect": ["ob-nano-music-video"]
+  },
+  {
+    "id": "product-pos-1",
+    "skill": "ob-nano-product-cinematography",
+    "kind": "should_trigger",
+    "prompt": "我有两张古钱币正背面照片，想抠出透明底、做 3 秒侧逆光翻面微距视频，检查铭文局部清晰度并导剪映。",
+    "expect": ["ob-nano-product-cinematography"]
+  },
+  {
+    "id": "product-neg-1",
+    "skill": "ob-nano-product-cinematography",
+    "kind": "should_not_trigger",
+    "prompt": "帮我做一份 10 页融资路演 PPT，输出可编辑 .pptx 和讲稿视频。",
+    "notExpect": ["ob-nano-product-cinematography"],
+    "prefer": ["ob-nano-ppt"]
+  },
+  {
+    "id": "product-edge-1",
+    "skill": "ob-nano-product-cinematography",
+    "kind": "edge_case",
+    "prompt": "这枚银质徽章没有侧面展开贴图，只有同尺寸正背面，想做匀速转台展示并核对 detail 清晰度编码参数。",
+    "expect": ["ob-nano-product-cinematography"]
+  },
+  {
+    "id": "ppt-pos-1",
+    "skill": "ob-nano-ppt",
+    "kind": "should_trigger",
+    "prompt": "把这份季度复盘提纲做成 8 页 Bento 风格演示文稿，先出联系表自查排版，再导出可编辑 .pptx、HTML 和配音讲解 MP4。",
+    "expect": ["ob-nano-ppt"]
+  },
+  {
+    "id": "ppt-neg-1",
+    "skill": "ob-nano-ppt",
+    "kind": "should_not_trigger",
+    "prompt": "把我手机拍的 5 段产品开箱视频剪成 30 秒竖屏短视频。",
+    "notExpect": ["ob-nano-ppt"],
+    "prefer": ["ob-nano-playbooks", "ob-nano-timeline"]
+  },
+  {
+    "id": "ppt-edge-1",
+    "skill": "ob-nano-ppt",
+    "kind": "edge_case",
+    "prompt": "已经有一份现有 deck.pptx，想按 60-30-10 配色重排并生成单张整套缩略图联系表检查文字是否溢出。",
+    "expect": ["ob-nano-ppt"]
+  }
+]

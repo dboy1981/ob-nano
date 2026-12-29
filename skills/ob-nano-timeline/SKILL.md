@@ -1,6 +1,6 @@
 ---
 name: ob-nano-timeline
-description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline.
+description: Full timeline.json reference for OB-Nano's ob_render — output, clips, transitions, framing (fit), push-in/pan keyframes, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects — plus the edit ops. Read before writing or changing a timeline. Not for writing scripts, designing image/video generation prompts, or installing OB-Nano.
 ---
 
 # OB-Nano timeline.json Reference
