@@ -26,6 +26,7 @@ import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle, installJianyingDraft } from './nle-export.js';
 import { buildRenderPlan, parseWindowRange, planRenderWindows } from './render-plan.js';
+import { filterRedactionsInRange, normalizeRedactions, redactionGraph } from './redact.js';
 import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, readTextFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
 import { alignLine, lineLimit, runsOn, settleWords, speechUnits, strayCues, syncCues } from './subtitle-align.js';
@@ -386,7 +387,22 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
       const vIn = addInput(c.proxySrc || c.absSrc);
       // Keep a frame of margin either side; timestamps are relative to the exact sample time, so
       // fps picks the source frame nearest to each output frame.
-      parts.push(`[${vIn}:v]trim=start=${Math.max(0, srcFrom - margin).toFixed(4)}:end=${(srcTo + margin).toFixed(4)},setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
+      const pieceTrimStart = Math.max(0, srcFrom - margin);
+      const pieceTrimEnd = srcTo + margin;
+      const segRedactions = filterRedactionsInRange(c.redactions, pieceTrimStart, pieceTrimEnd);
+      if (segRedactions.length) {
+        parts.push(`[${vIn}:v]trim=start=${pieceTrimStart.toFixed(4)}:end=${pieceTrimEnd.toFixed(4)}[raw${k}]`);
+        parts.push(redactionGraph(segRedactions, {
+          inLabel: `raw${k}`,
+          outLabel: `rd${k}`,
+          width: c.proxyWidth || c.width,
+          height: c.proxyHeight || c.height,
+          tag: `rd${k}`
+        }));
+        parts.push(`[rd${k}]setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
+      } else {
+        parts.push(`[${vIn}:v]trim=start=${pieceTrimStart.toFixed(4)}:end=${pieceTrimEnd.toFixed(4)},setpts='${c.map.setpts(srcFrom)}'[pre${k}]`);
+      }
       parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`, c.focus, p.localFrom));
       const vf = [
         `fps=${fps}:start_time=0`,
@@ -694,6 +710,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     assertLook(c.look, `clips[${i}]`);
     const clipLook = c.look ? { grade: c.look.grade, adjust: c.look.adjust, absLut: c.look.lut ? resolveRel(c.look.lut, true) : null } : null;
     if (clipLook?.absLut) allInputPaths.push(clipLook.absLut);
+    let clipRedactions = [];
+    if (c.redactions != null) {
+      try { clipRedactions = normalizeRedactions(c.redactions, `clips[${i}].redactions`); }
+      catch (err) { throw new NanoError('INVALID', err.message); }
+    }
     if (dissolveDur > 0) cursor = Math.max(0, cursor - dissolveDur);
 
     const overlays = [];
@@ -761,6 +782,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       focus: normalizeFocus(focus, fit),
       motion: normalizeMotion(c.motion),
       look: clipLook,
+      redactions: clipRedactions,
       overlays
     });
     cursor += clipDuration;
@@ -1170,6 +1192,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         resolvedClips.some(c => c.focus) && '取景焦点'
       ]),
       (looks || resolvedClips.some(c => c.look)) && '调色',
+      resolvedClips.some(c => c.redactions?.length) && '局部打码',
       resolvedClips.some(c => c.ramp) && '曲线变速（已换成平均速度）',
       draftOnly && (tl.audio?.voiceEnhance || tl.audio?.levelMatch) && '人声增强和响度拉齐'
     ].filter(Boolean);
@@ -1248,7 +1271,9 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
         dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, focus: c.focus && [c.focus, c.focus.length > 1 ? p.localFrom : 0],
         motion: c.motion ? { ...c.motion, localFrom: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
-        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null, overlays: c.overlays.map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
+        look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null,
+        redactions: c.redactions.length ? c.redactions : null,
+        overlays: c.overlays.map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
       };
     }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
@@ -1283,12 +1308,23 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
   if (proxyActive && missingIndices.length > 0) {
     const proxyMemo = new Map();
+    const proxyDims = new Map();
     for (const c of resolvedClips) {
       if (!proxyMemo.has(c.absSrc)) {
         proxyMemo.set(c.absSrc, await ensurePreviewProxy(c, width, height, projectDir));
       }
       const pFile = proxyMemo.get(c.absSrc);
-      if (pFile) c.proxySrc = pFile;
+      if (pFile) {
+        c.proxySrc = pFile;
+        if (c.redactions?.length) {
+          if (!proxyDims.has(pFile)) {
+            const pInfo = await probeMedia(pFile);
+            proxyDims.set(pFile, pInfo.video?.width && pInfo.video?.height ? { w: pInfo.video.width, h: pInfo.video.height } : null);
+          }
+          const dims = proxyDims.get(pFile);
+          if (dims) { c.proxyWidth = dims.w; c.proxyHeight = dims.h; }
+        }
+      }
     }
   }
 

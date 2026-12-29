@@ -493,7 +493,7 @@
           },
           "out": {
             "type": "string",
-            "description": "New .mp4 or audio-only .mp3/.wav/.flac/.m4a/.aac file, distinct from sources"
+            "description": "New .mp4, audio-only .mp3/.wav/.flac/.m4a/.aac, or image (.png/.jpg/.webp with redactions), distinct from sources"
           },
           "audio": {
             "type": "object",
@@ -502,6 +502,13 @@
           "detailFilter": {
             "type": "object",
             "description": "Video: sharpen, denoise (0–1)"
+          },
+          "redactions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Mask rects [{rect:[x,y,w,h] 0-1, start?, end?, mode:solid|mosaic|blur, color?, strength?}] in source coords/s"
           },
           "cropBars": {
             "type": "boolean",
