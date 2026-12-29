@@ -1,6 +1,6 @@
 ---
 name: ob-nano-prompt-craft
-description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering composition, physics-first action, dialogue pacing, and character view sheets (角色三视图, 多视图, 表情图).
+description: On-demand prompt craft guidelines for AI video generation models (Seedance, Kling, Veo, Vidu, Hailuo) covering film-reference style translation, composition, physics-first action, dialogue pacing, character/prop view sheets (角色三视图, 道具三视图), and failure triage.
 ---
 
 # OB-Nano Prompt Craft Quick Reference
@@ -48,3 +48,38 @@ Make these for a lead who is seen from behind or in profile, turns around, fight
 5. **Too many pictures for the model?** Keep the front, then the side or back that the shots need. Shorten `refs` in `cast.json` and run `ob_compile` again. Do not drop a picture from a compiled shot: the `@图N` numbers would point at the wrong ones.
 
 **Expressions** go on a separate sheet, and only for a lead with many emotional close-ups. Same prompt, with the four panels replaced by: 四格均为正面头肩特写，依次为平静、微笑、愤怒、含泪. Use a panel to draw that shot's first frame. Keep it out of `refs`, or that expression can leak into other shots.
+
+## Hero Props & Uniform Views
+
+Text alone cannot hold a hero prop (weapon, relic, device) or recurring squad armour/helmet steady through motion; the model collapses it into a generic shape.
+
+- Isolate the object on a neutral dark-gray studio backdrop (`#2B2D30`), front + side + 3/4 views, sharp softbox light, exact materials, no neon and no text:
+  > 工业级道具/装备三视图设定图，纯深灰棚拍背景（#2B2D30），正视、侧视与 45° 立体视角：[道具或头盔/制服的几何轮廓、材质、磨损与局部结构]，比例与细节三视角完全一致，柔和棚拍光，无背景道具，无霓虹反光，无文字标签。
+- Lock key first frames with the prop sheet first, then pass the locked frame plus the prop sheet into the video model (trim less critical character angles if approaching the model's reference-image limit).
+
+## Film Reference to Executable Style
+
+Reference films are the fastest way to align visual taste with a user, without maintaining a static film database.
+
+1. **Align first**: propose **2–3 distinct reference directions** tailored to the genre, aspect ratio and audience (one sentence each: what to take, what to skip), or accept the user's named film; in unattended runs, pick one and state why. Avoid defaulting to the same two sci-fi titles — draw across varied cinema (e.g. *Dune*, *Blade Runner 2049*, *Alien*, *Mad Max: Fury Road*, *Hero*, *The Grandmaster*, *In the Mood for Love*, *Parasite*, *The Grand Budapest Hotel*, *Spider-Verse*).
+2. **De-brand into 5 hard constraints** for `shots.json`'s top-level `style` (never put film titles, director names, or trademarked looks into prompts — they cause IP leakage and policy refusals):
+   - **Palette cap**: ≤3 main colours + saturation level.
+   - **Materials & bans**: required surface textures + explicit exclusions (e.g. no neon glow, no glossy chrome, no floating HUDs — subtraction beats adjectives).
+   - **Aspect-adapted scale & full-bleed**: re-translate widescreen cinema for `9:16` vertical framing when needed; state full-bleed with no letterbox bars, and avoid casual `anamorphic`/`cinematic` keywords that trigger baked-in black bars.
+   - **Lighting & camera restraint**: primary light direction/hardness and disciplined camera pace.
+   - **Post-production boundary**: keep HUDs, titles and subtitles out of generation prompts (add them via `ob_render` text layers or `ob_synth(mode="html")`); unify cross-shot colour drift in grading/grain rather than retrying prompts.
+3. **Orthogonal mixing only**: if blending references, **one** film owns the visual look (palette, materials, lighting); at most **one** other owns editing rhythm, camera motion, or sound design. Never mix two competing visual looks.
+4. **Still-frame gate**: generate 2–3 representative stills (opening, hardest beat, climax) and confirm visual direction before spending video budget.
+
+## 3-Second Failure Triage
+
+When a take fails, fix the exact layer instead of blindly re-rolling video:
+
+| Symptom | Stop doing | Fix this layer |
+|---|---|---|
+| Prop / helmet / armour morphs in motion | Re-rolling video with longer text | Make a `#2B2D30` gray-backdrop turnaround sheet and re-lock the first frame |
+| Face blurs in medium-wide or action | Switching models immediately | Tighten framing (50mm/85mm MCU) and slow camera travel |
+| Mid-shot teleport or stutter | Fixing with frame interpolation | Cut secondary actions; keep one continuous physical intent (prep → weight shift → contact → follow-through) |
+| Letterbox / pillarbox black bars (`BLACK_BARS`) | Regenerating the whole shot | Crop locally with `ob_fix({ cropBars: true })`; drop `anamorphic` from prompts |
+| Colour temperature jumps across takes | Fighting colour consistency in text prompts | Match exposure with `ob_fix({ colorRef })` or unify grade + subtle grain in `ob_render` |
+| Garbled text or floating HUD | Re-prompting the video model to spell better | Remove all text/HUD from generation prompts; composite in `ob_render` or `ob_synth(mode="html")` |

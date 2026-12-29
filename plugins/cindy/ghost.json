@@ -495,6 +495,10 @@
             "type": "object",
             "description": "Video: sharpen, denoise (0–1)"
           },
+          "cropBars": {
+            "type": "boolean",
+            "description": "Remove letterbox/pillarbox black bars and refill frame"
+          },
           "autoTrim": {
             "type": "boolean",
             "description": "Cut a frozen or black head and tail without cutting speech"

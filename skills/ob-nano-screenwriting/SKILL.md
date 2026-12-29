@@ -7,19 +7,19 @@ description: Write or fix a short-drama script and its characters (写剧本, �
 
 Idea → story card and characters → **one user check** → episode beats → `shots.json`. You write, in the user's language; OB-Nano only lints.
 
-**Keep it cheap.** Do each step once, in files. No long-form script, repeated full drafts or review agents unless asked. Keep the story, names and lines the user already has and fill only the gaps.
+**Keep it cheap.** Do each step once, in files. No long drafts or review agents unless asked. Keep existing names and lines; fill only gaps.
 
 ## 1. Story card (`story.md`, one page)
 
-Settle genre, episode count and length (choose sensibly and say so; ask only if you cannot), then write:
+Settle genre, episode count and length (choose sensibly and say so; ask only if needed), then write:
 
-- **Pitch**: who + what they want + what stands in the way + the twist that makes it different, in one sentence.
-- **Goal and cost**: something visible the lead must get, and what is lost on failure.
-- **Opponent**: a person with their own good reason, able to act in every episode.
-- **Big secret**: who knows it, who does not, and the episode where it breaks.
+- **Pitch**: who + want + obstacle + twist, in one sentence.
+- **Goal and cost**: visible target and what is lost on failure.
+- **Opponent**: someone with their own reason, able to act every episode.
+- **Big secret**: who knows, who does not, and the episode it breaks.
 - **Episode line**: one line each: opening hook → turn → closing hook.
 
-If swapping names and jobs would turn it into any other drama, make the goal, secret or relationship more specific.
+If swapping names turns it into any other drama, make the goal, secret or relationship specific.
 
 ## 2. Character cards (`cast.json`)
 
@@ -51,7 +51,7 @@ If swapping names and jobs would turn it into any other drama, make the goal, se
 - `story`: for you only, never sent to a prompt. `want` and `fear` must pull against each other. `speech` must be different enough that a line is recognisable with the name covered.
 - Start with 2–3 leads and at most 5 speaking roles.
 
-**Stop here once.** Summarise the pitch, characters and episode line, and get a yes before generating any image or video.
+**Stop here once.** Summarise pitch, characters, episode line and 2–3 film-reference visual directions (de-brand the pick into concrete palette/material/ban rules in `shots.json` `style`, see `ob-nano-prompt-craft`), then get a yes before generating media.
 
 ## 3. Episode beats
 

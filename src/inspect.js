@@ -95,13 +95,55 @@ export function lumaChanges(samples) {
 // Damage that the decoder paints over: FFmpeg shows smeared blocks and, depending on its version, still reports success.
 const DAMAGED = /error while decoding MB|Invalid NAL unit size|concealing \d+ DC/;
 
+// Letterbox (top + bottom) or pillarbox (left + right) bars from FFmpeg cropdetect (reset=0 unions all frames).
+// Requires bars on both opposite edges while the orthogonal axis stays full-span, avoiding dark skies, floors or studio backdrops.
+export function parseBlackBars(stderr, width, height) {
+  if (!width || !height || width < 64 || height < 64) return null;
+  let last = null;
+  for (const m of String(stderr || '').matchAll(/\bcrop=(-?\d+):(-?\d+):(-?\d+):(-?\d+)/g)) last = m;
+  if (!last) return null;
+  const [, w, h, x, y] = last.map(Number);
+  if (![w, h, x, y].every(Number.isFinite) || w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > width || y + h > height) return null;
+  const top = y;
+  const bottom = height - (y + h);
+  const left = x;
+  const right = width - (x + w);
+  const minV = Math.max(8, Math.round(height * 0.02));
+  const minH = Math.max(8, Math.round(width * 0.02));
+  if (top >= minV && bottom >= minV && top + bottom >= height * 0.05 && h >= height * 0.5 &&
+      left < minH && right < minH && w >= width * 0.94) {
+    return {
+      kind: 'letterbox',
+      crop: [width, h, 0, y],
+      top,
+      bottom,
+      left: 0,
+      right: 0,
+      share: Math.round(((top + bottom) / height) * 1000) / 1000
+    };
+  }
+  if (left >= minH && right >= minH && left + right >= width * 0.05 && w >= width * 0.5 &&
+      top < minV && bottom < minV && h >= height * 0.94) {
+    return {
+      kind: 'pillarbox',
+      crop: [w, height, x, 0],
+      top: 0,
+      bottom: 0,
+      left,
+      right,
+      share: Math.round(((left + right) / width) * 1000) / 1000
+    };
+  }
+  return null;
+}
+
 export async function measureVideoSignals(file, info, { film = false, visualReview = false, timeoutMs = 90_000 } = {}) {
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
   const visual = visualReview ? createVisualReader() : null;
   const grid = createStillReader({ fps, onFrame: visual?.push });
   const vf = [
-    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : []),
+    ...(film ? ['scale=480:-2:flags=fast_bilinear'] : ['cropdetect=limit=20:round=2:reset=0']),
     'blackdetect=d=0.1:pix_th=0.10', `fps=${fps}:start_time=0`, STILL_FILTER
   ].join(',');
   const args = ['-nostdin', '-hide_banner', '-xerror', ...(film ? [] : ['-threads', '1']), '-i', file,
@@ -138,6 +180,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
 
   const peak = film ? /True peak:\s+Peak:\s*(-?[\d.]+)\s*dBFS/i.exec(stderr) : null;
   const luma = lumaChanges(samples);
+  const blackBars = !film && info.video ? parseBlackBars(stderr, info.video.width, info.video.height) : null;
 
   return {
     decodeOk: !decodeError,
@@ -146,6 +189,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
     soundEnd: info.audio ? Math.min(dur, info.audio.duration) : 0,
     blackIntervals,
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
+    ...(blackBars ? { blackBars } : {}),
     freezeIntervals: still,
     ...(visual && { visualIssues: visual.finish(dur) }),
     silenceIntervals: pauses,
@@ -160,7 +204,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
 }
 
 // Decoding is most of the work of a check, so the signals of a take are kept beside it.
-const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 4, file: fileFingerprint(file) },
+const scanTake = (file, info) => cachedJson(path.dirname(file), 'analysis', { kind: 'take', v: 5, file: fileFingerprint(file) },
   () => measureVideoSignals(file, info, { timeoutMs: Math.max(90_000, info.duration * 300) }), { keep: s => s.decodeOk });
 
 const EDGE_SEC = 0.12;
@@ -285,7 +329,7 @@ export function checkLine(item, { asr, hasAudio, lufs = null }) {
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
   'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
-  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'LOUD_AUDIO',
+  'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'BLACK_BARS', 'LOUD_AUDIO',
   'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
 // faults of a sound that is dubbed or muted do not matter.
@@ -349,6 +393,16 @@ function speechRanges(transcript, { silent }) {
 export async function findSafeTrim(file, info) {
   const traits = takeTraits({ absPath: file }, info);
   return computeSafeAutoTrim(meantToHold(await scanTake(file, info), traits), { speech: speechRanges(readCachedTranscript(file), traits) });
+}
+
+// Letterbox/pillarbox bounds detected by ob_inspect, for ob_fix cropBars.
+export async function findBlackBars(file, info) {
+  if (!info.video) return null;
+  const traits = takeTraits({ absPath: file }, info);
+  if (traits.titleCard || info.synth === 'product') return null;
+  const signals = await scanTake(file, info);
+  if (!signals.decodeOk || signals.blackShare >= 0.5) return null;
+  return signals.blackBars || null;
 }
 
 // One broken file must not hide the results of the others. A tool that is missing or cannot start fails the call.
@@ -504,6 +558,16 @@ async function inspectOne(item, input) {
     // A cut from a dark to a bright shot is normal, a sudden exposure pop within a shot is not.
     jumps = signals.lumaJumps.filter(t => !signals.blackIntervals.some(([a, b]) => t > a - 0.1 && t < b + 0.1));
     if (jumps.length) issues.push({ code: 'LUMA_JUMP', msg: `${jumps.slice(0, 5).map(t => t.toFixed(1)).join('、')} 秒亮度突变，若不是切镜请看一下` });
+    if (signals.blackBars && !traits.titleCard && info.synth !== 'product') {
+      const b = signals.blackBars;
+      const pct = Math.round(b.share * 100);
+      const desc = b.kind === 'letterbox'
+        ? `上下有隐形黑边（顶 ${b.top}px、底 ${b.bottom}px，占画面 ${pct}%）`
+        : `左右有隐形黑边（左 ${b.left}px、右 ${b.right}px，占画面 ${pct}%）`;
+      issues.push({ code: 'BLACK_BARS', bars: b, msg: `${desc}，可用 ob_fix({cropBars:true}) 裁切满屏` });
+      if (!suggestedFix) suggestedFix = { op: 'crop_bars', cropBars: true };
+      else suggestedFix.cropBars = true;
+    }
   }
 
   const { line, lineMatch, issue } = usable
