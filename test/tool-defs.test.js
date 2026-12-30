@@ -180,6 +180,11 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
     fs.writeFileSync(file('card.html'), '<body><script>document.body.style.background=(window.__obParams&&window.__obParams.bg)||"#000";</script></body>', 'utf8');
     const recipePath = writeJson('card.recipe.json', { name: 'card-demo', kind: 'html', entry: 'card.html', duration: 0.5, fps: 12, resolution: '540p', defaults: { bg: '#224466' } });
     const rec = await call('ob_synth', { mode: 'html', htmlPath: recipePath, params: { bg: '#336699' }, out: file('recipe.mp4') });
+    const scenes = [{ id: 'a', html: '<p style="position:absolute;top:70%">字</p>' }, { id: 'b', html: '<b>b</b>' }];
+    const stills = await call('ob_synth', { mode: 'html', scenes, times: [0], subtitles: { y: 0.76 }, duration: 0.5, resolution: '540p', out: file('stills.jpg') });
+    assert.equal(stills.stills, 2);
+    const batch = await call('ob_synth', { mode: 'html', scenes, duration: 0.5, resolution: '540p', out: file('batch') });
+    assert.equal(batch.scenes.length, 2);
     assert.equal(rec.recipe, 'card-demo');
   }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
@@ -225,7 +230,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   assert.equal(stopped.phase, 'review');
 
   // Speech engines and Chrome are optional, so their fields cannot be produced on every machine.
-  const unreachable = { ob_synth: ['engine', 'segments', ...(hasChrome ? [] : ['warnings', 'recipe'])] };
+  const unreachable = { ob_synth: ['engine', 'segments', 'pending', ...(hasChrome ? [] : ['warnings', 'recipe', 'scenes', 'overlaps'])] };
   for (const tool of tools) {
     const missing = Object.keys(tool.outputSchema.properties).filter(k => !seen[tool.name].has(k) && !unreachable[tool.name]?.includes(k));
     assert.deepEqual(missing, [], `${tool.name} 声明了从未返回的字段`);

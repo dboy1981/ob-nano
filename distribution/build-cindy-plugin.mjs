@@ -110,7 +110,7 @@ const zhDescriptions = {
   ob_inspect: 'sharpness 局部锐度与参考图对比，hasPerson:false 跳过人脸。批量 L1 机器质检（解码/黑场/闪烁/整条没动/头尾坏段/响度/镜内变脸与定妆照或尾帧漂移/口型音画同步、danceBeats 舞蹈节奏与局部突变/可选转写与本机比脸）输出 ok/review/auto_trim/hard_fail 及定妆照并排联系表。compact 略过正常项，summary 只列统计和异常位置，handoff 另存交接。',
   ob_frame: 'photo 实物抠图、配准合成与像素检查。确定性提取尾帧、指定时刻/裁切帧、24kHz 音色样本、宫格切分、A/B 对照、切点微切片或整集角色比脸总检图 cast_sheet；strip 时间色带；分析镜头切换、相似镜头、多机位音频对齐与音乐节拍，music_video 生成唱跳分镜与剪辑模板。compact 压缩批量结果。',
   ob_fix: 'detailFilter 视频降噪锐化。纯音频裁剪、删段、拼接、变速、降噪、音量、淡入淡出和转码（MP3/WAV/FLAC/M4A/AAC）。零费用本机 FFmpeg 微创救镜（护语音 autoTrim、裁切、跨版拼镜、变速、推进、色彩拉齐、音画偏移 audioShift、配音贴合 dub/dubFit 与可选外部对口型桥接，dubRange 按镜选歌声），绝不覆写原片。',
-  ob_synth: 'product 实物摄影运镜、翻面与光效，sound 定时分层音效。零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡、Animatic、TTS（Kokoro/edge-tts/say，支持多行逐句时间与按 shotsPath+castPath 角色音色批量配音）、程序化配乐与音效）。',
+  ob_synth: 'product 实物摄影运镜、翻面与光效，sound 定时分层音效。零视频 API 本地合成（2.5D 运镜、无头 Chrome 动效卡（times 先出静帧并查字幕遮挡，scenes 一次渲染多个场景，自带 recipe:compare/zoom/callout）、Animatic、TTS（Kokoro/edge-tts/say，支持多行逐句时间与按 shotsPath+castPath 角色音色批量配音）、程序化配乐与音效）。',
   ob_render: 'output.quality 或 crf 控制编码，sharpness 复查细节。设计口播画面先用 ob_wiki 读取 key=ob-nano://skills/ob-nano-visual-director，maxChars=16000。output.visualReview 标注视觉复审点。支持纯音频时间线拼接、配乐、定时混音与导出。声明式 timeline.json 分段可续接硬件加速渲染（maxMB 限容、maxSeconds 时长检查、focus 主体取景、转场、画幅适配、推拉运镜、曲线变速、文字层、调色/LUT、J/L-Cut、-16 LUFS+BGM 压低与淡入淡出、字幕、NLE 导出），ops 编辑时间线（含 keep_sentences 按句选片、beats 按音乐节拍卡点），dryRun 渲染前体检并给出可套用的 suggestedOps，compact 只列变化，detail=handoff 另存交接。pipeline 可传 [inspect,safe_fix,reinspect,render,verify]。仅 pending=true 续调，长调用可用 finish=true。'
 };
 

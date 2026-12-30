@@ -267,3 +267,78 @@ test('PPT 与合成配乐不再列入工具说明，旧调用仍可用（标准 
   rpc('ob_synth', { mode: 'ppt', deck: { title: 'Deck', slides: [{ layout: 'cover', title: 'Deck' }] }, out: 'deck.pptx' });
   assert.ok(fs.existsSync(file('music.wav')) && fs.existsSync(file('deck.pptx')));
 });
+
+test('再次导出：没动过的剪映草稿原位更新；改过的先保住，nleReplace 才替换并备份', async t => {
+  const { file, write, rpc, draft } = project(t);
+  await takes.clip(file('a.mp4'), { d: 3, size: '320x180' });
+  const args = { timelinePath: 'timeline.json', draftOnly: true };
+  const put = (text, output = {}) => write('timeline.json', {
+    output: { path: '成片.mp4', resolution: '720p', nleInstall: true, nleDraftName: '口播 草稿', ...output },
+    clips: [{ src: 'a.mp4' }], subtitles: { cues: [{ start: 1, end: 2, text }] }
+  });
+  const library = () => fs.readdirSync(file('library')).filter(n => n !== 'root_meta_info.json').sort();
+  const store = () => JSON.parse(fs.readFileSync(path.join(file('library'), 'root_meta_info.json'), 'utf8')).all_draft_store;
+  const says = (dir, text) => JSON.stringify(draft(dir)).includes(text);
+  fs.mkdirSync(file('library'), { recursive: true });
+  fs.writeFileSync(path.join(file('library'), 'root_meta_info.json'), JSON.stringify({ all_draft_store: [{ draft_id: 'OTHER', draft_name: '别的草稿' }] }));
+
+  put('第一版');
+  const first = rpc('ob_render', args);
+  const id = draft(first.nleInstalledPath).id;
+  put('第二版');
+  const second = rpc('ob_render', args);
+  assert.equal(second.nleInstalledPath, first.nleInstalledPath);
+  assert.match(second.qcWarnings.join(), /已更新剪映里原来的草稿/);
+  assert.deepEqual(library(), ['口播 草稿']);
+  assert.ok(says(first.nleInstalledPath, '第二版') && !says(first.nleInstalledPath, '第一版'));
+  assert.equal(draft(first.nleInstalledPath).id, id, '草稿编号不变');
+  assert.deepEqual(store().map(d => d.draft_name), ['口播 草稿', '别的草稿']);
+  assert.equal(store()[0].draft_id, id);
+  assert.ok(!fs.readdirSync(first.nleInstalledPath).some(n => /installed|before/.test(n)), '记录只留在项目里');
+
+  // Somebody works on it in Jianying.
+  const content = path.join(first.nleInstalledPath, 'draft_content.json');
+  fs.writeFileSync(content, JSON.stringify({ ...JSON.parse(fs.readFileSync(content, 'utf8')), edited: '手工改动' }));
+  put('第三版');
+  const third = rpc('ob_render', args);
+  assert.match(third.qcWarnings.join(), /改动过，为保住改动另存/);
+  assert.deepEqual(library(), ['口播 草稿', '口播 草稿 (2)']);
+  assert.match(fs.readFileSync(content, 'utf8'), /手工改动/);
+
+  const newest = path.join(third.nleInstalledPath, 'draft_info.json');
+  fs.appendFileSync(newest, ' ');
+  put('第四版', { nleReplace: true });
+  const fourth = rpc('ob_render', args);
+  assert.equal(fourth.nleInstalledPath, third.nleInstalledPath);
+  assert.ok(says(fourth.nleInstalledPath, '第四版'));
+  assert.deepEqual(library(), ['口播 草稿', '口播 草稿 (2)']);
+  const kept = fs.readdirSync(path.dirname(fourth.nlePath)).filter(n => n.includes('_replaced_'));
+  assert.equal(kept.length, 1);
+  assert.ok(says(path.join(path.dirname(fourth.nlePath), kept[0]), '第三版'), '改过的旧版留在项目里');
+
+  // Another name is another draft; one deleted by hand is made again.
+  put('第五版', { nleDraftName: '新名字' });
+  rpc('ob_render', args);
+  assert.deepEqual(library(), ['口播 草稿', '口播 草稿 (2)', '新名字'].sort());
+  fs.rmSync(path.join(file('library'), '新名字'), { recursive: true });
+  assert.ok(fs.existsSync(rpc('ob_render', args).nleInstalledPath));
+});
+
+test('字幕压住文字层：预检就指出是哪一层；marginBottom 按离底比例算安全区', async t => {
+  const { file, write, rpc } = project(t);
+  await takes.clip(file('a.mp4'), { d: 3, size: '320x180' });
+  const timeline = {
+    output: { path: '成片.mp4', visualReview: true, platformSafeZone: 'douyin' }, clips: [{ src: 'a.mp4' }],
+    texts: [{ text: '图片来源：馆藏', y: 0.74, start: 0, end: 3 }, { text: '标题', y: 0.2, start: 0, end: 3 }],
+    subtitles: { mode: 'burn_in', y: 0.76, cues: [{ start: 1, end: 2, text: '压力要看这里' }] }
+  };
+  write('timeline.json', timeline);
+  const check = () => rpc('ob_render', { timelinePath: 'timeline.json', dryRun: true });
+  assert.deepEqual(check().visualIssues, [{ code: 'SUBTITLE_OVERLAP', layers: [1], cues: 1, start: 1, end: 2 }]);
+  timeline.texts[0].y = 0.3;
+  timeline.subtitles = { ...timeline.subtitles, y: undefined, marginBottom: 0.24 };
+  write('timeline.json', timeline);
+  const clean = check();
+  assert.deepEqual(clean.visualIssues, []);
+  assert.doesNotMatch(clean.warnings.join(), /遮挡区/);
+});

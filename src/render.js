@@ -14,7 +14,7 @@ import { FIT_MODES, normalizeFocus, assertLook, assertTransition, fitGraph, grad
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
-import { normalizeTexts, prewarmTextPngs, textHtml, textPng } from './text-layers.js';
+import { normalizeTexts, prewarmTextPngs, textBox, textHtml, textPng } from './text-layers.js';
 import { cacheDir, cachedJson, contentDigest, fileFingerprint, hashKey, readJsonCache, writeJsonCache } from './cache.js';
 import { throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, callBudgetMs, detectHardwareEncoder, detectSubtitleFont, envNumber, hasFfmpegFilter, locateTools, probeMedia, runFfmpeg, videoCodecArgs, writeConcatList } from './ffmpeg.js';
@@ -36,7 +36,7 @@ import { alignLine, lineLimit, runsOn, settleWords, speechUnits, strayCues, sync
 import { estimateSpeechSeconds } from './compile.js';
 import { resolveCanvasSize } from './synth.js';
 import { normalizePathKey } from './productions.js';
-import { reviewLayout, repeatedRanges, reviewSafeZone } from './visual-review.js';
+import { reviewLayout, repeatedRanges, reviewSafeZone, reviewSubtitleOverlap, subtitleBand } from './visual-review.js';
 import { preflight } from './preflight.js';
 import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { unresolvedTakeWarnings } from './take-findings.js';
@@ -1069,15 +1069,26 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     if (texts.some(t => !draftOnly || t.text == null)) warnings.push('本机没有 Chrome / Chromium，texts 文字层未渲染（可设置 OB_NANO_CHROME）');
     if (burn && !draftOnly && !hasAssFilter) warnings.push('FFmpeg 不含 libass，本机也没有 Chrome，字幕没有烧进画面，只输出 SRT');
   }
+  if (visualReview) {
+    if (outSpec.platformSafeZone) {
+      const subY = burn ? (subSpec.y ?? (subSpec.marginBottom != null ? 1 - Number(subSpec.marginBottom) : 0.88)) : null;
+      visualIssues.push(...reviewSafeZone(texts, outSpec.platformSafeZone, { subtitleY: subY }));
+    }
+    if (burn) visualIssues.push(...reviewSubtitleOverlap(
+      texts.map(t => ({ ...t, box: textBox(t, targetSize.width, targetSize.height) })).filter(t => t.box),
+      allCues.map(c => {
+        const lines = (subSpec.avoidEdgePunctuation !== false ? wrapAvoidEdgePunctuation(c.text, lineLimit(c.text, maxChars)) : c.text).split(/\r?\n/);
+        const units = Math.max(...lines.map(l => [...l].reduce((n, ch) => n + (ch.codePointAt(0) < 128 ? 0.55 : 1), 0)));
+        // A size in the timeline is in pixels of the film.
+        return { ...c, box: subtitleBand({ ...subSpec, fontSize: subSpec.fontSize ?? (targetSize.height >= 1600 ? 52 : 42), lines: lines.length, units }, { ...targetSize, scale: 1 }) };
+      })
+    ));
+  }
   if (dryRun) {
     if (maxSeconds != null && totalDuration > maxSeconds) {
       warnings.push(`预计 ${totalDuration}s，超过 ${maxSeconds}s，请先用 ob_compile 审片选句或缩短时间线`);
     }
     const found = preflight({ tl, clips: resolvedClips, pieces, width, height, preview, texts });
-    if (visualReview && outSpec.platformSafeZone) {
-      const subY = subMode === 'burn_in' ? (subSpec.y ?? (subSpec.marginBottom != null ? 1 - Number(subSpec.marginBottom) / height : 0.88)) : null;
-      visualIssues.push(...reviewSafeZone(texts, outSpec.platformSafeZone, { subtitleY: subY }));
-    }
     return {
       dryRun: true,
       ...(visualReview && { visualIssues }),
@@ -1208,10 +1219,11 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           : null;
         const installed = installJianyingDraft(nlePath, {
           targetRoot,
-          draftName: outSpec.nleDraftName ? String(outSpec.nleDraftName) : null
+          draftName: outSpec.nleDraftName ? String(outSpec.nleDraftName) : null,
+          replace: outSpec.nleReplace === true
         });
         if (installed.installed) nleInstalledPath = installed.installedDir;
-        else if (installed.warnings?.length) warnings.push(...installed.warnings);
+        warnings.push(...(installed.warnings ?? []));
       }
     }
     return { nlePath, nleInstalledPath };

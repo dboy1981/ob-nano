@@ -14,8 +14,8 @@
     "en": "locales/en.json",
     "zh-CN": "locales/zh-CN.json"
   },
-  "version": "0.4.0",
-  "releaseNotes": "OpenBacklot Nano v0.4.0: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
+  "version": "0.5.0",
+  "releaseNotes": "OpenBacklot Nano v0.5.0: stateless 8-tool MCP video engine & local grep/LLM wiki memory.",
   "entry": "main.js",
   "command": "ob-nano",
   "settingsHtml": "settings.html",
@@ -53,7 +53,7 @@
               "lint",
               "productions"
             ],
-            "description": "index lists pages; productions lists projects; lint checks links & rebuilds INDEX.md"
+            "description": "productions lists projects; lint checks links & rebuilds INDEX.md"
           },
           "category": {
             "enum": [
@@ -75,11 +75,11 @@
           },
           "query": {
             "type": "string",
-            "description": "Search words (any may match), or a pattern when regex=true; empty lists all"
+            "description": "Search words (any may match); empty lists all"
           },
           "regex": {
             "type": "boolean",
-            "description": "Treat query as a case-insensitive regular expression"
+            "description": "query is a case-insensitive regex"
           },
           "tags": {
             "type": "array",
@@ -96,7 +96,7 @@
               "project",
               "system"
             ],
-            "description": "Layer. Default all for reading, user for write/forget/lint; project needs projectDir; global is an old name for user"
+            "description": "Default all for reading, user for write/forget/lint; project needs projectDir; global = user"
           },
           "projectDir": {
             "type": "string",
@@ -115,7 +115,7 @@
           },
           "section": {
             "type": "string",
-            "description": "For read: return only this heading"
+            "description": "read: only this heading (saves tokens)"
           },
           "title": {
             "type": "string",
@@ -150,7 +150,7 @@
           },
           "maxChars": {
             "type": "integer",
-            "description": "Characters returned by read, 200-32000 (default 4000)"
+            "description": "read: 200-32000 characters (default 4000)"
           }
         },
         "required": [
@@ -192,15 +192,15 @@
           },
           "reportPath": {
             "type": "string",
-            "description": "Report to read, from an earlier reply"
+            "description": "Report to read"
           },
           "handoffPath": {
             "type": "string",
-            "description": "Handoff file to resume; pass no other argument"
+            "description": "Handoff to resume; pass nothing else"
           },
           "section": {
             "type": "string",
-            "description": "Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings, scenes..."
+            "description": "Report list: compiled, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings..."
           },
           "id": {
             "type": "string",
@@ -223,7 +223,7 @@
           },
           "shotsPath": {
             "type": "string",
-            "description": "JSON file: shots array or {shots:[...]}"
+            "description": "JSON: shots array or {shots:[...]}"
           },
           "timelinePath": {
             "type": "string",
@@ -413,18 +413,18 @@
           },
           "src": {
             "type": "string",
-            "description": "Source file (for cast_sheet: shots.json; for sync: reference recording)"
+            "description": "Source (cast_sheet: shots.json; sync: reference recording)"
           },
           "out": {
             "type": "string",
-            "description": "Output file. Several images get _01, _02... before the extension"
+            "description": "Output file. Several images get _01, _02..."
           },
           "outPaths": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "One output per time or grid panel, instead of out"
+            "description": "One path per time or panel, instead of out"
           },
           "times": {
             "type": "array",
@@ -442,22 +442,22 @@
           },
           "mv": {
             "type": "object",
-            "description": "music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] absolute song seconds for singing}"
+            "description": "music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] song seconds}"
           },
           "range": {
             "type": "array",
             "items": {
               "type": "number"
             },
-            "description": "music_video/strip/scenes/extract_audio: [start, end] seconds"
+            "description": "strip/scenes/extract_audio/music_video: [start, end]"
           },
           "grid": {
             "type": "object",
-            "description": "slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (e.g. \"9:16\": warn if panels differ)}"
+            "description": "slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (warns if panels differ)}"
           },
           "compareSrc": {
             "type": "string",
-            "description": "Second file for pair/seam; cast.json for cast_sheet; file/folder for similar/sync"
+            "description": "pair/seam: second file; cast_sheet: cast.json; similar/sync: file or folder"
           },
           "window": {
             "type": "array",
@@ -497,11 +497,11 @@
           },
           "out": {
             "type": "string",
-            "description": "New .mp4, audio-only .mp3/.wav/.flac/.m4a/.aac, or image (.png/.jpg/.webp with redactions), distinct from sources"
+            "description": "New .mp4, .mp3/.wav/.flac/.m4a/.aac, or image (.png/.jpg/.webp with redactions), never a source"
           },
           "audio": {
             "type": "object",
-            "description": "Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut} on the joined result, fades in seconds"
+            "description": "Audio output only: {volume:0–4, denoise:true, fadeIn, fadeOut (s)}"
           },
           "detailFilter": {
             "type": "object",
@@ -552,7 +552,7 @@
           },
           "zoomEnd": {
             "type": "number",
-            "description": "Final zoom of a slow push-in, 1-1.6"
+            "description": "Push-in to this zoom, 1-1.6"
           },
           "colorRef": {
             "type": "string",
@@ -560,11 +560,11 @@
           },
           "audioShift": {
             "type": "number",
-            "description": "Shift audio by -5..5 s (+ delays it)"
+            "description": "Shift audio -5..5 s (+ delays)"
           },
           "dub": {
             "type": "string",
-            "description": "Local audio file to replace clip sound"
+            "description": "Audio file to replace clip sound"
           },
           "dubRange": {
             "type": "array",
@@ -575,7 +575,7 @@
           },
           "dubFit": {
             "type": "boolean",
-            "description": "Align dub to speech/motion, tempo 0.88-1.15x (default true)"
+            "description": "Align dub to speech/motion, 0.88-1.15x (default true)"
           },
           "lipSync": {
             "type": "boolean",
@@ -587,7 +587,7 @@
               "none",
               "cpu"
             ],
-            "description": "auto (default) falls back to CPU; none and cpu force it"
+            "description": "auto (default) falls back to CPU"
           }
         },
         "required": [
@@ -597,7 +597,7 @@
     },
     {
       "name": "ob_synth",
-      "description": "Local creation. product: relief camera, flip and lighting. 25d: flat move. html: Chrome animation. animatic: slides. tts: voice. sfx: timed sound effects. Assemble with ob_render, where music comes from your own file (audio.bgm). Existing out is replaced.",
+      "description": "Local creation. product: relief camera, light. 25d: flat move. html: Chrome animation, times first for stills. animatic: slides. tts: voice. sfx: sounds. Repeat pending calls. Assemble with ob_render (music: audio.bgm). Existing out is replaced.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -622,7 +622,7 @@
           },
           "out": {
             "type": "string",
-            "description": "Output file (.mp4/.mov/.webm/.wav/.m4a/.mp3), or folder for tts batch"
+            "description": "Output file; folder for scenes and tts batch; .png/.jpg for times"
           },
           "image": {
             "type": "string",
@@ -630,7 +630,7 @@
           },
           "product": {
             "type": "object",
-            "description": "preset or keys,back,edge,depth,light,thickness,relief,background(path or museum_dark/obsidian/warm_slate),color,particles,beam,reflection,vignette,bottomScrim,topScrim. See ob-nano://skills/ob-nano-product-cinematography"
+            "description": "preset or keys, light, background, relief, topScrim...: see ob-nano://skills/ob-nano-product-cinematography"
           },
           "sound": {
             "type": "object",
@@ -657,7 +657,7 @@
               "pan_right",
               "breathe"
             ],
-            "description": "25d: camera move (auto = zoom_in)"
+            "description": "25d move (auto = zoom_in)"
           },
           "duration": {
             "type": "number",
@@ -693,11 +693,29 @@
           },
           "htmlPath": {
             "type": "string",
-            "description": "html: .html or recipe.json"
+            "description": "html: .html, recipe.json or recipe:compare/zoom/callout"
           },
           "params": {
             "type": "object",
             "description": "html: __obParams JSON"
+          },
+          "scenes": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "html: many clips, [{id,htmlPath,params,duration,out}]"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "html: stills at these seconds, as one sheet"
+          },
+          "subtitles": {
+            "type": "object",
+            "description": "With times: {y,fontSize} of the film; reports text underneath"
           },
           "transparent": {
             "type": "boolean",

@@ -1,5 +1,6 @@
 // Zero-dependency NLE timeline exporters: FCPXML 1.9, OpenTimelineIO (.otio),
 // and Jianying Pro multi-track draft packages (macOS / Windows v5.9+ compatible).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import {
   detectJianyingDraftRoot as detectJianyingDraftRootPure,
   parseCssColorRgb
 } from "./jianying-draft.js";
-import { atomicWriteFile, removeSafe, renameSafe } from "./security.js";
+import { atomicWriteFile, removeSafe, renameSafe, samePath } from "./security.js";
 
 export function detectJianyingDraftRoot(
   platform = process.platform,
@@ -243,10 +244,56 @@ export function writeJianyingDraft(draftDir, spec = {}) {
   return { dir: absDir, materialsSizeBytes, coverFile, ...pkg };
 }
 
+// What was installed from this project, kept beside the project's own copy of the draft. It tells a later install
+// which draft in the library is this one, and whether somebody has worked on it in Jianying since.
+const INSTALL_RECORD = 'ob-nano-installed.json';
+const DRAFT_JSON = ['draft_info.json', 'draft_content.json'];
+const PROJECT_ONLY = new Set([INSTALL_RECORD, 'root_meta_info.before.json']);
+
+const draftDigest = dir => Object.fromEntries(DRAFT_JSON.map(name => {
+  const file = path.join(dir, name);
+  return [name, fs.existsSync(file) ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null];
+}));
+
+function readInstallRecord(srcDir, rootDir, wanted, platform) {
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(path.join(srcDir, INSTALL_RECORD), 'utf8'));
+  } catch {
+    return null;
+  }
+  const { folder, draftId, digest } = record ?? {};
+  // The folder is one plain name inside the library; anything else is not ours to replace.
+  if (typeof folder !== 'string' || !folder || folder !== path.basename(folder) || folder.startsWith('.') || typeof draftId !== 'string' || !draftId) return null;
+  const dir = path.join(rootDir, folder);
+  if (record.wanted !== wanted || !samePath(String(record.root), rootDir, platform) || !fs.existsSync(dir)) return null;
+  let meta = {};
+  try {
+    meta = JSON.parse(fs.readFileSync(path.join(dir, 'draft_meta_info.json'), 'utf8')) ?? {};
+  } catch {} // some Jianying versions encrypt their files once they have opened a draft
+  const now = draftDigest(dir);
+  return { folder, dir, draftId, sameDraft: (meta.draft_id ?? draftId) === draftId,
+    untouched: (meta.draft_name ?? folder) === folder && DRAFT_JSON.every(name => now[name] === digest?.[name]) };
+}
+
+function moveDir(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    fs.renameSync(from, to);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    copyDirTreeSync(from, to);
+    removeSafe(from, { recursive: true });
+  }
+}
+
 // Install a built Jianying draft folder into the local Jianying Pro library and register root_meta_info.json atomically.
+// The draft installed from the same project before is updated in place as long as nobody has changed it in Jianying.
+// A changed one is kept and a new draft added, unless replace is set: then the old one moves next to the project.
 export function installJianyingDraft(sourceDraftDir, {
   targetRoot = null,
   draftName = null,
+  replace = false,
   platform = process.platform,
   env = process.env,
   homeDir = os.homedir(),
@@ -270,7 +317,7 @@ export function installJianyingDraft(sourceDraftDir, {
   const metaFile = path.join(srcDir, 'draft_meta_info.json');
   const draftInfo = JSON.parse(fs.readFileSync(infoFile, 'utf8'));
   const draftMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-  const draftId = String(draftInfo.id || draftMeta.draft_id);
+  const builtId = String(draftInfo.id || draftMeta.draft_id);
 
   const indexPath = path.join(rootDir, 'root_meta_info.json');
   let indexData = null;
@@ -284,14 +331,37 @@ export function installJianyingDraft(sourceDraftDir, {
     }
   }
 
-  const finalName = pickUniqueDraftName(rootDir, draftName || draftMeta.draft_name || draftInfo.name || path.basename(srcDir), existingNames);
+  const wanted = String(draftName || draftMeta.draft_name || draftInfo.name || path.basename(srcDir));
+  const before = readInstallRecord(srcDir, rootDir, wanted, platform);
+  const warnings = [];
+  let old = before?.sameDraft && (before.untouched || replace) ? before : null;
+  let backup = null;
+  const parked = path.join(rootDir, `.ob-nano-old-${builtId}-${process.pid}`);
+  if (old) {
+    try {
+      fs.renameSync(old.dir, parked); // fails on Windows while Jianying has the draft open
+    } catch {
+      warnings.push(`剪映里的草稿「${old.folder}」正被占用，没有更新，另存了一份新的；关闭剪映后可再导出一次`);
+      old = null;
+    }
+  } else if (before?.sameDraft) {
+    warnings.push(`剪映里的草稿「${before.folder}」在装入后改动过，为保住改动另存了一份新的；确定要用新版替换，请设 output.nleReplace:true（旧版会移到项目里备份）`);
+  }
+  const draftId = old ? old.draftId : builtId;
+  const finalName = old ? old.folder : pickUniqueDraftName(rootDir, wanted, existingNames);
   const destDir = path.join(rootDir, finalName);
   const stageDir = path.join(rootDir, `.ob-nano-stage-${draftId}-${process.pid}`);
-  removeSafe(stageDir);
+  const restore = () => {
+    if (!old || !fs.existsSync(parked)) return;
+    if (fs.existsSync(destDir)) removeSafe(destDir, { recursive: true });
+    fs.renameSync(parked, old.dir);
+  };
 
   try {
+    removeSafe(stageDir, { recursive: true });
     // Avoid fs.cpSync native fast-path aborts (0xC0000409) on non-ASCII Windows paths (Node.js #63970).
     copyDirTreeSync(srcDir, stageDir);
+    for (const name of PROJECT_ONLY) removeSafe(path.join(stageDir, name));
     const materialsSizeBytes = totalDirBytes(path.join(stageDir, 'Resources'));
     const coverFile = String(draftMeta.draft_cover || '').trim();
 
@@ -300,6 +370,7 @@ export function installJianyingDraft(sourceDraftDir, {
       if (!fs.existsSync(p)) continue;
       let obj = JSON.parse(fs.readFileSync(p, 'utf8'));
       obj = replaceDraftPlaceholders(obj, destDir, srcDir);
+      if (draftId !== builtId) obj = JSON.parse(JSON.stringify(obj).split(builtId).join(draftId));
       if (jsonName === 'draft_info.json' || jsonName === 'draft_content.json') {
         obj.name = finalName;
       } else if (jsonName === 'draft_meta_info.json') {
@@ -331,22 +402,37 @@ export function installJianyingDraft(sourceDraftDir, {
       });
       indexData.all_draft_store = [
         entry,
-        ...indexData.all_draft_store.filter(item => item?.draft_id !== draftId)
+        ...indexData.all_draft_store.filter(item => item?.draft_id !== draftId && (!old || item?.draft_fold_path !== destDir))
       ];
       atomicWriteFile(indexPath, JSON.stringify(indexData, null, 2) + '\n');
       indexUpdated = true;
     }
 
+    if (old) {
+      if (old.untouched) {
+        try { removeSafe(parked, { recursive: true }); } catch {}
+      } else {
+        backup = path.join(path.dirname(srcDir), `${path.basename(srcDir)}_replaced_${nowMs}`);
+        moveDir(parked, backup);
+      }
+      warnings.push(`已更新剪映里原来的草稿「${finalName}」${backup ? `，改动过的旧版移到了 ${path.basename(backup)}` : ''}；剪映正开着的话，请重启后再打开这份草稿`);
+    }
+    atomicWriteFile(path.join(srcDir, INSTALL_RECORD), JSON.stringify({ root: rootDir, folder: finalName, wanted, draftId, digest: draftDigest(destDir) }, null, 2) + '\n');
+
     return {
       installed: true,
       installedDir: destDir,
+      replaced: Boolean(old),
+      ...(backup && { backup }),
+      ...(warnings.length && { warnings }),
       draftName: finalName,
       draftId,
       indexUpdated,
       materialsSizeBytes
     };
   } catch (err) {
-    removeSafe(stageDir);
+    try { removeSafe(stageDir, { recursive: true }); } catch {}
+    restore();
     throw err;
   }
 }

@@ -147,6 +147,42 @@ export function repeatedRanges(clips) {
   return issues;
 }
 
+// Where burnt-in subtitles lie, in pixels of the canvas: y is the bottom edge of the last line, not its middle.
+// fontSize is meant for a short side of 1080 px; scale: canvas pixels per such pixel. units: widest line in characters.
+export function subtitleBand({ y = null, marginBottom = null, fontSize = null, lines = 2, units = null } = {}, { width, height, scale = Math.min(width, height) / 1080 }) {
+  const bottom = y != null ? Math.min(0.98, Math.max(0.05, Number(y)))
+    : 1 - (marginBottom != null ? Math.min(0.9, Math.max(0.02, Number(marginBottom))) : 0.12);
+  const px = (Number(fontSize) || (height > width ? 52 : 42)) * scale;
+  const half = Math.min(width * 0.96, (units ?? (width > height ? 24 : 16)) * px + 36 * scale) / 2;
+  return [width / 2 - half, bottom * height - lines * px * 1.35 - 8 * scale, width / 2 + half, bottom * height + 8 * scale].map(Math.round);
+}
+
+// Two boxes [x0, y0, x1, y1] that touch at the edge are fine; a quarter of the flatter one covered is not.
+export function boxesCollide(a, b) {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
+  const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  return w > 0 && h > Math.min(a[3] - a[1], b[3] - b[1]) * 0.25;
+}
+
+// Different texts of a page under the subtitles, in reading order.
+export function coveredText(boxes, band) {
+  return [...new Set(boxes.filter(b => boxesCollide(b.box, band)).map(b => b.text))];
+}
+
+// Text layers against the subtitle cues shown at the same time. layers: [{ index, start, end, box }];
+// cues: [{ start, end, box }]. One finding per layer.
+export function reviewSubtitleOverlap(layers, cues) {
+  const issues = [];
+  for (const layer of layers) {
+    const hits = cues.filter(c => Math.min(c.end, layer.end) - Math.max(c.start, layer.start) > 0.04 && boxesCollide(layer.box, c.box));
+    if (hits.length) issues.push({
+      code: 'SUBTITLE_OVERLAP', layers: [layer.index + 1], cues: hits.length,
+      start: round(Math.max(layer.start, hits[0].start)), end: round(Math.min(layer.end, hits.at(-1).end))
+    });
+  }
+  return issues;
+}
+
 // Normalized [x0, y0, x1, y1] UI occlusion zones for common vertical/horizontal social platforms.
 export const PLATFORM_SAFE_ZONES = Object.freeze({
   douyin: Object.freeze([

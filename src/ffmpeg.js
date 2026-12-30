@@ -526,6 +526,9 @@ export async function inspectEnv({ wikiDir, systemWikiDir = null, userPreference
     optional: {
       whisper: Boolean(tools.whisper),
       whisperModel: findWhisperModel() ? path.basename(findWhisperModel()) : null,
+      ...(tools.whisper && /^ggml-(tiny|base)/i.test(path.basename(findWhisperModel() || '')) && {
+        whisperNote: '当前模型听中文错字较多，口播建议换 ggml-large-v3-turbo-q5_0.bin（547 MB），下载方式见 ob-nano-setup 第 7 节'
+      }),
       chrome: Boolean(tools.chrome),
       tts,
       faceCheck: Boolean(findFaceBridge()),

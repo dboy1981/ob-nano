@@ -3,7 +3,7 @@ import { need } from './security.js';
 // Keep private editorial metadata readable, but never silently apply an entire clip
 // when a caller explicitly requested an in/out point in the wrong dialect.
 const outputKeys = new Set(
-  'path aspect resolution fps fit visualReview verifySheet maxSeconds maxMB maxTruePeakDb hwAccel exportNle nleCopyMedia nleInstall nleDraftName nleCover crf quality sharpness'.split(
+  'path aspect resolution fps fit visualReview verifySheet maxSeconds maxMB maxTruePeakDb hwAccel exportNle nleCopyMedia nleInstall nleDraftName nleReplace nleCover crf quality sharpness'.split(
     ' '
   )
 );
@@ -65,6 +65,7 @@ export function videoSettings(tl, preview, dryRun, warnings) {
       (typeof o.nleInstall === 'string' && o.nleInstall.trim().length > 0),
     'output.nleInstall 须为布尔值或目录路径'
   );
+  need(o.nleReplace == null || typeof o.nleReplace === 'boolean', 'output.nleReplace 须为布尔值');
   need(
     o.nleDraftName == null || (typeof o.nleDraftName === 'string' && o.nleDraftName.trim().length > 0),
     'output.nleDraftName 须为非空字符串'

@@ -1,6 +1,6 @@
 {
   "name": "ob-nano",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "OpenBacklot Nano: stateless, zero-database, zero-dependency MCP video production engine & lightweight grep + LLM wiki memory for any AI Agent platform",
   "license": "MIT",
   "repository": {
@@ -42,6 +42,7 @@
     "./black-bars": "./src/black-bars.js",
     "./redact": "./src/redact.js",
     "./motion-recipe": "./src/motion-recipe.js",
+    "./builtin-recipes": "./src/builtin-recipes.js",
     "./lookdev-diff": "./src/lookdev-diff.js",
     "./temporal-stability": "./src/temporal-stability.js",
     "./rational-time": "./src/rational-time.js",

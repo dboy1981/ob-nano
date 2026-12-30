@@ -83,7 +83,10 @@ Only if the user wants dialogue transcribed (for subtitles or cutting between se
    - macOS: `brew install whisper-cpp`.
    - Windows: from https://github.com/ggml-org/whisper.cpp/releases take `whisper-bin-x64.zip` (about 8 MB), or a `whisper-bin-win-cuda-…-x64.zip` (about 700 MB) for an NVIDIA card. Not every release has files; go back to the newest one that does (`b5907` is tested). Unpack it and copy everything in `Release\`, `whisper-cli.exe` and all `.dll` files, into `%USERPROFILE%\.ob-nano\bin\`. If it does not start (missing `VCRUNTIME140.dll` or `VCOMP140.dll`), install the Microsoft Visual C++ Redistributable (x64).
    - Linux: take `whisper-bin-ubuntu-x64.tar.gz` from the same page or build it, and set `OB_NANO_WHISPER` to `whisper-cli` if it is not on `PATH`.
-2. Download one multilingual model into `~/.ob-nano/models/` (Windows: `%USERPROFILE%\.ob-nano\models\`; e.g. `ggml-base.bin` for speed, `ggml-large-v3-turbo.bin` for accuracy) from the whisper.cpp model list on Hugging Face or a mirror the user trusts.
+2. Download one multilingual model into `~/.ob-nano/models/` (Windows: `%USERPROFILE%\.ob-nano\models\`). OB-Nano prefers `large-v3-turbo` when several are there.
+   - **Chinese speech: `ggml-large-v3-turbo-q5_0.bin` (547 MB).** `ggml-base.bin` (142 MB) is quicker but gets many Chinese words wrong; keep it for English or a rough look.
+   - Source: https://huggingface.co/ggerganov/whisper.cpp. Where Hugging Face is blocked (中国大陆), the same file is on ModelScope: `curl -L -o ggml-large-v3-turbo-q5_0.bin https://modelscope.cn/models/OllmOne/whisper.cpp/resolve/master/ggml-large-v3-turbo-q5_0.bin` (uploaded by a user, so check it).
+   - Check the SHA-1 against the whisper.cpp model list before use: `e050f7970618a659205450ad97eb95a18d69c9ee` (macOS/Linux `shasum <file>`, Windows `certutil -hashfile <file> SHA1`). Delete the file if it differs.
 3. Call `ob_env` and confirm `optional.whisper: true` and `optional.whisperModel` names the file. Then run `ob_inspect({path, transcribe:"true"})` on a short clip: finding the program does not prove that it starts.
 
 Without Whisper, subtitles follow the pauses in the speech, which is less exact under music. A `.srt` from another tool also works through `subtitles.srtPath`.

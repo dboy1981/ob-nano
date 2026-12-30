@@ -40,7 +40,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/频闪/细微抖动 `SUBTLE_FLICKER`/运动掉帧 `FRAME_STUTTER`/整条没动/头尾坏段/中途定格/断声/爆音/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型，新版本又犯同样问题时提醒换做法；一个文件损坏不影响其余，没改过的文件不重复解码；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 与靶标对照图（自动返回结构相似度、亮度/反差、RGB 色偏与变化区域占比 `diff`；可用 `crop` 放大同一区域，改动没生效时会提醒）、切点微切片与整集角色比脸总检图 `cast_sheet`；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
 | `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、推进、色彩拉齐、视频与截图局部遮挡打码 `redactions`、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
-| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，支持通过 `params` 注入 `window.__obParams`/`window.__obMeta` 及可复用 `recipe.json` 动效配方，画面没动时会提醒）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、定点音效 |
+| `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，支持通过 `params` 注入 `window.__obParams`/`window.__obMeta` 及可复用 `recipe.json` 动效配方，画面没动时会提醒；`times` 先出静帧拼图并指出会被字幕压住的字，`scenes` 一次渲染多个页面，自带 `recipe:compare` 双图对比、`recipe:zoom` 局部放大、`recipe:callout` 标注）、3D/WebGL 白模预演（如本地 Three.js 场景，无需独立显卡）、Animatic、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、定点音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕支持显式 `cues`/`srtPath`（`sync` 可按人声重新对时间）、转写或 `audio.voiceover` 全片旁白，原文和译文都按说话时间出现和消失，支持与自定义 `y`/`marginBottom`/`color`；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、横竖排片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + 多轨 `audio.bgmTracks` 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映命名多轨草稿包（支持 `nleInstall` 自动写入本机草稿库与 `nleCover` 封面）/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音、剪映缺独立字幕轨和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
 ## 实物微距与清晰度检查
@@ -159,7 +159,7 @@ node bin/ob-nano.js skills read ob-nano
 
 固定流程检查整段源素材，自动剪掉黑场或定格的头尾，不会剪到人声。临时副本复检通过后只在本次渲染中套用裁切，保留原片和时间线。文字、音效、手写字幕（含 `srtPath`）和配乐的进出点会跟着画面前移，回执用 `realigned` 说明挪动了几处。锁定、变速、带转场或叠加层、手动设过 `trim`、`focus` 或 `audio` 的镜头，要剪掉一半以上的镜头，以及剪掉后会伤到旁白、音效或字幕的镜头，都留给你决定，`checks` 的 `affects` 会写明伤到哪一层。配音比画面长、结尾会被切掉时也会停下。有镜头要处理时停止渲染并返回 `phase:"review"`，`checks` 用 `blocked` 一次标出全部卡住的镜头，能直接修的附上 `suggestedOps`，用 `ops` 套用后再调用一次。已质检的时间线可省略 `pipeline` 直接渲染。
 
-想在剪映里自己精修、不等成片时，传 `draftOnly:true`：不渲染视频，只按时间线写出剪辑工程（`output.exportNle`，默认 `jianying`），设了 `output.nleInstall` 就直接装进本机剪映。推拉运镜、取景焦点和配乐避让人声会成为剪映里可调的关键帧。这种方式没有成片检查，画面和声音要自己看一遍。`preview:true` 也会同时写出工程，但不装进剪映。
+想在剪映里自己精修、不等成片时，传 `draftOnly:true`：不渲染视频，只按时间线写出剪辑工程（`output.exportNle`，默认 `jianying`），设了 `output.nleInstall` 就直接装进本机剪映。再次导出会更新原来那份草稿；在剪映里改过的会保留并另存新的，设 `output.nleReplace` 才替换，旧版留作备份。推拉运镜、取景焦点和配乐避让人声会成为剪映里可调的关键帧。这种方式没有成片检查，画面和声音要自己看一遍。`preview:true` 也会同时写出工程，但不装进剪映。
 
 ```json
 {"timelinePath":"timeline.json","draftOnly":true}
@@ -244,7 +244,7 @@ node bin/ob-nano.js host setup claude-code   # 加 --roots "<文件夹>" 可限�
 
 ### 可选：语音转写
 
-`ob_inspect` 可以用本地 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 转写台词，返回句级时间戳，词级时间戳写入缓存 JSON。`(Bell)`、`♪` 这类声音标注不算人声；时间线片段写 `dialogue: ""` 表示这一镜没有台词。安装 `whisper-cli`（macOS：`brew install whisper-cpp`；Windows：从 [whisper.cpp 发布页](https://github.com/ggml-org/whisper.cpp/releases) 下载 `whisper-bin-x64.zip`，解压后把 `whisper-cli.exe` 和全部 `.dll` 一起放进 `%USERPROFILE%\.ob-nano\bin\`），再把多语言 ggml 模型（如 `ggml-base.bin`、`ggml-large-v3-turbo.bin`）放进 `~/.ob-nano/models/`（或设置 `OB_NANO_WHISPER_MODEL`）。`OB_NANO_WHISPER_LANG` 指定语言（默认 `auto`）。不配置也不影响其他功能，只是跳过转写。
+`ob_inspect` 可以用本地 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) 转写台词，返回句级时间戳，词级时间戳写入缓存 JSON。`(Bell)`、`♪` 这类声音标注不算人声；时间线片段写 `dialogue: ""` 表示这一镜没有台词。安装 `whisper-cli`（macOS：`brew install whisper-cpp`；Windows：从 [whisper.cpp 发布页](https://github.com/ggml-org/whisper.cpp/releases) 下载 `whisper-bin-x64.zip`，解压后把 `whisper-cli.exe` 和全部 `.dll` 一起放进 `%USERPROFILE%\.ob-nano\bin\`），再把多语言 ggml 模型放进 `~/.ob-nano/models/`（或设置 `OB_NANO_WHISPER_MODEL`）。中文口播建议用 `ggml-large-v3-turbo-q5_0.bin`（547 MB），`ggml-base.bin` 错字较多；国内可用的下载地址和校验值见 `ob-nano-setup` Skill。`OB_NANO_WHISPER_LANG` 指定语言（默认 `auto`）。不配置也不影响其他功能，只是跳过转写。
 
 转写结果缓存在素材旁的 `.ob-cache/`（渲染分段缓存在 `timeline.json` 旁）。该目录可随时删除，不会提交，也不会打进安装包。
 

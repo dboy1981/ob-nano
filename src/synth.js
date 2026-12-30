@@ -1,14 +1,14 @@
 // ob_synth: Zero-video-API local synthesis (2.5D motion, headless HTML motion, animatic, offline TTS, procedural score & SFX).
+import { resolveCanvasSize } from './canvas-size.js';
 import { cueTrack, isMaterial } from './sound-design.js';
 import { shootProduct } from './product.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, synthTag, writeConcatList } from './ffmpeg.js';
-import { captureHtmlStill, htmlWithLinkedScripts, looksAnimated, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
+import { locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, synthTag, writeConcatList } from './ffmpeg.js';
+import { synthHtml } from './html-scenes.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
-import { resolveRecipeParams, validateMotionRecipe } from './motion-recipe.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
 import { NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { LAST_BREATH, measureDub } from './sound.js';
@@ -16,16 +16,7 @@ import { formatSrt } from './subtitles.js';
 import { fileNameOf, loadShots } from './takes.js';
 import { transcribeMedia } from './transcribe.js';
 
-export function resolveCanvasSize(aspect = '9:16', resolution = '1080p') {
-  const shortSide = resolution === '540p' ? 540 : (resolution === '720p' ? 720 : 1080);
-  if (aspect === '16:9') return { width: Math.round(shortSide * 16 / 9), height: shortSide };
-  if (aspect === '3:4') return { width: shortSide, height: Math.round(shortSide * 4 / 3 / 2) * 2 };
-  if (aspect === '4:3') return { width: Math.round(shortSide * 4 / 3 / 2) * 2, height: shortSide };
-  if (aspect === '21:9') return { width: Math.round(shortSide * 21 / 9 / 2) * 2, height: shortSide };
-  if (aspect === '1:1') return { width: shortSide, height: shortSide };
-  if (aspect === '4:5') return { width: shortSide, height: Math.round(shortSide * 5 / 4 / 2) * 2 };
-  return { width: shortSide, height: Math.round(shortSide * 16 / 9) };
-}
+export { resolveCanvasSize };
 
 function zoompanExpr(motion, totalFrames, w, h, fps) {
   const n = Math.max(2, totalFrames);
@@ -662,136 +653,7 @@ export async function synthesizeLocal(input = {}) {
     }
   }
 
-  if (mode === 'html') {
-    const { chrome } = locateTools();
-    if (!chrome) {
-      throw new NanoError('TOOL_MISSING', 'html 模式需要本机 Chrome / Chromium（可设置 OB_NANO_CHROME 环境变量）', { tool: 'chrome' });
-    }
-    // A page file is opened where it is, so the images and scripts beside it load by relative path.
-    // htmlPath may also point to a portable recipe.json manifest whose entry resolves relative to itself.
-    let rawPath = !input.html && input.htmlPath ? resolveSafePath(input.htmlPath, { mustExist: true }) : null;
-    let htmlFile = rawPath;
-    let recipe = null;
-    let resolvedParams = null;
-    try {
-      if (rawPath && path.extname(rawPath).toLowerCase() === '.json') {
-        recipe = validateMotionRecipe(readJsonFile(rawPath));
-        need(recipe.kind === 'html', `html 模式仅支持 kind:"html" 的动效配方（当前 ${recipe.kind}）`);
-        htmlFile = resolveSafePath(recipe.entry, { cwd: path.dirname(rawPath), mustExist: true });
-        resolvedParams = resolveRecipeParams(recipe.paramsSchema, recipe.defaults, input.params);
-      } else if (input.params != null) {
-        resolvedParams = resolveRecipeParams(null, null, input.params);
-      }
-    } catch (err) {
-      if (err instanceof NanoError) throw err;
-      throw new NanoError('INVALID_INPUT', err.message);
-    }
-    assertDistinctOutput(out, [rawPath, htmlFile].filter(Boolean));
-    const htmlContent = input.html || (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : null);
-    need(htmlContent, 'html 模式需要提供 html 字符串或 htmlPath');
-    const duration = Math.max(0.5, Math.min(30, Number(input.duration ?? recipe?.duration) || 3));
-    const fps = Math.max(12, Math.min(60, Number(input.fps ?? recipe?.fps) || 24));
-    const { width, height } = resolveCanvasSize(input.aspect ?? recipe?.aspect ?? '9:16', input.resolution ?? recipe?.resolution ?? '1080p');
-    const transparent = input.transparent != null ? Boolean(input.transparent) : Boolean(recipe?.transparent);
-    const outExt = path.extname(out).toLowerCase();
-    const tmpExt = transparent ? (outExt === '.webm' ? '.webm' : '.mov') : '.mp4';
-    const tmp = tempOutputSibling(out, tmpExt);
-    const explicitAnimate = input.animate != null ? input.animate : recipe?.animate;
-    const motionSource = htmlWithLinkedScripts(htmlContent, htmlFile);
-    const animated = shouldAnimateHtml(motionSource, explicitAnimate);
-    const hasParams = Boolean(resolvedParams && Object.keys(resolvedParams).length);
-
-    try {
-      if (animated) {
-        const res = await renderHtmlMotion({
-          htmlContent,
-          htmlFile,
-          outPath: tmp,
-          width,
-          height,
-          fps,
-          duration,
-          transparent,
-          params: resolvedParams,
-          ext: tmpExt
-        });
-        commitTempOutput(tmp, out);
-        return {
-          mode: 'html',
-          out,
-          duration,
-          transparent,
-          animated: true,
-          frames: res.frames,
-          res: `${width}x${height}`,
-          ...(recipe ? { recipe: recipe.name } : {}),
-          ...(res.warnings.length ? { warnings: res.warnings } : {})
-        };
-      }
-
-      let warnings = [];
-      await withTempDir('html', async dir => {
-        const pngFile = path.join(dir, 'card.png');
-        if (needsCdpPage(htmlContent) || hasParams) {
-          ({ warnings } = await captureHtmlStill({ htmlContent, htmlFile, pngPath: pngFile, width, height, transparent, params: resolvedParams, duration, fps }));
-        } else {
-          let cardFile = htmlFile;
-          if (!cardFile) {
-            cardFile = path.join(dir, 'card.html');
-            fs.writeFileSync(cardFile, htmlContent, 'utf8');
-          }
-          await runBinary(chrome, [
-            '--headless=new',
-            '--disable-gpu',
-            '--hide-scrollbars',
-            `--window-size=${width},${height}`,
-            ...(transparent ? ['--default-background-color=00000000'] : []),
-            `--screenshot=${pngFile}`,
-            pathToFileURL(cardFile).href
-          ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
-        }
-        need(fs.existsSync(pngFile), 'Chrome 未生成截图');
-        if (explicitAnimate == null && looksAnimated(motionSource)) {
-          warnings = [...warnings, '页面里有动画代码，但没有找到 __obSeek 或 __timelines，已按静态画面输出；需要逐帧动效请传 animate:true'];
-        }
-
-        if (transparent && tmpExt === '.webm') {
-          await runFfmpeg([
-            '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva420p')}`,
-            '-c:v', 'libvpx-vp9', ...BT709_TAGS, '-b:v', '0', '-crf', '24', '-auto-alt-ref', '0', ...synthTag('html'), tmp
-          ], { step: 'html_alpha_webm', timeoutMs: 60_000 });
-        } else if (transparent) {
-          await runFfmpeg([
-            '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25:alpha=1,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25:alpha=1,${bt709Filter('yuva444p10le')}`,
-            '-c:v', 'prores_ks', '-profile:v', '4444', ...BT709_TAGS, ...synthTag('html'), tmp
-          ], { step: 'html_alpha_mov', timeoutMs: 60_000 });
-        } else {
-          await runFfmpegWithCodecFallback(codec => [
-            '-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-            '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=48000:cl=stereo',
-            '-vf', `fps=${fps},fade=t=in:st=0:d=0.25,fade=t=out:st=${Math.max(0, duration - 0.25).toFixed(3)}:d=0.25,${bt709Filter()}`,
-            '-map', '0:v:0', '-map', '1:a:0', ...codec, ...BT709_TAGS, '-c:a', 'aac', '-t', duration.toFixed(3), '-movflags', '+faststart', ...synthTag('html'), tmp
-          ], { hwAccel: input.hwAccel ?? 'auto', step: 'html_mp4', timeoutMs: 60_000 });
-        }
-      });
-      commitTempOutput(tmp, out);
-      return {
-        mode: 'html',
-        out,
-        duration,
-        transparent,
-        animated: false,
-        res: `${width}x${height}`,
-        ...(recipe ? { recipe: recipe.name } : {}),
-        ...(warnings.length ? { warnings } : {})
-      };
-    } catch (err) {
-      try { removeSafe(tmp); } catch {}
-      throw err;
-    }
-  }
+  if (mode === 'html') return synthHtml(input, out);
 
   if (mode === 'tts') {
     const tools = locateTools();

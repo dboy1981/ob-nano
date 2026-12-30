@@ -88,7 +88,7 @@ export function preflight({ tl, clips, pieces, width, height, preview, texts = [
       warnings.push(`未知 platformSafeZone：${safePlatform}（支持 ${Object.keys(PLATFORM_SAFE_ZONES).join(' / ')}）`);
     } else {
       const subY = tl.subtitles?.mode === 'burn_in'
-        ? (tl.subtitles.y ?? (tl.subtitles.marginBottom != null ? 1 - Number(tl.subtitles.marginBottom) / height : 0.88))
+        ? (tl.subtitles.y ?? (tl.subtitles.marginBottom != null ? 1 - Number(tl.subtitles.marginBottom) : 0.88))
         : null;
       const safeHits = reviewSafeZone(texts, key, { subtitleY: subY });
       for (const hit of safeHits) {

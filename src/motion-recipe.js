@@ -4,7 +4,7 @@
 import path from 'node:path';
 
 export const RECIPE_KINDS = Object.freeze(['html', 'product', 'sfx']);
-export const PARAM_TYPES = Object.freeze(['string', 'number', 'boolean', 'color', 'enum', 'array', 'object']);
+export const PARAM_TYPES = Object.freeze(['string', 'number', 'boolean', 'color', 'enum', 'array', 'object', 'file']);
 const VALID_ASPECTS = new Set(['9:16', '16:9', '4:3', '3:4', '21:9', '1:1', '4:5']);
 const VALID_RESOLUTIONS = new Set(['540p', '720p', '1080p']);
 const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -125,6 +125,9 @@ function checkParamValue(key, value, spec) {
     case 'string':
       if (typeof value !== 'string') fail(`动效参数 ${key} 须为字符串`);
       return value;
+    case 'file': // a picture or sound; ob_synth resolves the path and hands the page a file:// address
+      if (typeof value !== 'string' || !value.trim()) fail(`动效参数 ${key} 须为文件路径`);
+      return value.trim();
     case 'number': {
       const n = Number(value);
       if (typeof value !== 'number' || !Number.isFinite(n)) fail(`动效参数 ${key} 须为有限数字`);

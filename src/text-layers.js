@@ -63,6 +63,40 @@ export function normalizeTexts(texts, totalDuration) {
   }).filter(t => t.valid);
 }
 
+const BASE_SIZE = { title: 96, subtitle: 48, lower_third: 46, tag: 34, huazi: 92, plain: 50 };
+
+// About where a text layer lies, [x0, y0, x1, y1] in pixels, without starting Chrome. null when only a page knows.
+export function textBox(t, W, H) {
+  if (t.text == null || !t.text.trim()) return null;
+  const u = Math.min(W, H) / 1080;
+  const m = Math.min(W, H) * 0.05;
+  const size = t.size || BASE_SIZE[t.style] * u;
+  const spacing = t.letterSpacing ?? 0;
+  const lengths = t.text.split(/\r?\n/).map(l => [...l].reduce((n, ch) => n + (ch.codePointAt(0) < 128 ? 0.55 : 1) * size + spacing, 0));
+  const pad = t.style === 'lower_third' ? [27, 16] : t.style === 'tag' ? [20, 8] : t.bg ? [18, 8] : [0, 0];
+  let w, h;
+  if (t.vertical) {
+    [w, h] = [lengths.length * size * 1.3, Math.max(...lengths)];
+  } else {
+    const max = W * 0.88 - 2 * pad[0] * u;
+    const lines = lengths.reduce((n, l) => n + Math.max(1, Math.ceil(l / max)), 0);
+    [w, h] = [Math.min(max, Math.max(...lengths)), lines * size * 1.3];
+  }
+  w += 2 * pad[0] * u;
+  h += 2 * pad[1] * u;
+  const p = t.x != null || t.y != null ? [t.x ?? 0.5, t.y ?? 0.5] : (t.position || TEXT_ANCHORS[t.style]);
+  const [x, y] = Array.isArray(p) ? [p[0] * W - w / 2, p[1] * H - h / 2] : {
+    center: [(W - w) / 2, (H - h) / 2],
+    top: [(W - w) / 2, H * 0.12],
+    bottom: [(W - w) / 2, H * 0.8 - h],
+    top_left: [m, m],
+    top_right: [W - m - w, m],
+    bottom_left: [m, H * 0.76 - h],
+    bottom_right: [W - m - w, H * 0.76 - h]
+  }[p];
+  return [x, y, x + w, y + h];
+}
+
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function textHtml(t, W, H, scale = 1) {
@@ -70,7 +104,7 @@ export function textHtml(t, W, H, scale = 1) {
   const u = Math.min(W, H) / 1080;
   const px = v => `${Math.round(v * u)}px`;
   const m = Math.round(Math.min(W, H) * 0.05);
-  const base = { title: 96, subtitle: 48, lower_third: 46, tag: 34, huazi: 92, plain: 50 }[t.style];
+  const base = BASE_SIZE[t.style];
   const size = t.size ? `${Math.max(8, Math.round(t.size * s))}px` : px(base);
   const color = t.color || { huazi: '#ffe14d', tag: '#ffffff' }[t.style] || '#ffffff';
   const accent = t.accent || { huazi: '#e53935', lower_third: '#ffcc00' }[t.style] || '#e53935';

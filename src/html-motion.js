@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
+import { CANVAS_TEXT_NEXT, CANVAS_TEXT_WATCH, READ_TEXT_BOXES, subtitleGuide } from './html-text.js';
 import { buildHtmlParamsScript } from './motion-recipe.js';
 import { NanoError, need, resolveSafePath, withTempDir } from './security.js';
 
@@ -684,7 +685,7 @@ export async function captureHtmlBatch(items, {
   return buffers || [];
 }
 
-async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transparent }) {
+async function seekPage({ cdp, opts }, { frame, totalFrames, fps }) {
   const evalRes = await cdp.send('Runtime.evaluate', {
     expression: buildSeekExpression(frame / fps, frame, totalFrames, fps),
     awaitPromise: true,
@@ -694,6 +695,11 @@ async function capturePagePng({ cdp, opts }, { frame, totalFrames, fps, transpar
     const msg = evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text || '页面脚本错误';
     throw new NanoError('EXEC_ERROR', `HTML 动效第 ${frame} 帧脚本异常：${msg}`);
   }
+}
+
+async function capturePagePng(page, { frame, totalFrames, fps, transparent }) {
+  const { cdp, opts } = page;
+  await seekPage(page, { frame, totalFrames, fps });
   const shot = await cdp.send('Page.captureScreenshot', {
     format: 'png',
     fromSurface: true,
@@ -722,6 +728,35 @@ export async function captureHtmlStill({
     }, opts);
     need(shot?.data, 'Chrome 未生成截图');
     fs.writeFileSync(pngPath, Buffer.from(shot.data, 'base64'));
+    return {};
+  });
+}
+
+// Stills of a page at given seconds. With band (where subtitles will lie, in page pixels) every still shows that
+// place and onStill also gets the text boxes on the page.
+export async function captureHtmlStills({
+  htmlContent, htmlFile = null, times, band = null, onStill, width, height, transparent = false,
+  params = null, duration = 3, fps = 24,
+  chromeBin = null, chromeArgs = [], timeoutMs = 90_000
+}) {
+  const setup = buildHtmlParamsScript(params || {}, { width, height, fps, duration, transparent });
+  const totalFrames = Math.max(1, Math.round(duration * fps));
+  return withHtmlPage({
+    htmlContent, htmlFile, width, height, transparent, chromeBin, chromeArgs,
+    initScript: band ? `${setup}\n${CANVAS_TEXT_WATCH}` : setup, deadline: Date.now() + timeoutMs
+  }, async ({ cdp, opts, pages: [page] }) => {
+    const run = expression => cdp.send('Runtime.evaluate', { expression, returnByValue: true }, opts);
+    for (const [i, t] of times.entries()) {
+      const at = { frame: Math.min(totalFrames - 1, Math.round(t * fps)), totalFrames, fps };
+      if (band) await run(CANVAS_TEXT_NEXT);
+      await seekPage(page, at);
+      let boxes = [];
+      if (band) {
+        boxes = (await run(READ_TEXT_BOXES))?.result?.value ?? [];
+        await run(subtitleGuide(band));
+      }
+      onStill(await capturePagePng(page, { ...at, transparent }), i, boxes);
+    }
     return {};
   });
 }
