@@ -1,5 +1,7 @@
 // Advisory checks only. No paths, model calls, edits or aesthetic score.
 const round = n => Number(n.toFixed(3));
+// Shorter than this nobody can read a picture.
+export const FLASH_SEC = 0.2;
 
 // Compare with the first picture of a run so a slow move can accumulate.
 // Consume the existing film scan's luma grid synchronously, retaining just one frame.
@@ -25,6 +27,41 @@ export function createVisualReader() {
     finish(duration) {
       close(duration);
       return holds;
+    }
+  };
+}
+
+// A picture that shows for a moment between two hard cuts: a slipped edit far more often than a choice.
+// The first picture of the film is never one; a cover of a few frames belongs there.
+export function createFlashReader({ fps }) {
+  const CUT = 14;            // mean brightness levels between neighbouring frames that read as a cut
+  const most = Math.max(1, Math.round(FLASH_SEC * fps));
+  const steps = [];
+  let last = null;
+  return {
+    push(frame) {
+      let sum = 0;
+      if (last) for (let i = 0; i < frame.length; i++) sum += Math.abs(frame[i] - last[i]);
+      steps.push(sum / frame.length);
+      last = Uint8Array.from(frame);
+    },
+    finish() {
+      const found = [];
+      const calm = (i, cut) => !(steps[i] > cut / 3);
+      for (let i = 1; i < steps.length; i++) {
+        if (steps[i] < CUT || !calm(i - 1, steps[i])) continue;
+        for (let n = 1; n <= most && i + n < steps.length; n++) {
+          const next = steps[i + n];
+          if (next < CUT) {
+            if (!calm(i + n, steps[i])) break; // still moving: a wipe or a whip pan, not a held picture
+            continue;
+          }
+          if (calm(i + n + 1, next)) found.push({ code: 'FLASH_FRAMES', start: round(i / fps), end: round((i + n) / fps), frames: n });
+          i += n;
+          break;
+        }
+      }
+      return found.slice(0, 24);
     }
   };
 }

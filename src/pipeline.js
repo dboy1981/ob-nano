@@ -128,8 +128,8 @@ export async function runRender(input) {
     }
     tl.clips[clip - 1].trim = trim;
   }
-  const { texts, sfx, audio, subtitles } = layers.timeline;
-  Object.assign(tl, trims.length ? { texts, sfx, audio, subtitles } : {});
+  const { texts, overlays, sfx, audio, subtitles } = layers.timeline;
+  Object.assign(tl, trims.length ? { texts, overlays, sfx, audio, subtitles } : {});
   const result = await renderTimeline({ ...input, timeline: tl }, options);
   // Keep the native resumable reply small even for long cuts.
   return result.pending ? result : { ...result, repaired: trims.length, ...(layers.moved && { realigned: layers.moved }), checks };

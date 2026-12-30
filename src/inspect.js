@@ -8,7 +8,7 @@ import { mapConcurrent, probeMedia, runFfmpeg } from './ffmpeg.js';
 import { measureIdentity } from './identity.js';
 import { danceMotion } from './music-video.js';
 import { analyzeLipSync } from './lipsync.js';
-import { createVisualReader } from './visual-review.js';
+import { createFlashReader, createVisualReader } from './visual-review.js';
 import { createStillReader, STILL_FILTER } from './stillness.js';
 import { createTemporalReader } from './temporal-stability.js';
 import { CROPDETECT_FILTER, describeBlackBars, parseBlackBars } from './black-bars.js';
@@ -102,11 +102,13 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
   const dur = Number(info.video?.duration ?? info.duration ?? 0);
   const fps = Math.min(60, info.video?.fps || 30);
   const visual = visualReview ? createVisualReader() : null;
+  const flash = visualReview ? createFlashReader({ fps }) : null;
   const temporal = createTemporalReader({ fps });
   const grid = createStillReader({
     fps,
     onFrame(frame, t) {
       visual?.push(frame, t);
+      flash?.push(frame);
       temporal.push(frame, t);
     }
   });
@@ -160,7 +162,7 @@ export async function measureVideoSignals(file, info, { film = false, visualRevi
     blackShare: dur > 0 ? Math.round((sumIntervals(blackIntervals) / dur) * 1000) / 1000 : 0,
     ...(blackBars ? { blackBars } : {}),
     freezeIntervals: still,
-    ...(visual && { visualIssues: visual.finish(dur) }),
+    ...(visual && { visualIssues: [...visual.finish(dur), ...flash.finish()] }),
     silenceIntervals: pauses,
     soundGaps: gaps,
     lufs,

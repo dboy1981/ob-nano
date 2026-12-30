@@ -332,7 +332,7 @@ export const TOOLS = Object.freeze([
       properties: {
         projectDir, budgetPath,
         timelinePath: str('timeline.json; paths relative to it. Only from_shots/from_nle create it'),
-        timeline: obj('Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}]}'),
+        timeline: obj('Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}], overlays?:[{src,start,end}] film seconds, across cuts}'),
         detail, maxBytes, brief,
         pipeline: list('Check/trim raw clips first: ["inspect","safe_fix","reinspect","render","verify"]. Not with ops/dryRun', 'string'),
         finish: bool('Render to end in one call'),

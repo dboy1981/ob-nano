@@ -35,7 +35,7 @@ export async function clipSound({ a, b, start, speed, ramp, sourceDuration, hasA
 // those shots shorter.
 export function cutOffDubs(tl, items, trims = []) {
   const lost = new Map(trims.map(t => [t.clip, t.removed]));
-  const fixedTimes = tl.sfx?.length || tl.texts?.length;
+  const fixedTimes = tl.sfx?.length || tl.texts?.length || tl.overlays?.length;
   return items.flatMap((it, i) => {
     const spoken = (it.dub?.speech.at(-1)?.[1] ?? 0) - it.lead;
     const seconds = spoken - (Math.min(it.end + it.tail, items.at(-1).end) - it.start);

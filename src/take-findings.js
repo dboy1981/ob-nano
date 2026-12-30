@@ -98,7 +98,7 @@ export function safeTrims(tl, items, keepOf = it => readTakeQc(it.absSrc)?.keep)
     const length = it.map.out(to) - it.map.out(from);
     let ops = [{ op: 'set', clip: i + 1, ...(head && { start: round(from) }), ...(tail && { end: round(to) }) }];
     if (it.clip.locked || (it.dub && head)) ops = [];
-    else if (tl.sfx?.length || tl.texts?.length || it.clip.overlays?.length) {
+    else if (tl.sfx?.length || tl.texts?.length || tl.overlays?.length || it.clip.overlays?.length) {
       // cut also moves what comes later, in the programme and on the clip.
       ops = (head && it.dissolve > 0) || (tail && items[i + 1]?.dissolve > 0) ? []
         : [...(tail ? [{ op: 'cut', start: at(to), end: round(it.end) }] : []), ...(head ? [{ op: 'cut', start: round(it.start), end: at(from) }] : [])];

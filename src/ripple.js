@@ -1,4 +1,4 @@
-// Keeps what lives in programme seconds (texts, sound effects, music, written subtitles, narration) on the same
+// Keeps what lives in programme seconds (texts, overlays, sound effects, music, written subtitles, narration) on the same
 // moment of the picture when the pipeline trims dead heads and tails. Pure: returns a new timeline, or names what
 // a trim would damage, so that a person decides.
 const EPS = 1e-3;
@@ -47,6 +47,10 @@ export function rippleLayers(tl, ranges, { voiceDurations = [], cues = null } = 
 
   const next = { ...tl };
   if (Array.isArray(tl.texts)) next.texts = tl.texts.map(t => span(t, 'texts', 3));
+  if (Array.isArray(tl.overlays)) {
+    // Without an end an overlay stays to the end of the film, however long that is.
+    next.overlays = tl.overlays.map(o => (o?.end == null ? move(o, { start: shift(Number(o?.start ?? 0)) }) : span(o, 'overlays', 0)));
+  }
   if (Array.isArray(tl.sfx)) {
     next.sfx = tl.sfx.map(s => {
       const at = Number(s?.at) || 0;

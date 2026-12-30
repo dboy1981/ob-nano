@@ -111,7 +111,7 @@ Use `ob-nano skills read ob-nano-visual-director` in the CLI. Tool-only clients 
 
 Set `"visualReview":true` in video `output`. Run `ob_render` with `dryRun:true` for crowded text and reused ranges. Preview and final renders also flag low visual change lasting at least six seconds. Add `"verifySheet":true` for alert frames. Read `visualIssues` directly or page the summary count via `ob_compile` with that section name. These hints leave the edit and score unchanged.
 
-Add `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}` to a clip’s `overlays`. Images and video scale with canvas width across preview and final. Omit the ratio for native pixels. See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
+Add `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}` to a clip’s `overlays`. For a graphic that runs across cuts, use the top-level `overlays` with film seconds. Images and video scale with canvas width across preview and final. Omit the ratio for native pixels. See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
 
 ## Long productions and compact replies
 

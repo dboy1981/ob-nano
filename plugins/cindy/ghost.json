@@ -783,7 +783,7 @@
           },
           "timeline": {
             "type": "object",
-            "description": "Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}]}"
+            "description": "Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}], overlays?:[{src,start,end}] film seconds, across cuts}"
           },
           "detail": {
             "enum": [

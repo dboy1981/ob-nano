@@ -21,6 +21,7 @@ import { buildAlertContactSheet } from './contact-sheet.js';
 import { followFace } from './framing.js';
 import { sampleFaceBoxes } from './face.js';
 import { deliveryChecks } from './delivery.js';
+import { overlayFlashes, overlayFlashText } from './overlay-flash.js';
 import { analyzeFilm, measureFidelity, scanFilm } from './film-check.js';
 import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
@@ -446,33 +447,42 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
     }
 
     // Per-clip image overlays, re-timed to this window.
+    // Film overlays follow: they run on programme time, across cuts, and keep to whole frames.
     let ovN = 0;
-    for (const p of pieces) {
-      const c = clips[p.clip];
-      for (const ov of c.overlays) {
-        const s = c.timelineStart + ov.start - win.start;
-        const e = c.timelineStart + ov.end - win.start;
-        if (e <= 0 || s >= winLen) continue;
-        const ovIn = addInput(ov.absSrc);
-        const next = `vov${ovN}`;
-        let ovLabel = `${ovIn}:v`;
-        if (!ov.still) {
-          // Play a video overlay from its own first frame at `start`; a later window picks up where the last
-          // one stopped. Rounding the skip down to a frame keeps the first frame of the window covered.
-          const skipFrames = Math.max(0, Math.floor(-s * fps + 1e-3));
-          parts.push(`[${ovLabel}]setpts=PTS-STARTPTS,fps=${fps}:start_time=0,trim=start_frame=${skipFrames},setpts=PTS-STARTPTS+${Math.max(0, s).toFixed(6)}/TB[ovs${ovN}]`);
-          ovLabel = `ovs${ovN}`;
-        }
-        if (ov.displayWidth) {
-          parts.push(`[${ovLabel}]scale=${ov.displayWidth}:-2,setsar=1[ovsize${ovN}]`);
-          ovLabel = `ovsize${ovN}`;
-        }
-        ovN++;
-        // A still image is a single frame: hold it until `end`. A video overlay disappears when it runs out.
-        const eof = ov.still ? 'repeat' : 'pass';
-        parts.push(`[${cur}][${ovLabel}]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)})':eof_action=${eof}[${next}]`);
-        cur = next;
+    const half = 0.5 / fps;
+    const layers = [
+      ...pieces.flatMap(p => clips[p.clip].overlays.map(ov => {
+        const s = clips[p.clip].timelineStart + ov.start - win.start;
+        const e = clips[p.clip].timelineStart + ov.end - win.start;
+        return { ov, s, e, on: `${Math.max(0, s).toFixed(3)},${Math.min(winLen, e).toFixed(3)}` };
+      })),
+      ...ctx.overlays.map(ov => {
+        const s = ov.start - win.start;
+        const e = ov.end - win.start;
+        return { ov, s, e, on: `${(s - half).toFixed(5)},${(e - half).toFixed(5)}`, skip: Math.round(-s * fps) };
+      })
+    ];
+    for (const { ov, s, e, on, skip } of layers) {
+      if (e <= half || s >= winLen - half) continue;
+      const ovIn = addInput(ov.absSrc);
+      const next = `vov${ovN}`;
+      let ovLabel = `${ovIn}:v`;
+      if (!ov.still) {
+        // Play a video overlay from its own first frame at `start`; a later window picks up where the last
+        // one stopped. Rounding the skip down to a frame keeps the first frame of the window covered.
+        const skipFrames = Math.max(0, skip ?? Math.floor(-s * fps + 1e-3));
+        parts.push(`[${ovLabel}]setpts=PTS-STARTPTS,fps=${fps}:start_time=0,trim=start_frame=${skipFrames},setpts=PTS-STARTPTS+${Math.max(0, s).toFixed(6)}/TB[ovs${ovN}]`);
+        ovLabel = `ovs${ovN}`;
       }
+      if (ov.displayWidth) {
+        parts.push(`[${ovLabel}]scale=${ov.displayWidth}:-2,setsar=1[ovsize${ovN}]`);
+        ovLabel = `ovsize${ovN}`;
+      }
+      ovN++;
+      // A still image is a single frame: hold it until `end`. A video overlay disappears when it runs out.
+      const eof = ov.still ? 'repeat' : 'pass';
+      parts.push(`[${cur}][${ovLabel}]overlay=x=${ov.x}:y=${ov.y}:enable='between(t,${on})':eof_action=${eof}[${next}]`);
+      cur = next;
     }
 
     const post = [];
@@ -571,6 +581,7 @@ export function assertAssets(tl, cwd) {
   const bgmRaw = tl.audio?.bgm;
   const bgmFiles = Array.isArray(bgmRaw) ? all(bgmRaw) : [bgmRaw?.src];
   const files = [
+    ...all(tl.overlays),
     ...tl.clips.flatMap(c => [c?.src, c?.audio?.mode === 'dub' && c.audio.dubSrc, c?.look?.lut, ...all(c?.overlays)]),
     tl.look?.lut,
     ...voFiles,
@@ -664,6 +675,37 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   if (detailCheck?.reference) allInputPaths.push(detailCheck.reference);
   let cursor = 0;
 
+  const resolveOverlay = async (ov, where, defaultEnd) => {
+    const absOv = resolveRel(ov.src, true);
+    allInputPaths.push(absOv);
+    const ovInfo = await probeMedia(absOv);
+    let displayWidth;
+    if (ov.widthRatio != null) {
+      need(Number.isFinite(ov.widthRatio) && ov.widthRatio > 0 && ov.widthRatio <= 1,
+        `${where}.widthRatio 须大于 0 且不超过 1`);
+      displayWidth = Math.max(2, Math.round(width * ov.widthRatio / 2) * 2);
+      need(ovInfo.video?.width && ovInfo.video.height && displayWidth * ovInfo.video.height / ovInfo.video.width <= height * 4,
+        '叠加素材尺寸无效或过高，请减小 widthRatio');
+    } else if (preview && previewScale < 1 && ovInfo.video?.width && ovInfo.video?.height) {
+      displayWidth = Math.max(2, Math.round((ovInfo.video.width * previewScale) / 2) * 2);
+    }
+    return {
+      absSrc: absOv,
+      ...(displayWidth && { displayWidth }),
+      widthRatio: ov.widthRatio ?? null,
+      still: ovInfo.kind === 'image',
+      width: ovInfo.video?.width ?? null,
+      height: ovInfo.video?.height ?? null,
+      pixFmt: ovInfo.video?.pixFmt ?? null,
+      duration: ovInfo.video?.duration ?? ovInfo.duration ?? null,
+      hasAudio: Boolean(ovInfo.audio),
+      start: Number(ov.start ?? 0),
+      end: Number(ov.end ?? defaultEnd),
+      x: ov.x ?? '(W-w)/2',
+      y: ov.y ?? '(H-h)/2'
+    };
+  };
+
   assertAssets(tl, baseDir);
   for (let i = 0; i < tl.clips.length; i++) {
     const c = tl.clips[i];
@@ -720,33 +762,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     const overlays = [];
     for (const ov of Array.isArray(c.overlays) ? c.overlays : []) {
       if (!ov?.src) continue;
-      const absOv = resolveRel(ov.src, true);
-      allInputPaths.push(absOv);
-      const ovInfo = await probeMedia(absOv);
-      let displayWidth;
-      if (ov.widthRatio != null) {
-        need(Number.isFinite(ov.widthRatio) && ov.widthRatio > 0 && ov.widthRatio <= 1,
-          `clips[${i}].overlays.widthRatio 须大于 0 且不超过 1`);
-        displayWidth = Math.max(2, Math.round(width * ov.widthRatio / 2) * 2);
-        need(ovInfo.video?.width && ovInfo.video.height && displayWidth * ovInfo.video.height / ovInfo.video.width <= height * 4,
-          '叠加素材尺寸无效或过高，请减小 widthRatio');
-      } else if (preview && previewScale < 1 && ovInfo.video?.width && ovInfo.video?.height) {
-        displayWidth = Math.max(2, Math.round((ovInfo.video.width * previewScale) / 2) * 2);
-      }
-      overlays.push({
-        absSrc: absOv,
-        ...(displayWidth && { displayWidth }),
-        widthRatio: ov.widthRatio ?? null,
-        still: ovInfo.kind === 'image',
-        width: ovInfo.video?.width ?? null,
-        height: ovInfo.video?.height ?? null,
-        duration: ovInfo.video?.duration ?? ovInfo.duration ?? null,
-        hasAudio: Boolean(ovInfo.audio),
-        start: Number(ov.start ?? 0),
-        end: Number(ov.end ?? clipDuration),
-        x: ov.x ?? '(W-w)/2',
-        y: ov.y ?? '(H-h)/2'
-      });
+      overlays.push(await resolveOverlay(ov, `clips[${i}].overlays`, clipDuration));
     }
 
     const sound = await clipSound({ a: trimStart, b: trimEnd, start: cursor, speed, ramp, sourceDuration: srcDur, hasAudio: Boolean(info.audio) },
@@ -796,6 +812,21 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       needsChoice: true, estimatedDuration: totalDuration, maxSeconds,
       next: '超出时长上限，先用 ob_compile 复查并按句选择，或缩短时间线' };
   }
+  // Layers over the whole film, in programme seconds: a graphic can run on across cuts.
+  need(tl.overlays == null || Array.isArray(tl.overlays), 'timeline.overlays 须为数组');
+  const filmOverlays = [];
+  for (const [i, ov] of (tl.overlays ?? []).entries()) {
+    if (!ov?.src) continue;
+    const o = await resolveOverlay(ov, `overlays[${i}]`, totalDuration);
+    need(Number.isFinite(o.start) && Number.isFinite(o.end) && o.start >= 0 && o.end > o.start, `overlays[${i}] 的 start/end 须为成片秒数，且 end 大于 start`);
+    const start = Math.round(o.start * fps) / fps;
+    const end = Math.round(Math.min(o.end, totalDuration) * fps) / fps;
+    if (end > start) filmOverlays.push({ ...o, start, end });
+    else warnings.push(`overlays[${i}] 不在成片时间内，没有画面`);
+  }
+  const flashes = overlayFlashes({ clips: resolvedClips, overlays: filmOverlays, width, height, fps, totalDuration });
+  if (flashes.length) warnings.push(overlayFlashText(flashes));
+
   const normBgm = item => item?.src ? {
     absSrc: resolveRel(item.src, true),
     name: item.name ? String(item.name) : null,
@@ -851,7 +882,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   const visualIssues = visualReview ? reviewLayout(texts) : null;
   if (visualReview) {
     const ranges = resolvedClips.map(c => ({ ...c, sourceId: normalizePathKey(c.absSrc) }));
-    visualIssues.push(...repeatedRanges(ranges));
+    visualIssues.push(...repeatedRanges(ranges), ...flashes);
   }
 
   assertDistinctOutput(outPath, allInputPaths);
@@ -1121,12 +1152,13 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       try { return (await probeMedia(file)).duration ?? null; } catch { return null; }
     };
     const withDuration = list => Promise.all(list.map(async item => ({ ...item, duration: await probeDur(item.absSrc) })));
+    const forProject = ({ displayWidth, ...ov }) => ({
+      ...ov, ...(ov.widthRatio != null && { displayWidth: Math.max(2, Math.round(targetSize.width * ov.widthRatio / 2) * 2) })
+    });
     const nleClips = resolvedClips.map(c => ({
       ...c,
       ...(c.dub && { dubDuration: c.dub.duration }),
-      overlays: c.overlays.map(({ displayWidth, ...ov }) => ({
-        ...ov, ...(ov.widthRatio != null && { displayWidth: Math.max(2, Math.round(targetSize.width * ov.widthRatio / 2) * 2) })
-      }))
+      overlays: c.overlays.map(forProject)
     }));
     const nleVoiceover = voiceoverList.length ? await withDuration(voiceoverList) : null;
     const duckRanges = isJianying && bgmList.some(b => b.ducking) ? await spokenRanges() : [];
@@ -1153,6 +1185,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       bgmTracks: nleBgmTracks,
       sfx: await withDuration(sfxList),
       texts: nleTexts,
+      overlays: filmOverlays.map(forProject),
       cues: subMode !== 'none' ? allCues : [],
       markers: Array.isArray(tl.markers) ? tl.markers : [],
       subtitleStyle: Object.keys(subtitleStyle).length ? subtitleStyle : null,
@@ -1187,7 +1220,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     const left = [
       ...(isJianying ? [] : [
         (texts.length || (allCues.length && subMode !== 'none')) && '文字和字幕',
-        resolvedClips.some(c => c.overlays?.length) && '叠加画面',
+        (filmOverlays.length || resolvedClips.some(c => c.overlays?.length)) && '叠加画面',
         resolvedClips.some(c => c.motion) && '推拉运镜',
         resolvedClips.some(c => c.focus) && '取景焦点'
       ]),
@@ -1244,7 +1277,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     settings, voiceChain,
     clips: resolvedClips, tl, bgmSpec, bgmList, voiceoverList, sfxList, totalDuration, width, height, fps, preview, previewScale,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
-    texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
+    overlays: filmOverlays, texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
   };
   const fingerprints = new Map();
   const fp = file => {
@@ -1276,6 +1309,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         overlays: c.overlays.map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))
       };
     }),
+    ...(filmOverlays.length && { film: filmOverlays.filter(o => o.end > win.start && o.start < win.end)
+      .map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((o.start - win.start).toFixed(4)), e: Number((o.end - win.start).toFixed(4)), x: o.x, y: o.y })) }),
     cues: subtitle.burn ? windowCues(allCues, win).map(c => [c.start, c.end, c.text]) : [],
     texts: windowTexts(texts, win).map(t => ({ html: hashKey(textHtml(t, width, height), 16), s: Number((t.start - win.start).toFixed(4)), e: Number((t.end - win.start).toFixed(4)), a: t.animation, f: t.fade })),
     sub: subtitle.burn ? { mode: subMode, ass: hasAssFilter, opts: subtitle.assOptions } : null
@@ -1527,7 +1562,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   if (finalInfo.video) {
     try {
       // Same segments and sound: same film, so an unchanged re-render is not watched twice.
-      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 4, ...(visualReview && { visualReview: 1 }), compressed: compressed ? fileFingerprint(outPath) : false, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
+      const signals = await cachedJson(projectDir, 'analysis', { kind: 'film', v: 5, ...(visualReview && { visualReview: 1 }), compressed: compressed ? fileFingerprint(outPath) : false, parts: [...segFiles, audioFile].map(f => path.basename(f)) }, async () => {
         const seen = await scanFilm(outPath, { visualReview, timeoutMs: finish ? 15 * 60_000 : 90_000 });
         decodeOk = seen.decodeOk;
         need(decodeOk, seen.decodeError); // never cache a broken file
@@ -1561,11 +1596,14 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     }
   }
   if (visualReview) {
-    if (measured?.visualIssues) visualIssues.push(...measured.visualIssues);
+    // The plan already names what a gap between overlays shows.
+    if (measured?.visualIssues) visualIssues.push(...measured.visualIssues.filter(m => m.code !== 'FLASH_FRAMES'
+      || !flashes.some(f => f.start < m.end + 0.1 && f.end > m.start - 0.1)));
     else visualIssues.push({ code: 'UNMEASURED' });
     for (const issue of visualIssues) {
       if (issue.start == null) continue;
-      filmAlerts.push({ label: issue.code === 'LOW_CHANGE' ? 'HOLD' : issue.code === 'REUSED_RANGE' ? 'REUSE' : 'TEXT', start: issue.start, end: issue.end,
+      filmAlerts.push({ label: issue.code === 'LOW_CHANGE' ? 'HOLD' : issue.code === 'REUSED_RANGE' ? 'REUSE'
+        : ['OVERLAY_GAP', 'OVERLAY_BLINK', 'FLASH_FRAMES'].includes(issue.code) ? 'FLASH' : 'TEXT', start: issue.start, end: issue.end,
         at: (issue.start + issue.end) / 2 });
     }
   }
