@@ -426,6 +426,7 @@ export async function probeMedia(file) {
       height: toNum(sideways ? v.width : v.height),
       fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || null,
       duration: vDur,
+      start: toNum(v.start_time) ?? 0,
       pixFmt: v.pix_fmt || null
     } : null,
     audio: a ? {

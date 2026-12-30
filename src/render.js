@@ -3,6 +3,8 @@ import { detailOptions, scanDetail } from './detail-scan.js';
 import { videoSettings, effectiveEncoding } from './video-settings.js';
 import { audioEncoder } from './audio-edit.js';
 import { mixAudioGraph } from './audio-mix.js';
+import { soundOf } from './han-sounds.js';
+import { denoiseDelay, measureVoiceSync, musicBelowVoice, noiseFloor, STEM_RATE, voiceChain } from './mix-check.js';
 import { renderAudio } from './audio-only.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -146,7 +148,9 @@ export function loadTimeline(input) {
 
 const NLE_FORMATS = ['jianying', 'fcpxml', 'otio'];
 const RENDER_CACHE_VERSION = 5;
-const SOUND_CACHE_VERSION = 5;
+const SOUND_CACHE_VERSION = 7;
+const MUSIC_TOO_CLOSE = 8;   // dB
+const LIP_OFFSET_MS = 60;
 const EPS = 1e-6;
 
 // Generate or reuse a fast preview-only H.264 proxy when output.proxy is enabled (original media untouched).
@@ -959,7 +963,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       if (tl.clips[k].dialogue != null || next.absSrc !== prev.absSrc || next.absDub || prev.absDub || !isHeard(prev) || !isHeard(next)
         || next.trimStart < prev.trimEnd - 0.05) break;
       const more = await voiceOf(next);
-      if (!runsOn(dialogue, voice.words, more.words, { seconds: estimateSpeechSeconds(dialogue), spoken: spoken() })) break;
+      if (!runsOn(dialogue, voice.words, more.words, { seconds: estimateSpeechSeconds(dialogue), spoken: spoken(), soundOf })) break;
       voice.words.push(...more.words);
       voice.speech.push(...more.speech);
       voice.end = more.end;
@@ -1010,7 +1014,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       const known = allCues.filter(isClear);
       if (subSpec.sync === true && known.length && clear.length) {
         const words = voices.every(v => v.words.length) ? voices.flatMap(v => v.words).sort((x, y) => x.s - y.s) : [];
-        const synced = syncCues(known, { units: clear, words, end: totalDuration });
+        const synced = syncCues(known, { units: clear, words, end: totalDuration, soundOf });
         const before = new Set(known.map(c => `${c.start.toFixed(2)} ${c.end.toFixed(2)} ${c.text}`));
         cueSync = { total: allCues.length, moved: synced.filter(c => !before.has(`${c.start.toFixed(2)} ${c.end.toFixed(2)} ${c.text}`)).length };
         allCues.splice(0, allCues.length, ...[...synced, ...allCues.filter(c => !isClear(c))].sort((x, y) => x.start - y.start));
@@ -1044,7 +1048,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
           ? { voice: { start: c.timelineStart - c.lead, end: c.timelineStart + c.clipDuration + c.tail }, last: i }
           : await voiceOfLine(i);
         if (voice.speech && isMasked(c, voice) && estimateSpeechSeconds(c.dialogue) < (voice.end - voice.start) * 0.6) unclear.push(i + 1);
-        allCues.push(...alignLine(c.dialogue, { ...voice, maxChars }));
+        allCues.push(...alignLine(c.dialogue, { ...voice, maxChars, soundOf }));
         i = last;
       }
       if (unclear.length) warnings.push(`第 ${unclear.slice(0, 8).join('、')}${unclear.length > 8 ? ` 等 ${unclear.length}` : ''} 段的背景声盖住了说话的停顿，字幕时间只能估算。先用 ob_inspect 转写这些素材再渲染，字幕会按说话时间出现`);
@@ -1266,15 +1270,15 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   assertLook(tl.look, 'timeline');
   const timelineLook = { ...(tl.look || {}), absLut: tl.look?.lut ? resolveRel(tl.look.lut, true) : null };
-  let voiceChain = null;
-  if (tl.audio?.voiceEnhance) {
-    voiceChain = 'highpass=f=80';
-    if (await hasFfmpegFilter('afftdn')) voiceChain += ',afftdn=nr=12:nf=-35';
-    else warnings.push('当前 FFmpeg 不含 afftdn，人声增强只做了低切和压缩');
-    voiceChain += ',acompressor=threshold=0.1:ratio=3:attack=10:release=150:makeup=1.5';
-  }
+  const enhance = Boolean(tl.audio?.voiceEnhance);
+  const denoise = enhance && await hasFfmpegFilter('afftdn');
+  if (enhance && !denoise) warnings.push('当前 FFmpeg 不含 afftdn，人声增强只做了低切和压缩');
+  const late = denoise ? await denoiseDelay() : 0;
+  // Every recording has a room of its own, so each is cleaned by its own noise.
+  const chainOf = async (file, duration, gain = 0) => (enhance && file
+    ? voiceChain({ denoise, gain, late, noise: denoise ? await noiseFloor(file, duration, projectDir) : null }) : null);
   const ctx = {
-    settings, voiceChain,
+    settings,
     clips: resolvedClips, tl, bgmSpec, bgmList, voiceoverList, sfxList, totalDuration, width, height, fps, preview, previewScale,
     look: timelineLook, subtitle, cues: allCues, hasAssFilter,
     overlays: filmOverlays, texts, textDir: path.join(renderDir, 'text'), subDir: path.join(renderDir, 'subs')
@@ -1335,10 +1339,32 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     next: 'Call ob_render again with the same arguments to continue; finished segments are reused.'
   });
 
+  // The same segment or sound may be there from another output of this project (a copy under a new name, a version
+  // with other music): take it from its folder.
+  const borrow = file => {
+    if (sharedCache || fs.existsSync(file)) return;
+    const name = path.basename(file);
+    for (const dir of siblingDirs) {
+      const other = path.join(dir, name);
+      if (!fs.existsSync(other)) continue;
+      const tmp = path.join(renderDir, `.tmp-${process.pid}-${hashKey([Date.now(), Math.random()], 8)}-${name}`);
+      try {
+        try { fs.linkSync(other, tmp); } catch { fs.copyFileSync(other, tmp); }
+        renameSafe(tmp, file);
+        return;
+      } catch {
+        try { removeSafe(tmp); } catch {}
+      }
+    }
+  };
+  const siblingDirs = sharedCache ? [] : fs.readdirSync(path.dirname(renderDir), { withFileTypes: true })
+    .filter(d => d.isDirectory()).map(d => path.join(path.dirname(renderDir), d.name)).filter(dir => dir !== renderDir);
+
   const rangeFrom = parsedWindowRange ? parsedWindowRange[0] : 0;
   const rangeTo = parsedWindowRange ? parsedWindowRange[1] : windows.length - 1;
   const missingIndices = [];
   for (let i = rangeFrom; i <= rangeTo; i++) {
+    borrow(segFiles[i]);
     if (!fs.existsSync(segFiles[i])) missingIndices.push(i);
   }
   if (proxyActive && missingIndices.length > 0) {
@@ -1384,8 +1410,15 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   const prepareAudio = async ({ checkBudget }) => {
     const { gains, warnings: levelWarnings } = await levelClips(resolvedClips, { match: tl.audio?.levelMatch, projectDir });
+    const voiceChains = [];
+    for (const [i, c] of resolvedClips.entries()) {
+      voiceChains.push(await (c.absDub ? chainOf(c.absDub, c.dub.duration, gains[i])
+        : chainOf(c.audioMode === 'original' && c.hasAudio ? c.absSrc : null, c.sourceDuration, gains[i])));
+    }
+    const voiceoverChains = [];
+    if (enhance) for (const v of voiceoverList) voiceoverChains.push(await chainOf(v.absSrc, (await probeMedia(v.absSrc)).duration));
     const audioKey = hashKey({
-      v: SOUND_CACHE_VERSION, total: totalDuration,
+      v: SOUND_CACHE_VERSION, total: totalDuration, ...(enhance && { voiceChains, voiceoverChains }),
       clips: resolvedClips.map(c => ({ src: c.hasAudio ? fp(c.absSrc) : null, dub: c.absDub ? fp(c.absDub) : null, mode: c.audioMode, a: c.trimStart, b: c.trimEnd, speed: c.speed, ramp: c.ramp, at: c.timelineStart, d: c.clipDuration, j: c.lead, l: c.tail, x: c.dissolveDur })),
       audio: tl.audio || null,
       ...(gains.some(Boolean) ? { gains } : {}),
@@ -1395,19 +1428,26 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       sfx: sfxList.map(s => ({ src: fp(s.absSrc), at: s.at, volume: s.volume }))
     });
     const audioFile = path.join(renderDir, `a-${audioKey}.m4a`);
+    const levelsFile = path.join(renderDir, `a-${audioKey}.json`);
+    borrow(levelsFile);
+    borrow(audioFile);
     if (!fs.existsSync(audioFile)) {
       if (checkBudget && rendered > 0 && Date.now() - startedAt > budgetMs) {
-        return { pending: true, gains, levelWarnings, audioFile };
+        return { pending: true, gains, levelWarnings, audioFile, levelsFile };
       }
       const tmpA = path.join(renderDir, `.tmp-${process.pid}-audio-${hashKey([Date.now(), Math.random()], 6)}.m4a`);
+      const stems = { voice: `${tmpA}.voice.f32`, music: `${tmpA}.music.f32`, rate: STEM_RATE };
       try {
-        await mixAudio({ ...ctx, gains }, tmpA);
+        await mixAudio({ ...ctx, gains, voiceChains, voiceoverChains, stems }, tmpA);
+        const balance = stems.voice && fs.existsSync(stems.music)
+          ? musicBelowVoice(...[stems.voice, stems.music].map(f => new Float32Array(new Uint8Array(fs.readFileSync(f)).buffer)), await spokenRanges()) : null;
+        writeJsonCache(levelsFile, { balance });
         renameSafe(tmpA, audioFile);
       } finally {
-        try { removeSafe(tmpA); } catch {}
+        for (const f of [tmpA, stems.voice, stems.music]) { try { removeSafe(f); } catch {} }
       }
     }
-    return { pending: false, gains, levelWarnings, audioFile };
+    return { pending: false, gains, levelWarnings, audioFile, levelsFile };
   };
 
   // Overlap audio loudness + mix with video segment encoding when the call budget is ample (skip in chunk worker mode).
@@ -1485,7 +1525,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     : await prepareAudio({ checkBudget: true });
   warnings.push(...audioResult.levelWarnings);
   ctx.gains = audioResult.gains;
-  const audioFile = audioResult.audioFile;
+  const { audioFile, levelsFile } = audioResult;
   if (audioResult.pending) return pending('audio');
 
   // Leave time to watch the result: about 1/10 of its length for 1080p.
@@ -1535,7 +1575,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
 
   // Keep only what the current timeline uses, so the cache stays bounded per output (never prune shared cache).
   if (!sharedCache) {
-    const keep = new Set([...segFiles, audioFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
+    const keep = new Set([...segFiles, audioFile, levelsFile, manifestPath].map(f => path.basename(f)).concat(['text', 'subs']));
     for (const name of fs.readdirSync(renderDir)) {
       if (!keep.has(name)) {
         try { removeSafe(path.join(renderDir, name)); } catch {}
@@ -1581,6 +1621,28 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       filmAlerts = analyzed.alerts;
     } catch (err) {
       qcWarnings.push(decodeOk ? `成片复查没有完成，请自己看一遍：${err.message}` : `成片解码出错，请重新渲染：${err.message}`);
+    }
+  }
+  // Is the voice as loud against the music, and as much in time with the picture, as it should be?
+  const balance = readJsonCache(levelsFile)?.balance;
+  if (balance && balance.voiceOverMusicDb < MUSIC_TOO_CLOSE) {
+    qcWarnings.push(`说话时配乐只比人声低 ${balance.voiceOverMusicDb} dB，可能听不清，请调低 bgm.volume 或打开 ducking`);
+  }
+  let voiceSync = null;
+  if (finalInfo.video && finalInfo.audio && decodeOk) {
+    const own = resolvedClips.flatMap((c, i) => (c.audioMode === 'original' && c.hasAudio && !c.absDub && !c.ramp && !c.scriptedSilent && Math.abs(c.speed - 1) < 0.005
+      ? [{ n: i + 1, file: c.absSrc, from: c.trimStart, to: c.trimEnd, at: c.timelineStart }] : []));
+    try {
+      if (own.length) {
+        voiceSync = (await cachedJson(projectDir, 'analysis', { kind: 'voice_sync', v: 1, sound: path.basename(audioFile), compressed: Boolean(compressed), start: finalInfo.video.start, clips: own.map(c => [c.from, c.to, c.at]) },
+          async () => ({ found: await measureVoiceSync(outPath, own, { pictureStart: finalInfo.video.start }) }))).found;
+      }
+    } catch (err) {
+      throwIfCancelled();
+      qcWarnings.push(`口型偏移没有测成：${err.message}`);
+    }
+    if (voiceSync && Math.abs(voiceSync.maxOffsetMs) > LIP_OFFSET_MS) {
+      qcWarnings.push(`第 ${voiceSync.clip} 段的声音比画面${voiceSync.maxOffsetMs > 0 ? '晚' : '早'} ${Math.abs(voiceSync.maxOffsetMs)} 毫秒，口型会对不上`);
     }
   }
   let sharpness;
@@ -1689,6 +1751,8 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
     subtitleEngine,
     cueCount: allCues.length,
     ...(cueSync && { cueSync }),
+    ...(balance && { balance }),
+    ...(voiceSync && { voiceSync }),
     segments: { total: segFiles.length, renderedThisCall: rendered, reused: segFiles.length - rendered },
     verified: Boolean(finalInfo.video && finalInfo.audio && measured?.decodeOk),
     qcWarnings

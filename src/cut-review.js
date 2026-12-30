@@ -6,8 +6,11 @@ import { cachedJson, fileFingerprint } from './cache.js';
 import { cutOffDubs } from './sound.js';
 import { detectSpeechRanges } from './subtitles.js';
 import { scriptedLineFindings, speechHeard, takeFinding, takeFindingText, wordsIn } from './take-findings.js';
+import { soundOf } from './han-sounds.js';
+import { heardWords, repeatedSounds } from './script-match.js';
 import { numberedScript, sentenceCuts } from './sentence-edit.js';
-import { loadTimelineLayout, scriptVersion } from './timeline-edit.js';
+import { layScript, scriptReport } from './script-cut.js';
+import { loadTimelineLayout, scriptVersion, spokenPieces } from './timeline-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 
 const PAD = 0.05;            // breathing room kept around a word when snapping a cut
@@ -202,6 +205,14 @@ export function findRetakes(segments, { keepFrom = 0, keepTo = Infinity, speech 
     }
   }
 
+  // 3) The same sounds twice in a row, however the transcript spells them (他说的 / 她说得).
+  const heard = heardWords([{ words: units.flatMap(u => u.words), speech }], soundOf);
+  for (const [i, last] of repeatedSounds(heard)) {
+    const first = heard.slice(i, last + 1);
+    const { from, to } = retakeCutBounds(first, heard[last + 1].s, speech, heard[i - 1]?.e);
+    if (to - from > 0.3 && !found.some(f => f.from < to && f.to > from)) found.push({ from, to, raw: first.map(x => x.text).join('') });
+  }
+
   return found;
 }
 
@@ -233,8 +244,28 @@ function snapToSilence(speech, t, { side, sourceDuration }) {
   return { to: null };
 }
 
+// Which read-through of each script line the cut would use, before anything is changed.
+async function reviewScript(script, { items, total, baseDir, saved, rev }) {
+  const pieces = spokenPieces(items, baseDir);
+  const laid = await layScript(pieces, { script }, { baseDir, cacheBase: saved ? baseDir : null, version: scriptVersion(rev, pieces) });
+  const { missing, extras, listen, ...report } = scriptReport(laid, pieces);
+  return {
+    mode: 'script_cut', rev, scriptRev: laid.scriptRev, ...report,
+    removedSeconds: round(total - report.duration),
+    missing, extras, ...(listen && { listen }),
+    suggestedOps: [{ op: 'follow_script', script, scriptRev: laid.scriptRev }],
+    next: [
+      '每句默认用最后一遍完整的。用 ob_render({timelinePath, ops: suggestedOps}) 应用，可用 undo 撤销；要换某句加 takes:{"句号":第几遍}',
+      extras.some(e => !e.kept) && 'extras 是稿子里没有的话，默认剪掉，想留下就加 keep:[n]',
+      missing.length && 'missing 是没听到的稿子内容，请听原片确认是没念还是没听清'
+    ].filter(Boolean).join('。')
+  };
+}
+
 export async function reviewCut(input = {}) {
-  const { tl, items, total, baseDir, saved, rev } = await loadTimelineLayout(input);
+  const loaded = await loadTimelineLayout(input);
+  if (input.script !== undefined) return reviewScript(input.script, loaded);
+  const { tl, items, total, baseDir, saved, rev } = loaded;
   const cacheBase = saved ? baseDir : null;
   const issues = [];
   const fixes = [];

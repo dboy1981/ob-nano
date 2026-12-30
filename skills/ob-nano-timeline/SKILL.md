@@ -194,7 +194,7 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `voiceover` (or `narration`) | Full-film narration file path, `{ "src", "at": 0, "volume": 1, "fadeIn": 0, "fadeOut": 0, "name": "旁白" }`, or array of them — mixed into the dialogue bus so BGM `ducking` responds automatically, used for subtitle VAD/transcript alignment, and exported as a dedicated dub/voiceover track in NLE projects |
 | `bgm` | `{ "src", "volume": 0.14, "ducking": true, "from": 0, "fadeIn": 0, "fadeOut": 1, "name": "配乐" }` — loops to length; ducks under dialogue & voiceover; `from` starts that many seconds into the music; fades in/out in seconds (max 10, default 1 s fade-out at the end) |
 | `bgmTracks` | Optional array of multiple layered music tracks (same fields as `bgm`, plus optional `start`/`end` in output seconds), each exported onto its own named NLE music track |
-| `voiceEnhance` | `true`: high-pass, denoise and gentle compression on dialogue and voiceover |
+| `voiceEnhance` | `true`: high-pass, denoise and gentle compression on dialogue and voiceover. Each recording is cleaned by the noise measured in its own pauses |
 | `levelMatch` | `true`: one constant gain per clip (up to +18 dB, never into clipping) brings speech to a common level before the final loudness pass. Only clips with `dialogue` or a cached transcript; ambience is left alone. Off by default: a spread above 8 dB is only reported in `qcWarnings`. Not carried into NLE exports |
 | `loudnorm` | Target LUFS, default −16; `false` to skip |
 | `crossfadeMs` | Micro-fade at every audio cut, default 20 (max 100) |
@@ -221,11 +221,17 @@ Use `ob_compile({timelinePath})` after transcription. Each `script` row has a on
 
 Submit `ob_render({timelinePath,expect:rev,ops:[{op:"keep_sentences",ids:[1,3],scriptRev}]})` using both values from the same review. Only the selected spoken sentences remain in source order, with up to 80 ms padding on each side. Clips without rows remain. This standalone, undoable edit requires current word timings, hard cuts and original speech. It rejects overlapping lines, locked changes, hand-written dialogue, dubs and J/L cuts. Re-review after any edit or transcript change.
 
+## Cutting to a script
+
+`ob_compile({timelinePath, script})` takes teleprompter text or a `.txt`/`.md` path and one clip per raw recording, already transcribed by `ob_inspect`. Words are matched by sound, so homophones and traditional characters do not matter. Reply: `script` rows `{id, text, takes, take, clip, start, end, missing?}` (`start`/`end` in seconds of the recording), `extras` (`n`, text; not in the script), `missing`, `listen` (output seconds of cuts without a silence beside them) and `suggestedOps`.
+
+`{ "op": "follow_script", "script", "scriptRev", "takes"?: {"12": 1}, "keep"?: [1], "maxPause"?: 0.7 }` applies it: lines in script order, pauses above `maxPause` seconds shortened, the script as `dialogue` of each piece (existing `cues`/`srtPath` are dropped). `sfx`, `texts` and `overlays` stay on their moment, or go with a warning if it was cut. Submit it alone; it needs hard cuts and original sound, and `undo` takes it back.
+
 ## Edit ops (no render)
 
 `ob_render(timelinePath, ops=[...], expect=<rev>)` applies a batch atomically, saves a version, and returns clip times plus a new `rev`. Times are output seconds; `clip` is 1-based.
 
-- `{ "op": "cut", "start", "end" }` remove a range (splits clips, moves later sfx)
+- `{ "op": "cut", "start", "end" }` remove a range (splits clips; later `sfx`, `texts`, `overlays` and `subtitles.cues` move along)
 - `{ "op": "split", "at" }`, `{ "op": "move", "clip", "to" }`, `{ "op": "copy", "clip" }`, `{ "op": "remove", "clip" }`
 - `{ "op": "insert", "clip": { "src", ... }, "to" }`
 - `{ "op": "set", "clip", <any clip field>, "start", "end" }` (`start`/`end` = new trim in source seconds; `null` removes a field)

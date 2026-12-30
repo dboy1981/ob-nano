@@ -19,18 +19,18 @@ const reply = properties => ({ type: 'object', properties });
 const hints = (destructiveHint, idempotentHint, openWorldHint = false) =>
   ({ readOnlyHint: false, destructiveHint, idempotentHint, openWorldHint });
 
-const projectDir = str('Base directory for relative paths');
+const projectDir = str('Base for relative paths');
 const budgetPath = str('Usage log JSON');
 const detail = oneOf(['full', 'summary', 'handoff', 'compact'],
   'full (default), summary + reportPath, compact (byte cap), handoff + handoffPath');
 const maxBytes = int('Compact bytes 1024–65536 (4096)');
-const brief = { ...str('Goal and open issues to store in a handoff'), maxLength: 480 };
+const brief = { ...str('Handoff: goal and open issues'), maxLength: 480 };
 
-const reportPath = str('Saved full result; page it with ob_compile');
+const reportPath = str('Full result; page it with ob_compile');
 const saved = {
   reportPath,
-  handoffPath: str('Resume file for ob_compile in a new session'),
-  budget: obj('Present when a budget limit is reached; action says how to hand off')
+  handoffPath: str('Resume in a new session with ob_compile'),
+  budget: obj('At a budget limit; action says what to do')
 };
 
 export const TOOLS = Object.freeze([
@@ -110,7 +110,7 @@ export const TOOLS = Object.freeze([
     title: 'Compile storyboard or review cut',
     description: 'Turn a storyboard into per-shot prompts for a video model, or review an edited timeline. Calls no model, never changes inputs. Pass one of these:\n' +
       '- shots or shotsPath: checks them and returns prompts, warnings and waves (shots to generate in parallel). Use before generating footage.\n' +
-      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps to apply with ob_render. Speech checks need an earlier ob_inspect with Whisper.\n' +
+      '- timelinePath or timeline: scores the cut, finds clipped words, long pauses and repeated takes, and returns suggestedOps for ob_render. With script: last full take of each line. Speech needs an earlier ob_inspect with Whisper.\n' +
       '- reportPath + section: reads rows from a saved report. Long results from files return counts + reportPath.\n' +
       '- handoffPath alone resumes earlier work; budgetPath alone returns usage totals.\n' +
       'Raw clips: ob_inspect. Edit or export: ob_render. Reports and caches go to .ob-cache.',
@@ -120,7 +120,7 @@ export const TOOLS = Object.freeze([
         projectDir, budgetPath, detail: { ...detail, description: detail.description.replace('(default)', '(default to 16 KB)') }, maxBytes, brief,
         reportPath: str('Report to read, from an earlier reply'),
         handoffPath: str('Handoff file to resume; pass no other argument'),
-        section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, deliveryChecks, qcWarnings, scenes, matches...'),
+        section: str('Report list: compiled, waves, errors, warnings, items, issues, script, suggestedOps, clips, checks, qcWarnings, scenes...'),
         id: str('Only report rows with this id'),
         offset: int('First report row, from 0'),
         limit: int('Report rows, 1-24 (default 1)'),
@@ -128,6 +128,7 @@ export const TOOLS = Object.freeze([
         shotsPath: str('JSON file: shots array or {shots:[...]}'),
         timelinePath: str('timeline.json to review'),
         timeline: obj('Inline timeline to review'),
+        script: str('Script text or .txt/.md path to cut takes by'),
         cast: obj('Characters by name: {look, ref (image), voice, outfits}'),
         castPath: str('JSON file with cast'),
         scenes: obj('Scenes by name: {desc, ref (image)}'),
@@ -141,12 +142,13 @@ export const TOOLS = Object.freeze([
       ok: bool('Storyboard has no errors'),
       compiled: any('Per shot: id, tier (i2v, static_25d or html_motion), firstFramePrompt, lastFramePrompt, videoPrompt, refs, frameRefs (to draw frames only), dependsOn'),
       waves: any('Shot ids per generation round'),
-      errors: any('Problems to fix: id, code, msg; a count in summary'),
+      errors: any('To fix: id, code, msg; a count in summary'),
       warnings: any('Risks: id, code, msg; a count in summary'),
       score: num('Review: 0-100, higher is cleaner'),
       issues: any('Review: severity, code, clip, time and message'),
       suggestedOps: any('Review: edits to pass to ob_render ops; a count in summary'),
-      script: any('Numbered lines in output seconds. Pass rev and scriptRev to keep_sentences'),
+      script: any('Numbered lines in output seconds for keep_sentences; with script: take used'),
+      extras: any('Speech not in script, for keep'),
       items: any('Report rows'),
       more: bool('More report rows follow'),
       stale: bool('Handoff: inputs changed since it was saved'),
@@ -177,7 +179,7 @@ export const TOOLS = Object.freeze([
     outputSchema: reply({
       pending: bool('No verdicts yet: call again'),
       summary: obj('Number of files per verdict'),
-      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, dance, suggestedFix, transcript, segments, lineMatch. compact may omit healthy files'),
+      items: any('Per file: id, verdict, issues, duration, res, lufs, identity, lipSync, dance, suggestedFix, transcript, segments, lineMatch, scriptCheck (missing, repeated). compact may omit healthy files'),
       lineCheck: obj('Script lines checked, flagged, unchecked (no transcript)'),
       faceCheck: obj('Faces compared, and why not'),
       missing: list('Shot ids without a file', 'string'),
@@ -340,7 +342,7 @@ export const TOOLS = Object.freeze([
         preview: bool('540p draft <name>.preview.mp4'),
         draftOnly: bool('Write only editor project (exportNle, default jianying)'),
         windowRange: any('[from,to] window slice for parallel chunk render'),
-        ops: list('Edits in order (1-based clips, output s): cut/split/move/copy/remove/insert/set/set_all/slip/retime/settings/beats, keep_sentences(ids,scriptRev)+expect, from_shots/from_nle first, merge(fragments,strategy), undo/redo alone', 'object'),
+        ops: list('Edits in order (1-based clips, output s): cut/split/move/copy/remove/insert/set/set_all/slip/retime/settings/beats, keep_sentences(ids,scriptRev)+expect, follow_script(script,scriptRev,takes,keep,maxPause) alone, from_shots/from_nle first, merge(fragments,strategy), undo/redo alone', 'object'),
         expect: str('Last rev; fails if changed')
       }
     },
@@ -348,20 +350,22 @@ export const TOOLS = Object.freeze([
       done: bool('Render is finished'),
       pending: bool('Call again with the same arguments'),
       ok: bool('No failure, output tracks checked when done'),
-      phase: str('Current step; review means a clip needs a decision'),
+      phase: str('Current step; review: a clip needs a decision'),
       progress: obj('Segments or files done, and total'),
       outputPath: str('Video or audio file'),
-      srtPath: any('Subtitle file, or null'),
-      nlePath: any('Exported editor project, or null'),
+      srtPath: any('Subtitles or null'),
+      nlePath: any('Editor project or null'),
       duration: num('Length in seconds'),
-      delivery: obj('Final spec result, failed/unmeasured fields'),
+      delivery: obj('Spec result, failed/unmeasured'),
+      balance: obj('Voice over music, dB'),
+      voiceSync: obj('Voice vs picture, ms'),
       renderPlan: obj('dryRun/chunk: deterministic window plan'),
       manifest: obj('Finish: output digest, inputs, rev, fidelity'),
       visualIssues: any('output.visualReview/platformSafeZone hints; summary count'),
-      qcWarnings: any('Finished video and open take QC warnings; summary count'),
+      qcWarnings: any('Film and open take warnings; summary count'),
       blockedClip: int('Pipeline: first blocked clip, from 1'),
-      checks: any('Pipeline: result per clip; blocked says why'),
-      suggestedOps: any('Dry run/pipeline: edits for ops; summary count'),
+      checks: any('Pipeline: per clip; blocked says why'),
+      suggestedOps: any('Edits for ops; summary count'),
       rev: str('Edit: new timeline rev, for expect'),
       changed: bool('Edit: timeline changed'),
       fromShots: obj('from_shots: clips built and missing/picked shots'),

@@ -28,6 +28,8 @@
     "./lipsync-core": "./src/lipsync-core.js",
     "./appearance-shift": "./src/appearance-shift.js",
     "./sentence-edit": "./src/sentence-edit.js",
+    "./script-match": "./src/script-match.js",
+    "./han-sounds": "./src/han-sounds.js",
     "./subtitle-align": "./src/subtitle-align.js",
     "./product-camera": "./src/product-camera.js",
     "./sound-design": "./src/sound-design.js",

@@ -103,6 +103,17 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 - 预计超时会停止正式渲染并返回 `needsChoice`。用配置好 Whisper 的 `ob_inspect` 转写，再用 `ob_compile` 复查时间线。将返回的 `rev` 传给 `ob_render` 的 `expect`，单独提交 `ops:[{"op":"keep_sentences","ids":[1,3],"scriptRev":"复查返回的值"}]`。选句只修改时间线，再调用一次渲染即可。
 - 成片限容按十进制 MB 计算，无法满足时保留原输出。用 `delivery.result` 和 `deliveryChecks` 查看规格是否达标。`verified` 仅反映轨道和解码状态。详见[时间线参考](skills/ob-nano-timeline/SKILL.md)。
 
+## 照提词稿剪口播
+
+把录音录像和提词稿交给 Agent，说“照稿子剪”。它会用 `ob_compile({timelinePath, script:"提词稿.txt"})` 对稿，再执行回执里的 `follow_script`：
+
+- 每句默认用最后一遍完整的。念错、重来和长停顿会剪掉，字幕用稿子原文，原始素材不改动。
+- 回执列出没人念的句子（`missing`）、稿子以外的话（`extras`）和建议听一遍的剪口（`listen`）。想换一遍用 `takes`，想保留稿外的话用 `keep`。
+- 出预览后，把整篇稿子作为 `expectedLine` 交给 `ob_inspect`，会指出漏了哪些字、哪些话说了两遍、在第几秒。Whisper 有时会漏听原始素材里的重复，所以剪完要再查一次。
+- `ob_render` 会报告人声比配乐高多少（`balance`）、声音和画面是否对齐（`voiceSync`）。只改声音或只换输出文件名时，画面不用重新渲染。
+
+需要先配置[语音转写](#可选语音转写)。对稿主要面向中文，按读音比对，同音字和繁简差异不影响结果。
+
 ## 口播视觉导演
 
 需要为真人、数字人、科普或商业解说设计画面时，读取 [口播视觉导演](skills/ob-nano-visual-director/SKILL.md)（`ob-nano://skills/ob-nano-visual-director`）。先根据观点和证据设计分镜，再试关键画面、静音预览、核对口播时机。只剪口误时保留原设计。

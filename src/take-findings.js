@@ -68,13 +68,19 @@ export function scriptedLineFindings(pieces) {
     const line = typeof piece.clip.dialogue === 'string' ? piece.clip.dialogue.trim() : '';
     if (!transcript || !line) continue;
     const key = `${piece.absSrc}\n${line}`;
-    if (!scripted.has(key)) scripted.set(key, { piece, line, heard: '' });
-    scripted.get(key).heard += ` ${wordsIn(transcript, piece.a, piece.b).map(w => w.w).join(' ')}`;
+    if (!scripted.has(key)) scripted.set(key, { piece, line, heard: '', words: [] });
+    const words = wordsIn(transcript, piece.a, piece.b);
+    const entry = scripted.get(key);
+    entry.heard += ` ${words.map(w => w.w).join(' ')}`;
+    // In seconds of the finished cut, where a gap can be found again.
+    const at = t => piece.start + piece.map.out(Math.max(piece.a, Math.min(piece.b, t)));
+    if (piece.map) entry.words.push(...words.map(w => ({ ...w, s: at(w.s), e: at(w.e) })));
   }
   const out = [];
-  for (const { piece, line, heard } of scripted.values()) {
+  for (const { piece, line, heard, words } of scripted.values()) {
     if (heard.trim() && HAN.test(line) !== HAN.test(heard)) continue; // translated subtitle
-    const { issue, lineMatch } = checkLine({ expectedLine: line }, { asr: { text: heard.trim() }, hasAudio: true });
+    // Read twice: findRetakes looks for that with the pauses at hand.
+    const { issue, lineMatch } = checkLine({ expectedLine: line }, { asr: { text: heard.trim(), segments: [{ words }] }, hasAudio: true, repeats: false });
     if (issue) out.push({ piece, code: issue.code, severity: issue.code === 'LINE_UNHEARD' || lineMatch < LINE_WRONG ? 'error' : 'warn', msg: issue.msg });
   }
   return out;

@@ -98,6 +98,10 @@ function summarize(data, tool) {
     const { rev, scriptRev, speechCutSeconds, needsChoice, maxSeconds } = data;
     return { mode, score, duration, clipCount, counts, rev, scriptRev, speechCutSeconds, needsChoice, maxSeconds, suggestedOps: suggestedOps.length, transcriptsMissing: transcriptsMissing?.length || 0 };
   }
+  if (data.mode === 'script_cut') {
+    const { script, suggestedOps, next, ...rest } = data;
+    return { ...rest, lines: script.length, retaken: script.filter(l => l.takes > 1).length, suggestedOps: suggestedOps.length };
+  }
   if (data.items) {
     const { contactSheet, summary, items, lineCheck, faceCheck, missing, picked } = data;
     const flagged = items.flatMap((item, offset) => item.verdict !== 'ok' || item.issues?.length ? [offset] : []);

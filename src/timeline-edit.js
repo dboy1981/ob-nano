@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cacheDir, cachedJson, fileFingerprint, hashKey, readJsonCache, readTakeQc, writeJsonCache } from './cache.js';
+import { layScript, scriptReport } from './script-cut.js';
 import { numberedScript, sentenceCuts } from './sentence-edit.js';
 import { readCachedTranscript } from './transcribe.js';
 import { timelineDelta } from './compact.js';
@@ -22,6 +23,7 @@ import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readText
 
 const EPS = 1e-3;
 const MAX_OPS = 100;
+const SLIVER_SEC = 0.1;
 const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'redactions', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'focus', 'motion', 'look']);
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
@@ -152,8 +154,6 @@ function withTrim(clip, a, b) {
   return { ...clip, trim: [round(a, 4), round(b, 4)] };
 }
 
-const hasLayers = tl => (Array.isArray(tl.sfx) && tl.sfx.length > 0) || (Array.isArray(tl.texts) && tl.texts.length > 0)
-  || (Array.isArray(tl.overlays) && tl.overlays.length > 0);
 const clipTag = (item, idx) => `第 ${idx + 1} 段${item.clip.id ? `（${item.clip.id}）` : ''}`;
 const sfxTag = s => `${String(s?.src || 'sfx').split(/[/\\]/).pop()} @ ${round(Number(s?.at) || 0)}s`;
 const textTag = t => {
@@ -163,10 +163,14 @@ const textTag = t => {
 };
 
 // Layers with a start and an end in programme seconds. A text without an end stays for 3 s, an overlay to the end of the film.
+const topLevel = key => ({ list: tl => tl[key], put: (tl, list) => { tl[key] = list; } });
 const SPAN_LAYERS = [
-  { key: 'texts', name: '文字', tag: textTag, seconds: 3 },
-  { key: 'overlays', name: '叠层', tag: o => `${String(o?.src || '叠层').split(/[/\\]/).pop()} @ ${round(Number(o?.start) || 0)}s`, seconds: Infinity }
+  { ...topLevel('texts'), name: '文字', tag: textTag, seconds: 3 },
+  { list: tl => tl.subtitles?.cues, put: (tl, cues) => { tl.subtitles = { ...tl.subtitles, cues: [...cues].sort((a, b) => a.start - b.start) }; }, name: '字幕', tag: textTag, seconds: 3 },
+  { ...topLevel('overlays'), name: '叠层', tag: o => `${String(o?.src || '叠层').split(/[/\\]/).pop()} @ ${round(Number(o?.start) || 0)}s`, seconds: Infinity }
 ];
+
+const hasLayers = tl => [tl.sfx, ...SPAN_LAYERS.map(l => l.list(tl))].some(list => Array.isArray(list) && list.length > 0);
 
 function ownerStart(items, t) {
   const k = items.findLastIndex(it => t >= it.start - EPS);
@@ -257,9 +261,9 @@ function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 }
     const trimShortenedTexts = [];
     const reorderedTexts = [];
 
-    if (Array.isArray(tl[layer.key]) && tl[layer.key].length) {
+    if (Array.isArray(layer.list(tl)) && layer.list(tl).length) {
       const nextTexts = [];
-      for (const t of tl[layer.key]) {
+      for (const t of layer.list(tl)) {
         const ts = Number(t.start ?? 0);
         const hasEnd = t.end != null;
         const openEnd = !hasEnd && layer.seconds === Infinity;
@@ -336,7 +340,7 @@ function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 }
           || (!hasEnd && !touchedByRemove && !touchedByTrim && !reordered && Math.abs((newEnd - newStart) - (te - ts)) <= EPS);
         nextTexts.push(keepImplicitEnd ? { ...t, start: outStart } : { ...t, start: outStart, end: Math.max(outStart + 0.05, outEnd) });
       }
-      tl[layer.key] = nextTexts;
+      layer.put(tl, nextTexts);
     }
 
     if (removedIndex >= 0) {
@@ -444,12 +448,12 @@ async function snapToBeats(tl, op, ctx) {
     return round(after[k].start + Math.min(t - before[k].start, after[k].dur));
   };
   if (Array.isArray(tl.sfx)) tl.sfx = tl.sfx.map(x => ({ ...x, at: remap(Number(x.at) || 0) }));
-  for (const { key } of SPAN_LAYERS) {
-    if (!Array.isArray(tl[key])) continue;
-    tl[key] = tl[key].map(x => {
+  for (const layer of SPAN_LAYERS) {
+    if (!Array.isArray(layer.list(tl))) continue;
+    layer.put(tl, layer.list(tl).map(x => {
       const st = Number(x.start ?? 0);
       return { ...x, start: remap(st), ...(x.end == null ? {} : { end: Math.max(remap(st) + 0.1, remap(Number(x.end))) }) };
-    });
+    }));
   }
   if (skipped.length) warnings.push(`beats：第 ${skipped.join('、')} 段未卡点（锁定、变速曲线、素材不够长或超出 tolerance）`);
   ctx.notes.beats = { bpm: a.bpm, every, confidence: a.confidence, snapped, skipped: skipped.length };
@@ -469,7 +473,7 @@ async function buildFromShots(tl, op, ctx) {
     if (op.replace !== true) throw conflict('时间线已有片段，确认重建请加 replace:true（可用 undo 撤销）');
     const locked = tl.clips.findIndex(c => c.locked);
     if (locked >= 0) assertUnlocked(tl.clips[locked], locked + 1);
-    if (hasLayers(tl)) warnings.push('片段已重建，sfx、texts 与 overlays 仍按原来的秒数，请核对位置');
+    if (hasLayers(tl)) warnings.push('片段已重建，sfx、texts、字幕 cues 与 overlays 仍按原来的秒数，请核对位置');
   }
   const board = loadShots(op.shotsPath, { cwd: baseDir });
   const { files, missing, picked } = findTakes(board, op.takes);
@@ -523,19 +527,19 @@ function cutLayers(tl, start, end) {
       .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
       .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
   }
-  for (const { key, seconds } of SPAN_LAYERS) {
+  for (const { list, put, seconds } of SPAN_LAYERS) {
     // These layers live in output seconds: drop the removed span from each one.
-    if (!Array.isArray(tl[key])) continue;
+    if (!Array.isArray(list(tl))) continue;
     const removed = end - start;
     const shift = x => (x <= start ? x : x >= end ? x - removed : start);
-    tl[key] = tl[key]
+    put(tl, list(tl)
       .map(t => {
         const ts = Number(t.start ?? 0);
         if (t.end == null && seconds === Infinity) return { ...t, start: round(shift(ts)) };
         const te = t.end == null ? ts + seconds : Number(t.end);
         return { ...t, start: round(shift(ts)), end: round(shift(te)) };
       })
-      .filter(t => t.end == null || t.end - t.start > 0.04);
+      .filter(t => t.end == null || t.end - t.start > 0.04));
   }
 }
 
@@ -545,11 +549,16 @@ async function applyOp(tl, op, ctx) {
   const kind = op.op;
 
   if (kind === 'cut') {
-    const start = Number(op.start);
-    const end = Number(op.end);
+    let start = Number(op.start);
+    let end = Number(op.end);
     const { items, total } = await layout(tl, sourceInfo);
     need(Number.isFinite(start) && Number.isFinite(end) && end > start + EPS, 'cut 需要 start < end（成片秒数）');
     need(start >= -EPS && end <= total + EPS, `cut 区间超出成片时长 ${round(total)}s`);
+    // Two or three frames left over beside a cut would only flash by.
+    const head = items.find(it => start > it.start + EPS && start - it.start < SLIVER_SEC && end > start && it.end > start + SLIVER_SEC);
+    const tail = items.find(it => end < it.end - EPS && it.end - end < SLIVER_SEC && it.start < end - SLIVER_SEC);
+    if (head) start = head.start;
+    if (tail) end = tail.end;
     const next = [];
     for (const it of items) {
       const ls = Math.max(start, it.start) - it.start;
@@ -756,7 +765,7 @@ async function applyOp(tl, op, ctx) {
 
   if (kind === 'merge') return mergeFragmentsOp(tl, op, ctx);
 
-  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, keep_sentences, from_shots, from_nle, merge, undo, redo）`);
+  throw new NanoError('INVALID', `未知操作：${kind}（可用：cut, split, move, set, set_all, slip, retime, copy, remove, insert, settings, beats, keep_sentences, follow_script, from_shots, from_nle, merge, undo, redo）`);
 }
 
 async function buildFromNle(tl, op, ctx) {
@@ -910,17 +919,95 @@ export function scriptVersion(rev, pieces) {
   return hashKey([rev, pieces.map(({ transcript: tr }) => tr && [tr.file, tr.language, tr.segments])]);
 }
 
-async function keepSentences(tl, op, ctx, rev) {
-  const { items } = await layout(tl, ctx.sourceInfo);
-  const pieces = items.map(piece => {
+// Clips with what is said in them, for edits that go by the words.
+export function spokenPieces(items, baseDir) {
+  return items.map(piece => {
     const c = piece.clip;
     need(!piece.dissolve && !c.audio?.jCutSec && !c.audio?.lCutSec && c.audio?.mode !== 'dub',
       '按句剪辑需要原声硬切时间线，请先处理叠化、配音和 J/L 剪辑');
     const spoken = piece.hasAudio && c.audio?.mode !== 'mute' && !isScriptedSilent(c);
-    const transcript = spoken ? readCachedTranscript(resolveSafePath(c.src, { cwd: ctx.baseDir, mustExist: true })) : null;
+    const absSrc = resolveSafePath(c.src, { cwd: baseDir, mustExist: true });
+    const transcript = spoken ? readCachedTranscript(absSrc) : null;
     need(!spoken || transcript, `第 ${piece.index + 1} 段缺少转写，请先用 ob_inspect 转写`);
-    return { piece, transcript };
+    return { piece, transcript, absSrc };
   });
+}
+
+// Where a moment of the old timeline is in the new one. from: new clips with the old clip they come from.
+// near: 'next' or 'previous' kept moment of the same recording when the moment itself was cut.
+function movedTime(before, after, from, t, near) {
+  const k = ownerStart(before, t);
+  const src = before[k].map.src(Math.max(0, Math.min(before[k].dur, t - before[k].start)));
+  const mine = after.filter((_, i) => from[i] === k);
+  const same = mine.find(it => src >= it.a - EPS && src <= it.b + EPS);
+  if (same) return same.start + same.map.out(Math.max(same.a, Math.min(same.b, src)));
+  if (near === 'next') return mine.filter(it => it.a > src).sort((x, y) => x.a - y.a)[0]?.start ?? null;
+  if (near === 'previous') return mine.filter(it => it.b < src).sort((x, y) => y.b - x.b)[0]?.end ?? null;
+  return null;
+}
+
+// Rebuild the cut from a script: the last full read-through of every line, in the order of the script. The words go
+// into dialogue, so the subtitles follow; sound effects, texts and overlays stay on the moment they were put on.
+async function followScriptOp(tl, op, ctx, rev) {
+  const { items, total } = await layout(tl, ctx.sourceInfo);
+  const pieces = spokenPieces(items, ctx.baseDir);
+  const laid = await layScript(pieces, op, { baseDir: ctx.baseDir, cacheBase: ctx.cacheBase, version: scriptVersion(rev, pieces) });
+  if (op.scriptRev !== laid.scriptRev) throw conflict('提词稿、转写或时间线已变化，请重新 ob_compile({timelinePath, script})', { rev });
+  items.forEach(it => assertUnlocked(it.clip, it.index + 1));
+  const clips = [];
+  const from = [];
+  for (const { clip: k, start, end, text } of laid.cut) {
+    const it = items[k];
+    const c = { ...withTrim(it.clip, start, end), dialogue: text };
+    delete c.transitionIn;
+    if (it.clip.overlays) c.overlays = splitOverlays(it.clip.overlays, it.map.out(start), it.map.out(end));
+    c.id = from.includes(k) ? `${it.clip.id || `c${k + 1}`}b` : it.clip.id || `c${k + 1}`;
+    clips.push(c);
+    from.push(k);
+  }
+  // Pictures nobody speaks in stay behind the recording they followed.
+  pieces.forEach(({ transcript }, k) => {
+    if (transcript) return;
+    const at = from.reduce((last, owner, i) => (owner < k && owner >= (from[last] ?? -1) ? i : last), -1) + 1;
+    clips.splice(at, 0, items[k].clip);
+    from.splice(at, 0, k);
+  });
+  tl.clips = clips;
+  const after = (await layout(tl, ctx.sourceInfo)).items;
+  const lost = [];
+  const { cues, srtPath, source, ...subtitles } = tl.subtitles ?? {};
+  if (cues?.length || srtPath || source === 'transcript') {
+    tl.subtitles = subtitles;
+    ctx.warnings.push('字幕改为跟着提词稿走，原来的 cues / srtPath / source 已移除，可用 undo 撤销');
+  }
+  if (Array.isArray(tl.sfx)) {
+    tl.sfx = tl.sfx.flatMap(s => {
+      const at = movedTime(items, after, from, Number(s.at) || 0);
+      if (at == null) lost.push(sfxTag(s));
+      return at == null ? [] : [{ ...s, at: round(at) }];
+    });
+  }
+  for (const layer of SPAN_LAYERS) {
+    if (!Array.isArray(layer.list(tl))) continue;
+    layer.put(tl, layer.list(tl).flatMap(t => {
+      const openEnd = t.end == null && layer.seconds === Infinity;
+      const end = t.end == null ? Math.min(total, Number(t.start ?? 0) + layer.seconds) : Number(t.end);
+      const start = movedTime(items, after, from, Number(t.start ?? 0), 'next');
+      const until = openEnd ? after.at(-1).end : movedTime(items, after, from, end, 'previous');
+      if (start != null && until != null && until - start > 0.1) return [{ ...t, start: round(start), ...(!openEnd && { end: round(until) }) }];
+      lost.push(layer.tag(t));
+      return [];
+    }));
+  }
+  if (lost.length) ctx.warnings.push(`所在画面已剪掉，一并移除：${lost.join('、')}`);
+  if (laid.plan.adlibs.some(a => a.kept)) ctx.warnings.push('稿外的话字幕来自语音识别，请核对错字');
+  const { pieces: count, missing, listen } = scriptReport(laid, pieces);
+  ctx.notes.scriptCut = { pieces: count, removedSeconds: round(total - after.at(-1).end), ...(missing.length && { missing }), ...(listen && { listen }) };
+}
+
+async function keepSentences(tl, op, ctx, rev) {
+  const { items } = await layout(tl, ctx.sourceInfo);
+  const pieces = spokenPieces(items, ctx.baseDir);
   if (op.scriptRev !== scriptVersion(rev, pieces)) throw conflict('转写或时间线已变化，请重新 ob_compile 选句', { rev });
   const script = numberedScript(pieces);
   need(Array.isArray(op.ids) && op.ids.length && op.ids.every(id => Number.isInteger(id) && id >= 1 && id <= script.length)
@@ -1028,10 +1115,13 @@ export async function editTimeline(input = {}) {
   const notes = {};
   for (let k = 0; k < ops.length; k++) {
     try {
-      const ctx = { sourceInfo, warnings, baseDir, notes, fresh };
+      const ctx = { sourceInfo, warnings, baseDir, notes, fresh, cacheBase: timelineAbs ? baseDir : null };
       if (ops[k]?.op === 'keep_sentences') {
         need(ops.length === 1 && input.expect === rev, 'keep_sentences 须单独提交并传入 ob_compile 给出的 expect=rev');
         await keepSentences(next, ops[k], ctx, rev);
+      } else if (ops[k]?.op === 'follow_script') {
+        need(ops.length === 1, 'follow_script 须单独提交');
+        await followScriptOp(next, ops[k], ctx, rev);
       } else await applyOp(next, ops[k], ctx);
     } catch (err) {
       if (err instanceof NanoError) {

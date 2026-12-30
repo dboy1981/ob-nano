@@ -23,8 +23,8 @@ export async function mixAudioGraph(ctx, outFile) {
   const parts = [];
   const clipLabels = [];
   const crossfadeSec = Math.max(0, Math.min(0.1, (Number(tl.audio?.crossfadeMs ?? 20)) / 1000));
-  // Dialogue clean-up: rumble high-pass, FFT denoise, gentle compression (only on clips we hear speech from).
-  const cleanup = ctx.voiceChain ? `,${ctx.voiceChain}` : '';
+  // Dialogue clean-up: rumble high-pass, FFT denoise at the noise floor of that recording, gentle compression.
+  const cleanup = chain => (chain ? `,${chain}` : '');
 
   clips.forEach((c, i) => {
     const label = `a${i}`;
@@ -36,7 +36,7 @@ export async function mixAudioGraph(ctx, outFile) {
     if (file) {
       const tempo = (audioOnly ? speed !== 1 : Math.abs(speed - 1) > 0.005) ? `,${buildAtempo(speed)}` : '';
       const effects = c.effects?.length ? ',' + c.effects.join(',') : '';
-      const voice = (ctx.gains[i] ? `,volume=${ctx.gains[i]}dB` : '') + cleanup + effects;
+      const voice = (ctx.gains[i] ? `,volume=${ctx.gains[i]}dB` : '') + cleanup(ctx.voiceChains?.[i]) + effects;
       const fades = crossfadeSec > 0 && length > crossfadeSec * 3
         ? `,afade=t=in:st=0:d=${crossfadeSec.toFixed(3)},afade=t=out:st=${(length - crossfadeSec).toFixed(3)}:d=${crossfadeSec.toFixed(3)}`
         : '';
@@ -80,7 +80,7 @@ export async function mixAudioGraph(ctx, outFile) {
       const fades = (fadeIn > 0 ? `,afade=t=in:st=0:d=${fadeIn.toFixed(3)}` : '') +
         (fadeOut > 0 ? `,afade=t=out:st=${Math.max(0, maxDur - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}` : '');
       const delay = ms > 0 ? `,adelay=${ms}|${ms}` : '';
-      parts.push(`[${vIn}:a]aresample=48000,aformat=channel_layouts=stereo${cleanup},volume=${Number(v.volume ?? 1).toFixed(3)}${fades}${delay},apad=whole_dur=${totalDuration.toFixed(3)},atrim=end=${totalDuration.toFixed(3)}[avo${i}]`);
+      parts.push(`[${vIn}:a]aresample=48000,aformat=channel_layouts=stereo${cleanup(ctx.voiceoverChains?.[i])},volume=${Number(v.volume ?? 1).toFixed(3)}${fades}${delay},apad=whole_dur=${totalDuration.toFixed(3)},atrim=end=${totalDuration.toFixed(3)}[avo${i}]`);
       voLabels.push(`[avo${i}]`);
     });
     parts.push(`${voLabels.join('')}amix=inputs=${voLabels.length}:duration=first:dropout_transition=0:normalize=0[adlg_vo]`);
@@ -95,8 +95,10 @@ export async function mixAudioGraph(ctx, outFile) {
   }
   const duckedCount = bgmList.filter(b => b.ducking).length;
   let scIndex = 0;
-  if (duckedCount > 0) {
-    const splitOuts = ['[adlg_keep]', ...Array.from({ length: duckedCount }, (_, k) => `[adlg_sc${k}]`)];
+  // stems: { voice, music }, files for the two as they go into the mix, to compare their levels.
+  const stems = bgmList.length ? ctx.stems : null;
+  if (duckedCount > 0 || stems) {
+    const splitOuts = ['[adlg_keep]', ...Array.from({ length: duckedCount }, (_, k) => `[adlg_sc${k}]`), ...(stems ? ['[stem_voice]'] : [])];
     parts.push(`[${dialogue}]asplit=${splitOuts.length}${splitOuts.join('')}`);
     mix[0] = '[adlg_keep]';
   }
@@ -120,8 +122,14 @@ export async function mixAudioGraph(ctx, outFile) {
     } else {
       parts.push(`[${rawLabel}]anull[${outLabel}]`);
     }
-    mix.push(`[${outLabel}]`);
+    if (stems) {
+      parts.push(`[${outLabel}]asplit=2[${outLabel}_mix][${outLabel}_stem]`);
+      mix.push(`[${outLabel}_mix]`);
+    } else mix.push(`[${outLabel}]`);
   });
+  if (stems) parts.push(`${bgmList.map((_, i) => `[abgm${i}_stem]`).join('')}amix=inputs=${bgmList.length}:duration=longest:dropout_transition=0:normalize=0[stem_music]`);
+  const stemArgs = stems ? [['stem_voice', stems.voice], ['stem_music', stems.music]].flatMap(([label, file]) =>
+    ['-map', `[${label}]`, '-t', totalDuration.toFixed(3), '-ac', '1', '-ar', String(stems.rate), '-f', 'f32le', file]) : [];
   sfxList.forEach((s, i) => {
     const sIn = addInput(s.absSrc, ['-vn']);
     const ms = Math.round(s.at * 1000);
@@ -146,7 +154,7 @@ export async function mixAudioGraph(ctx, outFile) {
     ...inputs.flatMap(inp => [...inp.extraArgs, '-i', inp.file]),
     // The mix has no gaps, so its samples count the time: afftdn and loudnorm together leave broken timestamps.
     '-filter_complex', [...parts, `[${master}]${filter},aresample=48000,asetpts=N/SR/TB[afinal]`].join(';'),
-    '-map', '[afinal]', '-t', totalDuration.toFixed(3), ...outArgs
+    '-map', '[afinal]', '-t', totalDuration.toFixed(3), ...outArgs, ...stemArgs
   ], { step: 'ob_render_audio', timeoutMs: 10 * 60_000 });
   const encode = filter => run(filter, [...(ctx.audioEncoder ?? ['-c:a', 'aac', '-b:a', '192k']), '-ar', '48000', '-ac', '2', outFile]);
 

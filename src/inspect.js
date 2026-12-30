@@ -13,6 +13,9 @@ import { createStillReader, STILL_FILTER } from './stillness.js';
 import { createTemporalReader } from './temporal-stability.js';
 import { CROPDETECT_FILTER, describeBlackBars, parseBlackBars } from './black-bars.js';
 export { parseBlackBars };
+import { soundOf } from './han-sounds.js';
+import { detectSpeechRanges } from './subtitles.js';
+import { checkScript, scriptWords } from './script-match.js';
 import { readCachedTranscript, transcribeMedia } from './transcribe.js';
 import { assertDistinctOutput, need, resolveSafePath } from './security.js';
 
@@ -264,10 +267,9 @@ export function computeSafeAutoTrim(signals, { speech, minKeepSec = 0.7, breathH
   return { keep: [start, end], reasons: [...(start ? head : []), ...(end < dur ? tail : [])] };
 }
 
-// CJK is compared by character, other scripts by word (shared letters say nothing about an English line).
-function speechTokens(s) {
-  return String(s || '').toLowerCase().match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[\p{L}\p{N}]+?(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|[^\p{L}\p{N}]|$)/gu) || [];
-}
+// Chinese is compared by the sound of each character (Whisper mixes homophones, simplified and traditional), other
+// scripts by word: shared letters say nothing about an English line.
+const speechTokens = s => scriptWords(s || '', soundOf).map(w => w.key);
 
 // Share of the longer text that both have in the same order (longest common subsequence).
 export function lineSimilarity(expected, actual) {
@@ -286,22 +288,40 @@ export function lineSimilarity(expected, actual) {
 // Loose on purpose: ASR mishears names and homophones, and one wrong character weighs a lot in a short line.
 const lineMatchMin = line => (speechTokens(line).length <= 4 ? 0.25 : 0.5);
 const LINE_SILENT_LUFS = -55;
+const LONG_LINE = 12;
 
 // Script vs. what is heard. Asks for a look (review), never a retake, because ASR makes mistakes too.
-export function checkLine(item, { asr, hasAudio, lufs = null }) {
+export function checkLine(item, { asr, hasAudio, lufs = null, speech, repeats = true }) {
   if (!item.expectedLine) return {};
   if (!hasAudio || (lufs != null && lufs < LINE_SILENT_LUFS) || (asr && !speechTokens(asr.text).length)) {
     return { line: 'flagged', issue: { code: 'LINE_UNHEARD', msg: `没听到台词，剧本是「${item.expectedLine}」` } };
   }
   if (!asr) return { line: 'unchecked' };
   const lineMatch = lineSimilarity(item.expectedLine, asr.text);
+  // A long text can match well and still lack half a sentence: name what is left out, and where.
+  const words = (asr.segments || []).flatMap(s => s.words || []);
+  if (words.length && lineMatch >= 0.5 && speechTokens(item.expectedLine).length >= LONG_LINE) {
+    const { missing, repeated: twice } = checkScript(item.expectedLine, words, soundOf, { speech });
+    const repeated = repeats ? twice : [];
+    if (missing.length || repeated.length) {
+      const name = (list, text) => `${list.slice(0, 5).map(text).join('；')}${list.length > 5 ? ' 等' : ''}`;
+      const msg = [
+        missing.length && `没听到 ${missing.length} 处台词：${name(missing, m => `${m.at.toFixed(1)}s 第 ${m.line} 句「${m.missing}」`)}`,
+        repeated.length && `${repeated.length} 处说了两遍：${name(repeated, r => `${r.at.toFixed(1)}–${r.end.toFixed(1)}s「${r.text}」`)}`
+      ].filter(Boolean).join('。');
+      return {
+        line: 'flagged', lineMatch, script: { ...(missing.length && { missing }), ...(repeated.length && { repeated }) },
+        issue: { code: missing.length ? 'LINE_MISSING' : 'LINE_REPEATED', msg: `${msg}。请听一下再决定` }
+      };
+    }
+  }
   if (lineMatch == null || lineMatch >= lineMatchMin(item.expectedLine)) return { line: 'checked', lineMatch };
   return { line: 'flagged', lineMatch, issue: { code: 'LINE_MISMATCH', msg: `台词可能念错，请听一下：剧本「${item.expectedLine}」，听到「${asr.text.slice(0, 80)}」` } };
 }
 
 // The file itself is fine, but someone has to look or listen before it goes into the cut.
 export const REVIEW_CODES = new Set(['LOW_SHARPNESS','FOCUS_DRIFT','DETAIL_LOSS','DIRECTIONAL_BLUR','EDGE_HALO','BLOCK_EDGES',
-  'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
+  'DANCE_OFF_BEAT', 'DANCE_JUMP', 'LINE_MISMATCH', 'LINE_MISSING', 'LINE_REPEATED', 'LINE_UNHEARD', 'LIP_STATIC', 'AV_OFFSET', 'GHOST_LIP',
   'IDENTITY_DRIFT', 'REF_DRIFT', 'SEAM_MISMATCH', 'FACE_MISMATCH', 'DURATION_DRIFT', 'BLACK_GAP', 'BLACK_BARS', 'LOUD_AUDIO',
   'FROZEN_TAKE', 'DEAD_EDGE', 'FLICKER', 'SUBTLE_FLICKER', 'FRAME_STUTTER', 'CHECK_INCOMPLETE']);
 // Codes of a saved check nobody has answered yet; a rejected take keeps them all. mode: the clip's audio.mode, as
@@ -311,6 +331,10 @@ export const openCodes = (qc, mode) => (qc?.verdict === 'hard_fail' ? qc.codes
   : (qc?.codes || []).filter(c => REVIEW_CODES.has(c) && !SETTLED_BY[mode]?.test(c)));
 // A safe trim does not answer an open question: the fix stays in suggestedFix, the verdict asks for a look.
 const withReview = (verdict, issues) => (verdict !== 'hard_fail' && issues.some(i => REVIEW_CODES.has(i.code)) ? 'review' : verdict);
+
+// Where somebody speaks, for the times in a long script check.
+const longLineSpeech = (item, asr, duration) => (asr && item.expectedLine && speechTokens(item.expectedLine).length >= LONG_LINE
+  ? detectSpeechRanges(item.absPath, duration, { minSilence: 0.12 }) : undefined);
 
 const INLINE_SEGMENTS = 40;
 const ASR_UNAVAILABLE = Object.freeze({ code: 'ASR_UNAVAILABLE', msg: '未转写：需要 whisper-cli，并把 ggml 模型放进 ~/.ob-nano/models/（或设置 OB_NANO_WHISPER_MODEL）' });
@@ -442,7 +466,7 @@ async function inspectOne(item, input) {
   if (info.kind === 'audio') {
     // Voice-over / narration recordings: no picture QC, but still transcribe.
     const { asr, notes } = await tryTranscribe(item.absPath, input.transcribe ?? 'auto', info.duration);
-    const { line, lineMatch, issue } = checkLine(item, { asr, hasAudio: true });
+    const { line, lineMatch, script, issue } = checkLine(item, { asr, hasAudio: true, speech: await longLineSpeech(item, asr, info.duration) });
     const issues = [...(issue ? [issue] : []), ...notes];
     return {
       id: item.id,
@@ -453,6 +477,7 @@ async function inspectOne(item, input) {
       hasAudio: true,
       ...asrFields(asr),
       ...(lineMatch != null ? { lineMatch } : {}),
+      ...(script && { scriptCheck: script }),
       line,
       issues
     };
@@ -545,8 +570,8 @@ async function inspectOne(item, input) {
     }
   }
 
-  const { line, lineMatch, issue } = usable
-    ? checkLine(item, { asr, hasAudio: Boolean(info.audio), lufs: signals.lufs })
+  const { line, lineMatch, script, issue } = usable
+    ? checkLine(item, { asr, hasAudio: Boolean(info.audio), lufs: signals.lufs, speech: await longLineSpeech(item, asr, signals.duration) })
     : { line: item.expectedLine ? 'unchecked' : undefined };
   issues.push(...(issue ? [issue] : []), ...notes);
 
@@ -630,6 +655,7 @@ async function inspectOne(item, input) {
     ...(lsCheck.lipSync ? { lipSync: lsCheck.lipSync } : {}),
     ...asrFields(asr),
     ...(lineMatch != null ? { lineMatch } : {}),
+    ...(script && { scriptCheck: script }),
     line,
     // A storyboard already says which shots have people: the others need no remark.
     face: item.noPerson || (item.fromShots && !item.hasPerson) ? undefined : idCheck.faceCheck,

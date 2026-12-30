@@ -8,6 +8,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { fileFingerprint } from '../src/cache.js';
 import { locateTools, runFfmpeg } from '../src/ffmpeg.js';
 import { TOOLS } from '../src/mcp-server.js';
 
@@ -195,6 +196,21 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_render', { timelinePath, ops: [{ op: 'undo' }] });
   await call('ob_render', { timelinePath, ops: [], expect: 'stale' }, true);
   assert.deepEqual((await call('ob_render', { timelinePath, dryRun: true })).visualIssues, []);
+  // A talk cut to its script, with music under it.
+  const talk = file('talk.mp4');
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=180x320:rate=24:duration=4',
+    '-f', 'lavfi', '-i', "aevalsrc='between(t,0.4,3.4)*0.5*sin(2*PI*440*t)*abs(sin(PI*t*(2.5+sin(t*1.7))))':s=48000:d=4", '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', talk]);
+  const words = [...'大家好今天说说怎么剪口播视频吧'].map((w, i) => ({ s: 0.4 + i * 0.2, e: 0.6 + i * 0.2, w, p: 0.9 }));
+  fs.mkdirSync(file('.ob-cache/transcripts'), { recursive: true });
+  writeJson('.ob-cache/transcripts/talk.mp4-fixture.json', { v: 3, file: fileFingerprint(talk), language: 'zh', text: '', segments: [{ start: 0.4, end: 3.4, text: words.map(w => w.w).join(''), words }] });
+  const talkPath = writeJson('talk.json', { output: { path: 'talk-cut.mp4', resolution: '540p' }, audio: { bgm: { src: 'score.wav' } }, clips: [{ src: 'talk.mp4' }] });
+  const script = '今天说说怎么剪口播视频吧。';
+  for (const detail of ['summary', 'compact']) await call('ob_compile', { timelinePath: talkPath, script, detail });
+  const plan = await call('ob_compile', { timelinePath: talkPath, script });
+  await call('ob_render', { timelinePath: talkPath, ops: plan.suggestedOps, expect: plan.rev });
+  let talked;
+  for (let i = 0; i < 12 && !talked?.done; i++) talked = await call('ob_render', { timelinePath: talkPath });
+  assert.ok(talked.balance && talked.voiceSync, JSON.stringify(talked));
   const barsPath = writeJson('bars.json', { output: { path: 'bars.mp4', aspect: '16:9' }, clips: [{ src: 'a.mp4' }] });
   for (const detail of ['full', 'summary', 'compact']) await call('ob_render', { timelinePath: barsPath, dryRun: true, detail });
   // No time budget: every call renders one segment and asks to be repeated.

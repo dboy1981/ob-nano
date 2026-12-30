@@ -20,6 +20,8 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./lipsync-core', 'src/lipsync-core.js'],
     ['./appearance-shift', 'src/appearance-shift.js'],
     ['./sentence-edit', 'src/sentence-edit.js'],
+    ['./script-match', 'src/script-match.js'],
+    ['./han-sounds', 'src/han-sounds.js'],
     ['./subtitle-align', 'src/subtitle-align.js'],
     ['./framing', 'src/framing.js'],
     ['./delivery', 'src/delivery.js'],

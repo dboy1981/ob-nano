@@ -27,6 +27,7 @@ const SENTENCE_FINAL = new RegExp(`[。！？!?；;….][${CLOSING}\\s]*$`, 'u')
 const FULL_STOP = new RegExp(`(?<=(?<!\\b(?:Mr|Mrs|Ms|Dr|St|vs|[A-HJ-Z]))\\.[${CLOSING}]*\\s+)`, 'u');
 
 const round = t => Number(t.toFixed(3));
+const same = word => word;
 const spokenLength = text => (text.match(/[\p{L}\p{N}]/gu) || []).length;
 const tokensOf = text => String(text || '').normalize('NFKC').toLowerCase().replace(/(?<=\p{L})['’](?=\p{L})/gu, '').match(WORDS) || [];
 
@@ -270,7 +271,8 @@ function pairWords(said, heard) {
 }
 
 // Times of each text from the words that say it: [{ start, end } | null], or null if this is not what is said.
-function timesFromWords(texts, words) {
+// soundOf(word) lets words that only sound alike count as the same: a transcript is full of homophones.
+function timesFromWords(texts, words, soundOf = same) {
   const heard = words.flatMap(({ s, e, w }) => {
     const tokens = tokensOf(w);
     const total = tokens.join('').length;
@@ -278,10 +280,10 @@ function timesFromWords(texts, words) {
     return tokens.map(token => {
       const from = s + (e - s) * done / total;
       done += token.length;
-      return { w: token, s: from, e: s + (e - s) * done / total };
+      return { w: soundOf(token), s: from, e: s + (e - s) * done / total };
     });
   });
-  const lists = texts.map(tokensOf);
+  const lists = texts.map(text => tokensOf(text).map(soundOf));
   const said = lists.flat();
   const pairs = pairWords(said, heard);
   if (!pairs || pairs.filter(p => p?.[1]).length < said.length * SAME_WORDS) return null;
@@ -304,11 +306,11 @@ function trimStrays(mine) {
 
 // Does a line that starts in one piece of a take go on in the next? words, more: what is said in each of them.
 // seconds: how long the line usually takes to say, spoken: how long somebody speaks in the first.
-export function runsOn(text, words, more, { seconds, spoken }) {
+export function runsOn(text, words, more, { seconds, spoken, soundOf = same }) {
   if (words.length && more.length) {
     if (CJK.test(text) !== words.some(w => CJK.test(w.w))) return true; // a translation: the other piece has none of its own
-    const said = tokensOf(text);
-    const share = list => (pairWords(said, list.flatMap(({ w }) => tokensOf(w).map(token => ({ w: token })))) ?? []).filter(p => p?.[1]).length / said.length;
+    const said = tokensOf(text).map(soundOf);
+    const share = list => (pairWords(said, list.flatMap(({ w }) => tokensOf(w).map(token => ({ w: soundOf(token) })))) ?? []).filter(p => p?.[1]).length / said.length;
     const before = share(words);
     if (before >= SAME_WORDS / 2) return before < 0.95 && share([...words, ...more]) > before + 0.05;
   }
@@ -316,9 +318,9 @@ export function runsOn(text, words, more, { seconds, spoken }) {
 }
 
 // Phrases with the times of their words, joined to cues as long as nobody pauses.
-function cuesFromWords(text, words, maxChars) {
+function cuesFromWords(text, words, maxChars, soundOf) {
   const phrases = splitPhrases(text);
-  const times = timesFromWords(phrases, words);
+  const times = timesFromWords(phrases, words, soundOf);
   if (!times) return null;
   const limit = lineLimit(text, maxChars);
   const cues = [];
@@ -383,9 +385,9 @@ function cuesFromTranslation(text, words, maxChars) {
 
 // Subtitles for one written line, original or translated. words ([{ s, e, w }]), speech ([[start, end]]), start and
 // end are programme seconds. Words win over speech: music under a voice does not hide them.
-export function alignLine(text, { words = [], speech = [], start, end, maxChars = 16 }) {
+export function alignLine(text, { words = [], speech = [], start, end, maxChars = 16, soundOf }) {
   const cues = words.length && spokenLength(String(text || ''))
-    ? cuesFromWords(text, words, maxChars) ?? cuesFromTranslation(text, words, maxChars)
+    ? cuesFromWords(text, words, maxChars, soundOf) ?? cuesFromTranslation(text, words, maxChars)
     : null;
   return cues?.length ? readable(cues, end) : alignDialogueToRanges(text, speech.map(r => r.map(t => t - start)), end - start, start, { maxChars });
 }
@@ -411,11 +413,11 @@ export function strayCues(cues, units) {
 
 // Move written cues (a translated .srt, say) onto the speech, keeping their order and text. units: speechUnits, or
 // plain stretches of speech; words: what is said, where that is known. A cue nobody speaks to keeps its time.
-export function syncCues(cues, { units, words = [], end = Infinity }) {
+export function syncCues(cues, { units, words = [], end = Infinity, soundOf }) {
   const list = [...cues].sort((a, b) => a.start - b.start);
   const n = list.length;
   if (!n || !units.length) return list;
-  const placed = (words.length ? timesFromWords(list.map(c => c.text), words) : null) ?? matchCues(list, units);
+  const placed = (words.length ? timesFromWords(list.map(c => c.text), words, soundOf) : null) ?? matchCues(list, units);
   const out = list.map((c, i) => (placed[i] ? { ...c, ...placed[i] } : c)).sort((a, b) => a.start - b.start);
   return readable(out, end);
 }

@@ -103,6 +103,17 @@ Save this as `timeline.json`, then call `ob_render` with `{"timelinePath":"timel
 - Over the time limit, the final render stops with `needsChoice`. Run `ob_inspect` with Whisper, review the timeline with `ob_compile`, then pass `expect` equal to its `rev` and one op `{"op":"keep_sentences","ids":[1,3],"scriptRev":"<from review>"}` to `ob_render`. This edits the timeline. Render again to export.
 - The final MP4 must fit the decimal MB cap or the previous output is preserved. Look at `delivery.result` and `deliveryChecks` for measured targets, separately from track and decode status (`verified`). See the [timeline reference](skills/ob-nano-timeline/SKILL.md).
 
+## Cut a talking head to its script
+
+Give the agent the raw recordings and the teleprompter text, and say "cut this to the script". It uses `ob_compile({timelinePath, script:"script.txt"})` and the `follow_script` edit in the reply:
+
+- Every line gets its last complete read-through. Misreadings, restarts and long pauses go, and the subtitles use the wording of the script. The original recordings are not changed.
+- The reply lists lines nobody read (`missing`), speech that is not in the script (`extras`), and cuts worth a listen (`listen`). Choose another read-through with `takes`, keep an aside with `keep`.
+- After a preview, `ob_inspect` with `expectedLine` set to the script names words left out or said twice, with the second. Whisper sometimes swallows a repeat in raw footage, so check again after cutting.
+- `ob_render` reports how far the voice is above the music (`balance`) and whether voice and picture are in step (`voiceSync`). Changing only the sound or the output name reuses the rendered picture.
+
+This needs [speech transcription](#optional-speech-transcription). Matching is built for Chinese and works by sound, so homophones and traditional characters do not matter.
+
 ## Direct the visuals of a spoken video
 
 For talking heads, digital presenters and narrated explainers, read [Visual direction](skills/ob-nano-visual-director/SKILL.md) (`ob-nano://skills/ob-nano-visual-director`). Plan around claims and evidence, try key frames, watch a muted preview, then check timing against speech. Keep the original design for cleanup-only edits.
