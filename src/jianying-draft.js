@@ -77,7 +77,7 @@ export function parseCssColorRgb(color, fallback = [1, 1, 1]) {
 
 // Pure arithmetic parser (no eval / Function) for simple FFmpeg overlay position expressions
 // such as "(W-w)/2", "W-w-40", "40", "0.5*W". Returns null if expression cannot be resolved statically.
-function evalSimpleExpr(expr, vars) {
+export function evalSimpleExpr(expr, vars) {
   if (typeof expr === 'number' && Number.isFinite(expr)) return expr;
   const raw = String(expr ?? '').trim();
   if (!raw) return null;
@@ -583,6 +583,7 @@ export function buildJianyingDraft({
   bgmTracks = null,
   sfx = [],
   texts = [],
+  overlays = [],
   cues = [],
   subtitleStyle = null,
   srtText = '',
@@ -873,6 +874,51 @@ export function buildJianyingDraft({
   const mainVideoSegments = [];
   const mainClips = [];
   const overlayItems = [];
+  const filmOverlayItems = [];
+  const htmlTextItems = [];
+  const addOverlay = (ov, baseSec, lengthSec, items, { muted = false } = {}) => {
+    if (!ov?.absSrc) return;
+    const ovLocalStart = Math.max(0, Number(ov.start ?? 0));
+    const ovLocalEnd = Math.min(lengthSec, ov.end == null ? lengthSec : Number(ov.end));
+    let ovDurSec = ovLocalEnd - ovLocalStart;
+    if (!ov.still && Number(ov.duration) > 0) ovDurSec = Math.min(ovDurSec, Number(ov.duration));
+    if (ovDurSec <= 0.04) return;
+    const ovStartUs = toUs(baseSec + ovLocalStart);
+    const ovDurUs = Math.max(40_000, toUs(ovDurSec));
+    const ovSrcDurUs = ov.still ? Math.max(ovDurUs, 10_800_000_000) : Math.max(ovDurUs, toUs(Number(ov.duration) || ovDurSec));
+    const ovFilePath = registerPath(ov.absSrc);
+    const ovMatId = uuidUpper();
+    const ovW = Number(ov.width) || width;
+    const ovH = Number(ov.height) || height;
+    const ovName = path.basename(ov.absSrc);
+
+    materials.videos.push(makeVideoMaterial({
+      id: ovMatId,
+      filePath: ovFilePath,
+      materialName: ovName,
+      isPhoto: Boolean(ov.still),
+      w: ovW,
+      h: ovH,
+      durationUs: ovSrcDurUs,
+      hasAudio: Boolean(ov.hasAudio)
+    }));
+    addMetaMaterial({ id: ovMatId, filePath: ovFilePath, name: ovName, metetype: ov.still ? 'photo' : 'video', durationUs: ovSrcDurUs, w: ovW, h: ovH });
+
+    items.push({
+      startUs: ovStartUs,
+      endUs: ovStartUs + ovDurUs,
+      make: renderIndex => makeSegment({
+        materialId: ovMatId,
+        sourceRange: { start: 0, duration: ovDurUs },
+        targetRange: { start: ovStartUs, duration: ovDurUs },
+        speed: 1,
+        volume: ov.hasAudio && !ov.displayWidth && !muted ? 1 : 0,
+        clip: overlayClipSettings(ov, width, height),
+        extraRefs: [addSpeed(1), addCanvas('contain'), addSoundChannel(), addVocalSep()],
+        renderIndex
+      })
+    });
+  };
   const dubItems = [];
   let maxEndUs = toUs(totalDuration);
 
@@ -972,49 +1018,7 @@ export function buildJianyingDraft({
     mainClips.push(c);
 
     // Per-clip overlays (PiP / transparent alpha .mov / .webm / .png)
-    for (const ov of Array.isArray(c.overlays) ? c.overlays : []) {
-      if (!ov?.absSrc) continue;
-      const ovLocalStart = Math.max(0, Number(ov.start ?? 0));
-      const ovLocalEnd = Math.min(clipDurSec, ov.end == null ? clipDurSec : Number(ov.end));
-      let ovDurSec = ovLocalEnd - ovLocalStart;
-      if (!ov.still && Number(ov.duration) > 0) ovDurSec = Math.min(ovDurSec, Number(ov.duration));
-      if (ovDurSec <= 0.04) continue;
-      const ovStartUs = toUs(timelineStartSec + ovLocalStart);
-      const ovDurUs = Math.max(40_000, toUs(ovDurSec));
-      const ovSrcDurUs = ov.still ? Math.max(ovDurUs, 10_800_000_000) : Math.max(ovDurUs, toUs(Number(ov.duration) || ovDurSec));
-      const ovFilePath = registerPath(ov.absSrc);
-      const ovMatId = uuidUpper();
-      const ovW = Number(ov.width) || width;
-      const ovH = Number(ov.height) || height;
-      const ovName = path.basename(ov.absSrc);
-
-      materials.videos.push(makeVideoMaterial({
-        id: ovMatId,
-        filePath: ovFilePath,
-        materialName: ovName,
-        isPhoto: Boolean(ov.still),
-        w: ovW,
-        h: ovH,
-        durationUs: ovSrcDurUs,
-        hasAudio: Boolean(ov.hasAudio)
-      }));
-      addMetaMaterial({ id: ovMatId, filePath: ovFilePath, name: ovName, metetype: ov.still ? 'photo' : 'video', durationUs: ovSrcDurUs, w: ovW, h: ovH });
-
-      overlayItems.push({
-        startUs: ovStartUs,
-        endUs: ovStartUs + ovDurUs,
-        make: renderIndex => makeSegment({
-          materialId: ovMatId,
-          sourceRange: { start: 0, duration: ovDurUs },
-          targetRange: { start: ovStartUs, duration: ovDurUs },
-          speed: 1,
-          volume: ov.hasAudio && !ov.displayWidth ? 1 : 0,
-          clip: overlayClipSettings(ov, width, height),
-          extraRefs: [addSpeed(1), addCanvas('contain'), addSoundChannel(), addVocalSep()],
-          renderIndex
-        })
-      });
-    }
+    for (const ov of Array.isArray(c.overlays) ? c.overlays : []) addOverlay(ov, timelineStartSec, clipDurSec, overlayItems);
 
     // Per-clip dub audio (with J/L-cut offsets)
     if (c.absDub) {
@@ -1095,6 +1099,9 @@ export function buildJianyingDraft({
     });
   }
 
+  // Film overlays run on programme time, above the clips and below the titles; the film does not play their sound.
+  for (const ov of Array.isArray(overlays) ? overlays : []) addOverlay(ov, 0, totalDuration, filmOverlayItems, { muted: true });
+
   // 2) Text / Huazi layers (native rich text track; pure HTML layers with rendered PNG go to overlay track)
   const textItems = [];
   for (const t of Array.isArray(texts) ? texts : []) {
@@ -1118,7 +1125,7 @@ export function buildJianyingDraft({
         hasAudio: false
       }));
       addMetaMaterial({ id: pngMatId, filePath: pngFilePath, name: pngName, metetype: 'photo', durationUs: pngDurUs, w: width, h: height });
-      overlayItems.push({
+      htmlTextItems.push({
         startUs,
         endUs,
         make: renderIndex => makeSegment({
@@ -1313,7 +1320,9 @@ export function buildJianyingDraft({
   };
 
   tracks.push(makeTrack('video', mainVideoSegments, { name: '主画面' }));
-  const overlayLanes = packLanes(overlayItems);
+  const overlayLanes = filmOverlayItems.length
+    ? [overlayItems, filmOverlayItems, htmlTextItems].flatMap(items => (items.length ? packLanes(items) : []))
+    : packLanes([...overlayItems, ...htmlTextItems]);
   for (let idx = 0; idx < overlayLanes.length; idx++) {
     const rIdx = 11000 + idx;
     tracks.push(makeTrack('video', overlayLanes[idx].map(it => it.make(rIdx)), {

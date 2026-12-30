@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BT709_TAGS, bt709Filter, locateTools, probeMedia, runBinary, runFfmpeg, runFfmpegWithCodecFallback, synthTag, writeConcatList } from './ffmpeg.js';
-import { captureHtmlStill, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
+import { captureHtmlStill, htmlWithLinkedScripts, looksAnimated, needsCdpPage, renderHtmlMotion, shouldAnimateHtml } from './html-motion.js';
 import { KOKORO_VOICE, defaultKokoroVoice, kokoroSpeak } from './kokoro.js';
 import { resolveRecipeParams, validateMotionRecipe } from './motion-recipe.js';
 import { buildPptxBuffer, deckFromShots, normalizeDeck, parsePptxBuffer, renderDeckContactSheetHtml, renderDeckHtml, renderSlideHtml } from './pptx.js';
@@ -697,7 +697,8 @@ export async function synthesizeLocal(input = {}) {
     const tmpExt = transparent ? (outExt === '.webm' ? '.webm' : '.mov') : '.mp4';
     const tmp = tempOutputSibling(out, tmpExt);
     const explicitAnimate = input.animate != null ? input.animate : recipe?.animate;
-    const animated = shouldAnimateHtml(htmlContent, explicitAnimate);
+    const motionSource = htmlWithLinkedScripts(htmlContent, htmlFile);
+    const animated = shouldAnimateHtml(motionSource, explicitAnimate);
     const hasParams = Boolean(resolvedParams && Object.keys(resolvedParams).length);
 
     try {
@@ -750,6 +751,9 @@ export async function synthesizeLocal(input = {}) {
           ], { step: 'chrome_screenshot', timeoutMs: 45_000 });
         }
         need(fs.existsSync(pngFile), 'Chrome 未生成截图');
+        if (explicitAnimate == null && looksAnimated(motionSource)) {
+          warnings = [...warnings, '页面里有动画代码，但没有找到 __obSeek 或 __timelines，已按静态画面输出；需要逐帧动效请传 animate:true'];
+        }
 
         if (transparent && tmpExt === '.webm') {
           await runFfmpeg([

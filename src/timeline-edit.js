@@ -27,7 +27,7 @@ const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'review
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
-const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts', 'markers']);
+const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts', 'overlays', 'markers']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const round = (n, d = 3) => Number(Number(n).toFixed(d));
@@ -152,7 +152,8 @@ function withTrim(clip, a, b) {
   return { ...clip, trim: [round(a, 4), round(b, 4)] };
 }
 
-const hasLayers = tl => (Array.isArray(tl.sfx) && tl.sfx.length > 0) || (Array.isArray(tl.texts) && tl.texts.length > 0);
+const hasLayers = tl => (Array.isArray(tl.sfx) && tl.sfx.length > 0) || (Array.isArray(tl.texts) && tl.texts.length > 0)
+  || (Array.isArray(tl.overlays) && tl.overlays.length > 0);
 const clipTag = (item, idx) => `第 ${idx + 1} 段${item.clip.id ? `（${item.clip.id}）` : ''}`;
 const sfxTag = s => `${String(s?.src || 'sfx').split(/[/\\]/).pop()} @ ${round(Number(s?.at) || 0)}s`;
 const textTag = t => {
@@ -160,6 +161,12 @@ const textTag = t => {
   if (!raw) return `HTML文字 @ ${round(Number(t?.start ?? 0))}s`;
   return `「${raw.length > 12 ? `${raw.slice(0, 12)}…` : raw}」`;
 };
+
+// Layers with a start and an end in programme seconds. A text without an end stays for 3 s, an overlay to the end of the film.
+const SPAN_LAYERS = [
+  { key: 'texts', name: '文字', tag: textTag, seconds: 3 },
+  { key: 'overlays', name: '叠层', tag: o => `${String(o?.src || '叠层').split(/[/\\]/).pop()} @ ${round(Number(o?.start) || 0)}s`, seconds: Infinity }
+];
 
 function ownerStart(items, t) {
   const k = items.findLastIndex(it => t >= it.start - EPS);
@@ -207,7 +214,7 @@ function groupByClip(entries) {
   return map;
 }
 
-// Keep top-level sfx and texts attached to their owning clips across clip edits.
+// Keep top-level sfx, texts and overlays attached to their owning clips across clip edits.
 // oldToNew maps each index in before.items to its new index in after.items (or -1 if removed).
 function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 } = {}) {
   if (!hasLayers(tl) || !before.items.length || !after.items.length) return;
@@ -236,111 +243,119 @@ function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 }
     tl.sfx = nextSfx;
   }
 
-  const droppedTexts = [];
-  const trimmedTexts = [];
-  const trimDroppedTexts = [];
-  const trimShortenedTexts = [];
-  const reorderedTexts = [];
-
-  if (Array.isArray(tl.texts) && tl.texts.length) {
-    const nextTexts = [];
-    for (const t of tl.texts) {
-      const ts = Number(t.start ?? 0);
-      const hasEnd = t.end != null;
-      const te = hasEnd ? Number(t.end) : ts + 3;
-      const fullTail = hasEnd && te > before.total + EPS;
-      const sk = ownerStart(before.items, ts);
-      const ek = ownerEnd(before.items, ts, te);
-      const nsk = oldToNew[sk];
-      const nek = oldToNew[ek];
-
-      if (nsk < 0 && nek < 0) {
-        droppedTexts.push(textTag(t));
-        continue;
-      }
-
-      let newStart;
-      let newEnd;
-      let touchedByRemove = false;
-      let touchedByTrim = false;
-      let trimClip = sk;
-      let reordered = false;
-
-      if (nsk < 0) {
-        const firstSurv = oldToNew.slice(sk + 1, ek + 1).find(x => x >= 0);
-        newStart = after.items[firstSurv].start;
-        const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
-        newEnd = me.time;
-        touchedByRemove = true;
-      } else if (nek < 0) {
-        const ms = mapInClip(before.items[sk], after.items[nsk], ts);
-        newStart = ms.time;
-        let lastSurv = nsk;
-        for (let idx = ek - 1; idx >= sk; idx--) {
-          if (oldToNew[idx] >= 0) { lastSurv = oldToNew[idx]; break; }
-        }
-        newEnd = after.items[lastSurv].end;
-        touchedByRemove = true;
-      } else {
-        const ms = mapInClip(before.items[sk], after.items[nsk], ts);
-        const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
-        if (ms.srcChanged) srcChangedClips.add(sk);
-        if (me.srcChanged) srcChangedClips.add(ek);
-        newStart = ms.time;
-        newEnd = me.time;
-        if ((ms.outOfTrim && !ms.srcChanged) || (me.outOfTrim && !me.srcChanged)) {
-          touchedByTrim = true;
-          trimClip = me.outOfTrim && !me.srcChanged ? ek : sk;
-        }
-        if (sk < ek && (nsk > nek || newEnd <= newStart + 0.04)) {
-          const dur = Math.max(0.1, te - ts);
-          newEnd = Math.min(after.total, newStart + dur);
-          if (newEnd - newStart <= 0.04) {
-            newStart = Math.max(0, after.total - dur);
-            newEnd = after.total;
-          }
-          reordered = true;
-        }
-      }
-
-      if (newEnd - newStart <= 0.04) {
-        if (touchedByRemove) droppedTexts.push(textTag(t));
-        else if (touchedByTrim) trimDroppedTexts.push({ clip: trimClip, label: textTag(t) });
-        continue;
-      }
-
-      if (touchedByRemove) trimmedTexts.push(textTag(t));
-      else if (touchedByTrim) trimShortenedTexts.push({ clip: trimClip, label: textTag(t) });
-      if (reordered) reorderedTexts.push(textTag(t));
-
-      const outStart = Math.max(0, round(newStart));
-      const outEnd = round(newEnd);
-      const keepImplicitEnd = !hasEnd && !touchedByRemove && !touchedByTrim && !reordered && Math.abs((newEnd - newStart) - (te - ts)) <= EPS;
-      nextTexts.push(keepImplicitEnd ? { ...t, start: outStart } : { ...t, start: outStart, end: Math.max(outStart + 0.05, outEnd) });
-    }
-    tl.texts = nextTexts;
-  }
-
-  if (removedIndex >= 0) {
-    const tag = clipTag(before.items[removedIndex], removedIndex);
-    if (droppedSfx.length) warnings.push(`${tag}已删除，随该段移除 ${droppedSfx.length} 条音效：${droppedSfx.join('、')}`);
-    if (droppedTexts.length) warnings.push(`${tag}已删除，随该段移除 ${droppedTexts.length} 条文字：${droppedTexts.join('、')}`);
-    if (trimmedTexts.length) warnings.push(`${tag}已删除，跨段文字已截短，请核对：${trimmedTexts.join('、')}`);
+  if (removedIndex >= 0 && droppedSfx.length) {
+    warnings.push(`${clipTag(before.items[removedIndex], removedIndex)}已删除，随该段移除 ${droppedSfx.length} 条音效：${droppedSfx.join('、')}`);
   }
   for (const [k, labels] of groupByClip(trimmedOutSfx)) {
     warnings.push(`${clipTag(before.items[k], k)}裁剪后，移除落在裁掉区间内的音效：${labels.join('、')}`);
   }
-  for (const [k, labels] of groupByClip(trimDroppedTexts)) {
-    warnings.push(`${clipTag(before.items[k], k)}裁剪后，移除落在裁掉区间内的文字：${labels.join('、')}`);
-  }
-  for (const [k, labels] of groupByClip(trimShortenedTexts)) {
-    warnings.push(`${clipTag(before.items[k], k)}裁剪后，文字已截短，请核对：${labels.join('、')}`);
+
+  for (const layer of SPAN_LAYERS) {
+    const droppedTexts = [];
+    const trimmedTexts = [];
+    const trimDroppedTexts = [];
+    const trimShortenedTexts = [];
+    const reorderedTexts = [];
+
+    if (Array.isArray(tl[layer.key]) && tl[layer.key].length) {
+      const nextTexts = [];
+      for (const t of tl[layer.key]) {
+        const ts = Number(t.start ?? 0);
+        const hasEnd = t.end != null;
+        const openEnd = !hasEnd && layer.seconds === Infinity;
+        const te = hasEnd ? Number(t.end) : openEnd ? before.total : ts + layer.seconds;
+        const fullTail = hasEnd && te > before.total + EPS;
+        const sk = ownerStart(before.items, ts);
+        const ek = ownerEnd(before.items, ts, te);
+        const nsk = oldToNew[sk];
+        const nek = oldToNew[ek];
+
+        if (nsk < 0 && nek < 0) {
+          droppedTexts.push(layer.tag(t));
+          continue;
+        }
+
+        let newStart;
+        let newEnd;
+        let touchedByRemove = false;
+        let touchedByTrim = false;
+        let trimClip = sk;
+        let reordered = false;
+
+        if (nsk < 0) {
+          const firstSurv = oldToNew.slice(sk + 1, ek + 1).find(x => x >= 0);
+          newStart = after.items[firstSurv].start;
+          const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
+          newEnd = me.time;
+          touchedByRemove = true;
+        } else if (nek < 0) {
+          const ms = mapInClip(before.items[sk], after.items[nsk], ts);
+          newStart = ms.time;
+          let lastSurv = nsk;
+          for (let idx = ek - 1; idx >= sk; idx--) {
+            if (oldToNew[idx] >= 0) { lastSurv = oldToNew[idx]; break; }
+          }
+          newEnd = after.items[lastSurv].end;
+          touchedByRemove = true;
+        } else {
+          const ms = mapInClip(before.items[sk], after.items[nsk], ts);
+          const me = fullTail ? { time: te, outOfTrim: false } : mapInClip(before.items[ek], after.items[nek], te);
+          if (ms.srcChanged) srcChangedClips.add(sk);
+          if (me.srcChanged) srcChangedClips.add(ek);
+          newStart = ms.time;
+          newEnd = me.time;
+          if ((ms.outOfTrim && !ms.srcChanged) || (me.outOfTrim && !me.srcChanged)) {
+            touchedByTrim = true;
+            trimClip = me.outOfTrim && !me.srcChanged ? ek : sk;
+          }
+          if (sk < ek && (nsk > nek || newEnd <= newStart + 0.04)) {
+            const dur = Math.max(0.1, te - ts);
+            newEnd = Math.min(after.total, newStart + dur);
+            if (newEnd - newStart <= 0.04) {
+              newStart = Math.max(0, after.total - dur);
+              newEnd = after.total;
+            }
+            reordered = true;
+          }
+        }
+
+        if (openEnd) newEnd = after.total;
+        if (newEnd - newStart <= 0.04) {
+          if (touchedByRemove) droppedTexts.push(layer.tag(t));
+          else if (touchedByTrim) trimDroppedTexts.push({ clip: trimClip, label: layer.tag(t) });
+          continue;
+        }
+
+        if (touchedByRemove) trimmedTexts.push(layer.tag(t));
+        else if (touchedByTrim) trimShortenedTexts.push({ clip: trimClip, label: layer.tag(t) });
+        if (reordered) reorderedTexts.push(layer.tag(t));
+
+        const outStart = Math.max(0, round(newStart));
+        const outEnd = round(newEnd);
+        const keepImplicitEnd = openEnd
+          || (!hasEnd && !touchedByRemove && !touchedByTrim && !reordered && Math.abs((newEnd - newStart) - (te - ts)) <= EPS);
+        nextTexts.push(keepImplicitEnd ? { ...t, start: outStart } : { ...t, start: outStart, end: Math.max(outStart + 0.05, outEnd) });
+      }
+      tl[layer.key] = nextTexts;
+    }
+
+    if (removedIndex >= 0) {
+      const tag = clipTag(before.items[removedIndex], removedIndex);
+      if (droppedTexts.length) warnings.push(`${tag}已删除，随该段移除 ${droppedTexts.length} 条${layer.name}：${droppedTexts.join('、')}`);
+      if (trimmedTexts.length) warnings.push(`${tag}已删除，跨段${layer.name}已截短，请核对：${trimmedTexts.join('、')}`);
+    }
+    for (const [k, labels] of groupByClip(trimDroppedTexts)) {
+      warnings.push(`${clipTag(before.items[k], k)}裁剪后，移除落在裁掉区间内的${layer.name}：${labels.join('、')}`);
+    }
+    for (const [k, labels] of groupByClip(trimShortenedTexts)) {
+      warnings.push(`${clipTag(before.items[k], k)}裁剪后，${layer.name}已截短，请核对：${labels.join('、')}`);
+    }
+    if (reorderedTexts.length) {
+      warnings.push(`跨片段${layer.name}所跨片段顺序已变，已保留原时长，请核对位置：${reorderedTexts.join('、')}`);
+    }
   }
   for (const k of srcChangedClips) {
-    warnings.push(`${clipTag(before.items[k], k)}已更换素材，请核对落在其中的音效或文字位置`);
-  }
-  if (reorderedTexts.length) {
-    warnings.push(`跨片段文字所跨片段顺序已变，已保留原时长，请核对位置：${reorderedTexts.join('、')}`);
+    warnings.push(`${clipTag(before.items[k], k)}已更换素材，请核对落在其中的音效、文字或叠层位置`);
   }
 }
 
@@ -429,8 +444,9 @@ async function snapToBeats(tl, op, ctx) {
     return round(after[k].start + Math.min(t - before[k].start, after[k].dur));
   };
   if (Array.isArray(tl.sfx)) tl.sfx = tl.sfx.map(x => ({ ...x, at: remap(Number(x.at) || 0) }));
-  if (Array.isArray(tl.texts)) {
-    tl.texts = tl.texts.map(x => {
+  for (const { key } of SPAN_LAYERS) {
+    if (!Array.isArray(tl[key])) continue;
+    tl[key] = tl[key].map(x => {
       const st = Number(x.start ?? 0);
       return { ...x, start: remap(st), ...(x.end == null ? {} : { end: Math.max(remap(st) + 0.1, remap(Number(x.end))) }) };
     });
@@ -453,7 +469,7 @@ async function buildFromShots(tl, op, ctx) {
     if (op.replace !== true) throw conflict('时间线已有片段，确认重建请加 replace:true（可用 undo 撤销）');
     const locked = tl.clips.findIndex(c => c.locked);
     if (locked >= 0) assertUnlocked(tl.clips[locked], locked + 1);
-    if (tl.sfx?.length || tl.texts?.length) warnings.push('片段已重建，sfx 与 texts 仍按原来的秒数，请核对位置');
+    if (hasLayers(tl)) warnings.push('片段已重建，sfx、texts 与 overlays 仍按原来的秒数，请核对位置');
   }
   const board = loadShots(op.shotsPath, { cwd: baseDir });
   const { files, missing, picked } = findTakes(board, op.takes);
@@ -507,17 +523,19 @@ function cutLayers(tl, start, end) {
       .filter(s => !(Number(s.at) >= start && Number(s.at) < end))
       .map(s => (Number(s.at) >= end ? { ...s, at: round(Number(s.at) - removed) } : s));
   }
-  if (Array.isArray(tl.texts)) {
-    // Text layers live in output seconds: drop the removed span from each one.
+  for (const { key, seconds } of SPAN_LAYERS) {
+    // These layers live in output seconds: drop the removed span from each one.
+    if (!Array.isArray(tl[key])) continue;
     const removed = end - start;
     const shift = x => (x <= start ? x : x >= end ? x - removed : start);
-    tl.texts = tl.texts
+    tl[key] = tl[key]
       .map(t => {
         const ts = Number(t.start ?? 0);
-        const te = t.end == null ? ts + 3 : Number(t.end);
+        if (t.end == null && seconds === Infinity) return { ...t, start: round(shift(ts)) };
+        const te = t.end == null ? ts + seconds : Number(t.end);
         return { ...t, start: round(shift(ts)), end: round(shift(te)) };
       })
-      .filter(t => t.end - t.start > 0.04);
+      .filter(t => t.end == null || t.end - t.start > 0.04);
   }
 }
 
@@ -724,7 +742,7 @@ async function applyOp(tl, op, ctx) {
     for (const k of keys) {
       need(SETTINGS_KEYS.has(k), `settings 不支持：${k}（可用：${[...SETTINGS_KEYS].join(', ')}）`);
       if (op[k] === null) delete tl[k];
-      else if (k === 'sfx' || k === 'texts' || k === 'markers') tl[k] = clone(op[k]);
+      else if (k === 'sfx' || k === 'texts' || k === 'overlays' || k === 'markers') tl[k] = clone(op[k]);
       else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
     }
     return;
@@ -767,7 +785,7 @@ async function buildFromNle(tl, op, ctx) {
   }
   tl.output = nextOut;
   tl.clips = imported.timeline.clips;
-  for (const key of ['look', 'audio', 'subtitles', 'sfx', 'texts', 'markers']) {
+  for (const key of ['look', 'audio', 'subtitles', 'sfx', 'texts', 'overlays', 'markers']) {
     if (imported.timeline[key] !== undefined) tl[key] = imported.timeline[key];
     else if (op.replace) delete tl[key];
   }
@@ -787,7 +805,7 @@ function rebaseFragmentPaths(frag, fromDir, toDir) {
   if (root.look?.lut) root.look.lut = rebaseRelPath(root.look.lut, fromDir, toDir);
   if (root.audio?.bgm?.src) root.audio.bgm.src = rebaseRelPath(root.audio.bgm.src, fromDir, toDir);
   if (root.subtitles?.srtPath) root.subtitles.srtPath = rebaseRelPath(root.subtitles.srtPath, fromDir, toDir);
-  for (const s of root.sfx || []) if (s?.src) s.src = rebaseRelPath(s.src, fromDir, toDir);
+  for (const s of [...(root.sfx || []), ...(root.overlays || [])]) if (s?.src) s.src = rebaseRelPath(s.src, fromDir, toDir);
   for (const c of root.clips || []) {
     if (!c || typeof c !== 'object') continue;
     if (c.src) c.src = rebaseRelPath(c.src, fromDir, toDir);

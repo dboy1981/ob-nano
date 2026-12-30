@@ -306,8 +306,8 @@ export function mergeTimelineFragments(base, rawFragments, { strategy = 'fail' }
     }
   }
 
-  // Merge timed layers (sfx, texts, markers) without duplicates.
-  for (const [layer, sortKey] of [['sfx', 'at'], ['texts', 'start'], ['markers', 'at']]) {
+  // Merge timed layers (sfx, texts, overlays, markers) without duplicates.
+  for (const [layer, sortKey] of [['sfx', 'at'], ['texts', 'start'], ['overlays', 'start'], ['markers', 'at']]) {
     const fragLayers = fragments.map(f => f.src[layer]).filter(Array.isArray);
     if (!fragLayers.length) continue;
     const { items, added } = mergeArrayLayer(base[layer], fragLayers, sortKey);

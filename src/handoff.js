@@ -53,7 +53,7 @@ function version(files) {
       try { tl = JSON.parse(text); }
       catch { need(false, '交接时间线 JSON 无效'); }
       need(Array.isArray(tl?.clips), '交接时间线缺少 clips');
-      const assets = [tl.look?.lut, tl.audio?.bgm?.src, ...(tl.sfx || []).map(s => s.src)];
+      const assets = [tl.look?.lut, tl.audio?.bgm?.src, ...(tl.sfx || []).map(s => s.src), ...(tl.overlays || []).map(o => o.src)];
       for (const clip of tl.clips) {
         assets.push(clip.src, clip.audio?.dubSrc, clip.look?.lut, ...(clip.overlays || []).map(o => o.src));
       }

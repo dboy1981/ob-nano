@@ -46,7 +46,7 @@ export async function renderAudio(tl, out, { dryRun = false, cwd, timelinePath, 
   const { audio = {}, sfx = [], output = {} } = tl;
   fields(output, ['path', 'maxSeconds'], 'output');
   fields(audio, [...effects, 'bgm', 'loudnorm', 'crossfadeMs'], 'audio');
-  need(!tl.texts?.length && !tl.look && (!tl.subtitles || tl.subtitles.mode === 'none'), '纯音频不支持画面或字幕设置');
+  need(!tl.texts?.length && !tl.overlays?.length && !tl.look && (!tl.subtitles || tl.subtitles.mode === 'none'), '纯音频不支持画面或字幕设置');
   need(Array.isArray(sfx), 'sfx 须为数组');
   const { maxSeconds } = output;
   if (maxSeconds != null) need(Number.isFinite(maxSeconds) && maxSeconds > 0, 'output.maxSeconds 须为正数');

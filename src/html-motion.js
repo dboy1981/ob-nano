@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cancelSignal, endChild, killOnCancel, throwIfCancelled } from './cancel.js';
 import { BT709_TAGS, bt709Filter, locateTools, synthTag } from './ffmpeg.js';
 import { buildHtmlParamsScript } from './motion-recipe.js';
-import { NanoError, need, withTempDir } from './security.js';
+import { NanoError, need, resolveSafePath, withTempDir } from './security.js';
 
 // Decide how many tabs inside one headless Chrome process capture frames in parallel.
 // Only deterministic seekable pages (__obSeek / __timelines) can split frames across tabs.
@@ -39,6 +39,33 @@ export function hasHtmlSeekHook(htmlContent) {
 // Detect paused GSAP timelines registered on window.__timelines, the HyperFrames page convention.
 export function hasHtmlTimelines(htmlContent) {
   return typeof htmlContent === 'string' && /\b__timelines\b/.test(htmlContent);
+}
+
+const LINKED_SCRIPT_BYTES = 4 * 1024 * 1024;
+
+// The page plus the local scripts it links to: a shared engine.js often holds the seek hook, not the page itself.
+export function htmlWithLinkedScripts(htmlContent, htmlFile = null) {
+  const html = String(htmlContent || '');
+  if (!htmlFile) return html;
+  const parts = [html];
+  let left = LINKED_SCRIPT_BYTES;
+  for (const m of html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    try {
+      const url = new URL((m[1] ?? m[2] ?? m[3]).trim(), pathToFileURL(htmlFile));
+      if (url.protocol !== 'file:') continue;
+      const file = resolveSafePath(fileURLToPath(url), { mustExist: true });
+      const { size } = fs.statSync(file);
+      if (size > left) continue;
+      left -= size;
+      parts.push(fs.readFileSync(file, 'utf8'));
+    } catch {} // missing or out of reach: the page check reports what fails to load
+  }
+  return parts.join('\n');
+}
+
+// Signs that a page moves by itself although nothing lets us seek it.
+export function looksAnimated(source) {
+  return /\brequestAnimationFrame\b|@keyframes\b|\bgsap\b|\.animate\s*\(/.test(String(source || ''));
 }
 
 // Resolve whether html mode should capture frame-by-frame motion instead of a static card.
@@ -517,7 +544,7 @@ async function withHtmlPage({ htmlContent, htmlFile, width, height, transparent,
       pageFile = path.join(dir, 'motion.html');
       fs.writeFileSync(pageFile, htmlContent, 'utf8');
     }
-    const source = htmlContent ?? fs.readFileSync(pageFile, 'utf8');
+    const source = htmlWithLinkedScripts(htmlContent ?? fs.readFileSync(pageFile, 'utf8'), htmlFile);
     const pageErrors = new Set();
     cdp.listeners.add(msg => {
       const errorText = pageErrorText(msg);
@@ -724,7 +751,7 @@ export async function renderHtmlMotion({
 
   const totalFrames = Math.max(1, Math.min(1800, Math.round(duration * fps)));
   const deadline = Date.now() + timeoutMs;
-  const source = htmlContent ?? (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : '');
+  const source = htmlWithLinkedScripts(htmlContent ?? (htmlFile ? fs.readFileSync(htmlFile, 'utf8') : ''), htmlFile);
   const seekable = hasHtmlSeekHook(source) || hasHtmlTimelines(source);
   const tabCount = planHtmlMotionWorkers({
     totalFrames,

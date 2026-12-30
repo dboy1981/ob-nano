@@ -111,7 +111,7 @@ CLI 可用 `ob-nano skills read ob-nano-visual-director`。只支持工具调用
 
 在视频时间线的 `output` 加上 `"visualReview":true`。用 `ob_render` 的 `dryRun:true` 看文字拥挤和重复使用的素材段，用 `preview:true` 或正式渲染检查成片中连续 6 秒以上变化较小的画面。可加 `"verifySheet":true` 查看提示位置截图。详情在 `visualIssues`，精简回执给出数量，可用 `ob_compile` 按同名 section 分页。提示供复看，不会自动删镜或给审美打分。
 
-插镜可写成 `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}`，放进片段的 `overlays`。图片或视频按画幅宽度等比缩放，预览与成片保持相对构图。省略比例沿用素材原始像素尺寸。详见[时间线手册](skills/ob-nano-timeline/SKILL.md)。
+插镜可写成 `{"src":"proof.mp4","start":2,"end":5,"widthRatio":0.46,"x":"W*0.94-w","y":"H*0.12"}`，放进片段的 `overlays`。画面要跨过剪口时，改放时间线顶层的 `overlays`，按成片秒数填写。图片或视频按画幅宽度等比缩放，预览与成片保持相对构图。省略比例沿用素材原始像素尺寸。详见[时间线手册](skills/ob-nano-timeline/SKILL.md)。
 
 ## 长视频制作与精简回执
 
