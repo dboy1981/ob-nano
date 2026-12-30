@@ -70,6 +70,17 @@ test('成片逐帧扫描：两个硬切之间的一两帧会报出，正常切�
   assert.deepEqual(scan([...hold(200, 3), ...hold(40, 60)]), [], 'cover at the start');
   assert.deepEqual(scan([...hold(40, 30), ...hold(200, 30), ...hold(40, 30)]), []);
   assert.deepEqual(scan(Array.from({ length: 60 }, (_, i) => 20 + (i % 12) * 18)), [], 'steady movement');
+
+  // A cut to a graphic that dims five frames later is one picture; another picture for two frames is not.
+  const graphic = gain => Uint8Array.from({ length: 64 }, (_, i) => (i % 5 ? 20 : 220) * gain);
+  const other = Uint8Array.from({ length: 64 }, (_, i) => (i < 32 ? 200 : 60));
+  const pictures = (...parts) => {
+    const reader = createFlashReader({ fps: 30 });
+    for (const [frame, n] of parts) for (let i = 0; i < n; i++) reader.push(frame);
+    return reader.finish().map(f => [f.start, f.frames]);
+  };
+  assert.deepEqual(pictures([other, 30], [graphic(1), 5], [graphic(0.4), 30]), []);
+  assert.deepEqual(pictures([graphic(1), 30], [other, 2], [graphic(1), 30]), [[1, 2]]);
 });
 
 test('全片 overlays 跨剪口、跨渲染段连续播放，帧数准确；试算、草稿与缓存一致', async t => {
