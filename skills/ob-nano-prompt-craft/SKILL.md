@@ -8,7 +8,7 @@ description: On-demand prompt craft guidelines for AI video generation models (S
 - **Narrated explainers and presenters**: use `ob-nano://skills/ob-nano-visual-director` first. Derive the shot from the claim and evidence. Reserve a clear region for annotations and keep text, data and UI in editable layers.
 - **First-Frame vs Video Split**: Keep `visual` strictly static (subject placement, foreground/midground/background depth, lighting, gaze headroom). Put kinetic motion and beats into `action`; without it the motion text also lands in the first-frame prompt (`ob_compile` warns `MISSING_ACTION`).
 - **Physics Over Literature**: Rewrite abstract literary moves ("凌空一剑") into clear body-silhouette mechanics ("steps forward, pivots hips, slashes diagonally from upper-right to lower-left, coat hem whips back").
-- **Complex Moves**: When blocking or camera path decides the shot (fights, chases, orbits), make a 3D clay previs first and use it as a blocking and camera reference, not a gait reference: `ob-nano-playbooks` recipe 11.
+- **Complex Moves**: When blocking or camera path decides the shot (fights, chases, orbits), build a zero-dependency clay previs with `ob_synth({mode:"html", htmlPath:"recipe:previs", ...})` (or a custom Three.js/Blender render), attach it via `shot.previs` + `previsRoles` in `shots.json`, and let `ob_compile` emit `previsRef` and anti-clay-leak prompts: `ob-nano-playbooks` recipe 11.
 - **Weight and Load**: One or two main actions per shot. For each, write the push-off, the contact and the recovery ("last step stamps down, one hand on the crate, lands with bent knees, stumbles half a step, accelerates"), and what lags behind (coat, backpack, water).
 - **First and Last Frame**: Add `lastVisual` to a shot when its end picture matters: a reveal, a transformation, day to night, or landing exactly on the next shot's opening. Describe a still picture, and name the framing if it changed. In `action`, write how the first picture becomes the last.
   - `ob_compile` then returns `lastFramePrompt`, empties `refs` and moves the portraits to `frameRefs`: Seedance and Hailuo H3 refuse reference pictures or voices together with two frames. Use `frameRefs` only to draw the two frames.
@@ -19,7 +19,13 @@ description: On-demand prompt craft guidelines for AI video generation models (S
   - `seedance`: Uses `@图1` reference anchors labelled with the character or scene they show (upload images in `refs` order), `{curly brace}` spoken dialogue, and native sound cues.
   - `veo`: Clean English camera/framing terminology + explicit spoken quote + SFX.
   - `kling` / `vidu` / `hailuo`: Lead with framing + camera motion, keep wardrobe/lighting locked to first frame, explicitly forbid baked-in subtitles/watermarks.
-- **Cost Discipline**: Reserve I2V budget for character acting, dialogue, and kinetic combat; route establishing/empty/title shots to `ob_synth(mode="25d"|"html")`.
+- **Codeability-First Rendering Router (Code2Video vs Video Model)**: Route each shot by how cleanly code describes it—avoid paying video tokens where deterministic rendering wins, and pick model tiers by shot difficulty:
+
+| Shot character | Recommended route | Tier / tool | Model tier & fallback |
+|---|---|---|---|
+| Titles, UI/data cards, callouts, side-by-side comparisons, hard-surface macro moves | **Pure Code2Video** (zero rerolls, exact layout) | `html_motion` (`ob_synth(mode="html")`, `recipe:compare/zoom/callout`) or `static_25d` (`mode="product"/"25d"`) or external Blender | No video API needed |
+| Fights, chases, multi-actor crossing, long orbits/tracking | **Code Skeleton → Video Renderer** | `i2v` + `shot.previs` (`recipe:previs` or Blender clay) | Mid/fast video-ref tier first to verify motion; if model lacks video-ref (`PREVIS_MODEL`), export previs keyframes via `times` and switch to `lastVisual` |
+| Close-up acting, micro-expressions, natural textures, spoken lip-sync | **First-Frame → Video Renderer** | `i2v` (locked camera or gentle push) | Flagship tier for lead hero close-ups; fast/flash tier for inserts, cutaways, and short bridges |
 
 ## Character Views (front, side, back)
 

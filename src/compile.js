@@ -55,12 +55,59 @@ export const shotIdOf = (raw, idx) => String(raw?.id || `s${String(idx + 1).padS
 
 // What the last frame shows. A shot that has it is made from two pictures: first and last frame.
 const lastVisualOf = shot => String(shot.lastVisual || '').trim();
+const isHtmlPrevis = ref => typeof ref === 'string' && (ref.startsWith('recipe:') || /\.(html?|json)$/i.test(ref));
+const safeStem = id => String(id || 'shot').replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_');
+
+function parsePrevis(shot) {
+  const raw = shot?.previs;
+  if (raw == null || raw === '') return null;
+  const obj = typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const src = typeof raw === 'string' ? raw.trim() : String(obj?.src || obj?.htmlPath || '').trim();
+  if (!src) return null;
+  const roleMap = {};
+  const addRoles = map => {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) return;
+    for (const [k, v] of Object.entries(map)) {
+      const name = String(k || '').trim();
+      const desc = String(v || '').trim();
+      if (name && desc) roleMap[name] = desc;
+    }
+  };
+  if (Array.isArray(obj?.params?.actors)) {
+    for (const a of obj.params.actors) {
+      const name = String(a?.name || '').trim();
+      const color = String(a?.labelColor || a?.color || '').trim();
+      if (name && color) roleMap[name] = color;
+    }
+  }
+  addRoles(shot.previsRoles);
+  addRoles(obj?.roles);
+  const htmlSource = isHtmlPrevis(src);
+  let videoRef = src;
+  if (htmlSource) {
+    const customOut = String(obj?.out || '').trim();
+    if (customOut) {
+      videoRef = customOut;
+    } else if (src.startsWith('recipe:')) {
+      videoRef = `previs/${safeStem(shot.id)}.mp4`;
+    } else {
+      videoRef = src.replace(/\.(html?|json)$/i, '.mp4');
+    }
+  }
+  return {
+    src,
+    videoRef,
+    htmlSource,
+    roles: roleMap,
+    ...(obj?.params && typeof obj.params === 'object' && !Array.isArray(obj.params) ? { params: obj.params } : {})
+  };
+}
 
 export function classifyTier(shot) {
   if (shot.tier && ['i2v', 'static_25d', 'html_motion'].includes(shot.tier)) return shot.tier;
-  if (shot.type === 'title' || shot.type === 'card' || shot.html) return 'html_motion';
+  if (shot.type === 'title' || shot.type === 'card' || shot.html || shot.htmlPath) return 'html_motion';
   if (shot.product && shot.image && !shot.characters?.length) return 'static_25d';
-  if (lastVisualOf(shot)) return 'i2v';
+  if (lastVisualOf(shot) || parsePrevis(shot)) return 'i2v';
   const hasLine = Boolean(String(shot.line || '').trim());
   const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
   const text = `${shot.framing || ''} ${shot.visual || ''} ${shot.action || ''}`;
@@ -151,7 +198,22 @@ function describeRefs(refs, refOwners) {
   return [...byOwner].map(([owner, tags]) => `${tags.join('、')} 是${owner}`).join('，');
 }
 
-function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual }) {
+function formatPrevisInstruction(previs, isEn) {
+  if (!previs) return '';
+  const roleEntries = Object.entries(previs.roles || {});
+  if (isEn) {
+    const mapText = roleEntries.length
+      ? `Previs mapping: ${roleEntries.map(([name, desc]) => `${name} is ${desc}`).join(', ')}. `
+      : '';
+    return `${mapText}Use the reference video only for blocking, path and camera motion; do not copy the puppet gait or gray clay look; follow the first frame for character appearance, textures and lighting.`;
+  }
+  const mapText = roleEntries.length
+    ? `白模对应：${roleEntries.map(([name, desc]) => `${name}为${desc}`).join('、')}。`
+    : '';
+  return `${mapText}参考视频只用于站位、路线和运镜，不要模仿人偶的步态和姿势；人物外观、材质和光线以首帧为准，不要出现灰色模型`;
+}
+
+function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual, previs }) {
   const charLooks = castEntries.map(([name, info]) => `${name}（${info.look || name}）`).join('；');
   const sceneDesc = sceneEntry?.desc ? `场景：${sceneEntry.desc}` : (shot.scene ? `场景：${shot.scene}` : '');
   const framing = shot.framing || '';
@@ -181,6 +243,8 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
     videoPrompt
   });
   const ending = lastVisual ? `从首帧连贯过渡到尾帧，结尾画面：${lastVisual}` : '';
+  const previsZh = formatPrevisInstruction(previs, false);
+  const previsEn = formatPrevisInstruction(previs, true);
 
   if (targetModel === 'seedance') {
     // Looks come from the pictures here, so a chosen outfit is spelled out in case they show other clothes.
@@ -189,6 +253,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
       refs.length ? `参考图：${describeRefs(refs, refOwners)}` : '',
       // No reference pictures with two frames, so words must say who is who.
       lastVisual ? (charLooks ? `人物：${charLooks}` : '') : (clothes ? `服装：${clothes}` : ''),
+      previsZh,
       [framing, camera].filter(Boolean).join('，'),
       action || visual,
       ending,
@@ -213,6 +278,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
       `${frameEn}, ${camEn}.`,
       style ? `Style: ${style}.` : '',
       charLooks ? `Characters: ${charLooks}.` : '',
+      previsEn,
       action || visual,
       lastVisual ? `Move continuously from the first frame to the last frame, ending on: ${lastVisual}.` : '',
       veoDialogue,
@@ -225,6 +291,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
   if (targetModel === 'kling') {
     const parts = [
       [framing, camera].filter(Boolean).join('，'),
+      previsZh,
       action || visual,
       ending,
       charLooks ? `人物一致性：${charLooks}` : '',
@@ -239,6 +306,7 @@ function compileDialect({ shot, castEntries, sceneEntry, refs, refOwners, speake
   // vidu / hailuo / generic
   const parts = [
     [framing, camera].filter(Boolean).join('，'),
+    previsZh,
     sceneDesc,
     action || visual,
     ending,
@@ -358,7 +426,7 @@ export function compileStoryboard(input = {}) {
       warnings.push({ id, code: 'LONG_SHOT', msg: `镜头 ${id} 时长 ${duration}s 超过常见视频模型最佳窗口（建议拆镜 <=8s）` });
     }
 
-    if (!String(raw?.visual || '').trim() && !String(raw?.action || '').trim() && !raw?.html) {
+    if (!String(raw?.visual || '').trim() && !String(raw?.action || '').trim() && !raw?.html && !raw?.htmlPath) {
       errors.push({ id, code: 'EMPTY_PROMPT', msg: `镜头 ${id} 缺少 visual 或 action 描述` });
     }
 
@@ -384,6 +452,7 @@ export function compileStoryboard(input = {}) {
 
   // Only files are checked: inline cast and scenes have no folder to resolve paths against.
   const folderOf = (inline, file) => (inline == null && file ? path.dirname(resolveSafePath(file)) : null);
+  const shotsDir = folderOf(input.shots, input.shotsPath);
   const castDir = folderOf(input.cast, input.castPath);
   const sceneDir = sceneDict === rawScenes ? folderOf(input.scenes, input.scenesPath) : castDir;
   const missingFiles = new Map();
@@ -393,11 +462,21 @@ export function compileStoryboard(input = {}) {
 
   const usage = new Map();
   const lastFrame = { used: [], unused: [], voiced: [] };
+  const previsTrack = { used: [], unused: [], withLastFrame: [] };
   const compiled = normalized.map(shot => {
     const tier = classifyTier(shot);
     const lastVisual = tier === 'i2v' ? lastVisualOf(shot) : '';
     if (lastVisual) lastFrame.used.push(shot.id);
     else if (lastVisualOf(shot) && !(shot.product && shot.image && tier === 'static_25d')) lastFrame.unused.push(shot.id);
+    const rawPrevis = parsePrevis(shot);
+    const previs = tier === 'i2v' ? rawPrevis : null;
+    if (previs) {
+      previsTrack.used.push(shot.id);
+      if (lastVisual) previsTrack.withLastFrame.push(shot.id);
+      checkFile(previs.src, shotsDir, previs.htmlSource ? '白模预演页' : '白模预演', shot.id);
+    } else if (rawPrevis) {
+      previsTrack.unused.push(shot.id);
+    }
     const chars = Array.isArray(shot.characters) ? shot.characters.filter(Boolean) : [];
     const wear = shot.wear && typeof shot.wear === 'object' && !Array.isArray(shot.wear) ? shot.wear : {};
     const castEntries = [];
@@ -479,8 +558,20 @@ export function compileStoryboard(input = {}) {
     if (lastVisual && voiceRef) lastFrame.voiced.push(shot.id);
 
     const prompts = compileDialect({
-      shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual
+      shot, castEntries, sceneEntry, refs, refOwners, speaker, targetModel, aspect, style, lastVisual, previs
     });
+
+    const previsSynth = previs?.htmlSource
+      ? {
+          mode: 'html',
+          htmlPath: previs.src,
+          ...(previs.params ? { params: previs.params } : {}),
+          out: previs.videoRef,
+          duration: shot.duration,
+          aspect,
+          resolution: '720p'
+        }
+      : null;
 
     return {
       id: shot.id,
@@ -489,11 +580,22 @@ export function compileStoryboard(input = {}) {
       ...(tier === 'static_25d' && shot.image && shot.product && {
         synth: { mode: 'product', image: shot.image, product: shot.product, duration: shot.duration, aspect }
       }),
+      ...(tier === 'html_motion' && shot.htmlPath && {
+        synth: {
+          mode: 'html',
+          htmlPath: shot.htmlPath,
+          ...(shot.params && typeof shot.params === 'object' ? { params: shot.params } : {}),
+          duration: shot.duration,
+          aspect
+        }
+      }),
       firstFrameSource: shot.firstFrameSource || (deps.length ? 'previous_tail' : 'independent'),
       dependsOn: deps.length ? (deps.length === 1 ? deps[0] : deps) : null,
       ...prompts,
       refs,
       ...(lastVisual && uniqueRefs.length ? { frameRefs: uniqueRefs } : {}),
+      ...(previs ? { previsRef: previs.videoRef } : {}),
+      ...(previsSynth ? { previsSynth } : {}),
       ...(voiceRef && !lastVisual ? { voiceRef } : {})
     };
   });
@@ -539,6 +641,29 @@ export function compileStoryboard(input = {}) {
       id: lastFrame.unused[0],
       code: 'LAST_FRAME_UNUSED',
       msg: `${listShots(lastFrame.unused)} 写了 lastVisual，但按 tier 在本地合成，不会用到尾帧；要用视频模型生成请把 tier 改为 i2v`
+    });
+  }
+  if (previsTrack.withLastFrame.length) {
+    warnings.push({
+      id: previsTrack.withLastFrame[0],
+      code: 'PREVIS_LAST_FRAME',
+      msg: `${listShots(previsTrack.withLastFrame)} 同时写了 previs 与 lastVisual，多数视频模型不能同时收参考视频与首尾双帧；请二选一，或用 ob_frame / ob_synth(times) 从白模抽首尾关键帧`
+    });
+  }
+  if (previsTrack.used.length && ['veo', 'hailuo', 'generic'].includes(targetModel)) {
+    warnings.push({
+      id: previsTrack.used[0],
+      code: 'PREVIS_MODEL',
+      msg: `${listShots(previsTrack.used)} 用了白模参考视频，${targetModel === 'generic'
+        ? '不是每个视频模型都支持视频运动参考'
+        : `${targetModel} 部分型号以首尾帧为主，不一定支持视频运动参考`}；若不支持，请从白模抽关键帧再生成`
+    });
+  }
+  if (previsTrack.unused.length) {
+    warnings.push({
+      id: previsTrack.unused[0],
+      code: 'PREVIS_UNUSED',
+      msg: `${listShots(previsTrack.unused)} 写了 previs，但按 tier 在本地合成，不会传给视频模型；要用视频模型渲染请把 tier 改为 i2v`
     });
   }
 

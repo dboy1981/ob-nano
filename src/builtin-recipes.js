@@ -164,6 +164,323 @@ window.__obSeek = t => {
 window.__obSeek(0);
 `);
 
+const PREVIS = `<!doctype html><html><head><meta charset="utf-8"><style>
+html,body,canvas{margin:0;width:100%;height:100%;overflow:hidden;display:block}
+</style></head><body><canvas id="c"></canvas><script type="module">
+const P = window.__obParams || {};
+const W = window.__obMeta?.width || innerWidth, H = window.__obMeta?.height || innerHeight, D = window.__obMeta?.duration || 5;
+const cv = document.getElementById('c');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+const NEAR = 0.25;
+const PALETTE = ['#d9534f', '#3b82f6', '#2e9e6b', '#e09f3e', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const smooth = k => { k = clamp(k); return k * k * (3 - 2 * k); };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+
+function hexRgb(hex, fallback = [180, 186, 194]) {
+  const m = typeof hex === 'string' && hex.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const s = m[1].length === 3 ? m[1].split('').map(c => c + c).join('') : m[1];
+  return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+}
+const shade = (rgb, k) => 'rgb(' + rgb.map(v => clamp(Math.round(v * k), 0, 255)).join(',') + ')';
+
+function parsePoint(pt) {
+  if (Array.isArray(pt)) {
+    if (pt.length >= 3 && pt.every(Number.isFinite)) return { x: pt[0], y: pt[1], z: pt[2], t: null };
+    if (pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) return { x: pt[0], y: 0, z: pt[1], t: null };
+    return null;
+  }
+  if (pt && typeof pt === 'object' && Number.isFinite(pt.x) && Number.isFinite(pt.z)) {
+    return { x: pt.x, y: Number.isFinite(pt.y) ? pt.y : 0, z: pt.z, t: Number.isFinite(pt.t) ? pt.t : null };
+  }
+  return null;
+}
+
+const actors = (Array.isArray(P.actors) ? P.actors : []).slice(0, 8).map((a, i) => {
+  if (!a || typeof a !== 'object') return null;
+  const rawPath = Array.isArray(a.path) && a.path.length
+    ? a.path
+    : (a.pos ? [a.pos] : (Number.isFinite(a.x) && Number.isFinite(a.z) ? [{ x: a.x, y: a.y || 0, z: a.z }] : []));
+  const pts = rawPath.map(parsePoint).filter(Boolean);
+  if (!pts.length) return null;
+  const hasT = pts.every(p => p.t !== null);
+  const keys = pts.map((p, idx) => ({
+    ...p,
+    t: hasT ? p.t : (pts.length === 1 ? 0 : (idx / (pts.length - 1)) * D)
+  })).sort((u, v) => u.t - v.t);
+  return {
+    name: String(a.name || ('actor' + (i + 1))),
+    rgb: hexRgb(a.color, hexRgb(PALETTE[i % PALETTE.length])),
+    height: clamp(Number(a.height) || 1.7, 0.4, 4),
+    radius: clamp(Number(a.radius) || 0.3, 0.12, 1.2),
+    ease: Boolean(a.ease),
+    keys
+  };
+}).filter(Boolean);
+
+if (!actors.length) console.error('actors 至少需要 1 个带有效位置或 path 的角色');
+
+const props = (Array.isArray(P.props) ? P.props : []).slice(0, 32).map(p => {
+  if (!p || typeof p !== 'object' || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
+  return {
+    x: p.x, y: Number.isFinite(p.y) ? p.y : 0, z: p.z,
+    w: Math.max(0.1, Number(p.w) || 1), h: Math.max(0.1, Number(p.h) || 2.5), d: Math.max(0.1, Number(p.d) || 1),
+    rgb: hexRgb(p.color, [226, 229, 233])
+  };
+}).filter(Boolean);
+
+function sampleActorPos(actor, t) {
+  const keys = actor.keys;
+  if (keys.length === 1 || t <= keys[0].t) return keys[0];
+  if (t >= keys[keys.length - 1].t) return keys[keys.length - 1];
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i], b = keys[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const span = b.t - a.t;
+      const raw = span > 1e-6 ? (t - a.t) / span : 0;
+      const k = actor.ease ? smooth(raw) : raw;
+      return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), z: lerp(a.z, b.z, k) };
+    }
+  }
+  return keys[keys.length - 1];
+}
+
+function sampleActor(actor, t) {
+  const pos = sampleActorPos(actor, t);
+  const p0 = sampleActorPos(actor, Math.max(0, t - 0.05));
+  const p1 = sampleActorPos(actor, Math.min(D, t + 0.05));
+  const dx = p1.x - p0.x, dz = p1.z - p0.z;
+  const yaw = Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0;
+  return { ...pos, yaw };
+}
+
+function resolveLook(spec, actorStates) {
+  if (Array.isArray(spec) && spec.length >= 3 && spec.every(Number.isFinite)) return spec.slice(0, 3);
+  if (typeof spec === 'string' && spec.trim()) {
+    const found = actorStates.find(s => s.actor.name === spec.trim());
+    if (found) return [found.x, found.y + found.actor.height * 0.62, found.z];
+  }
+  if (actorStates.length) {
+    const lead = actorStates[0];
+    return [lead.x, lead.y + lead.actor.height * 0.62, lead.z];
+  }
+  return [0, 1, 0];
+}
+
+function sampleCamera(t, actorStates) {
+  const c = P.camera && typeof P.camera === 'object' ? P.camera : {};
+  const mode = String(c.mode || 'static').toLowerCase();
+  const fov = clamp(Number(c.fov) || 45, 20, 90);
+  const frac = D > 1e-6 ? clamp(t / D) : 0;
+  const k = c.ease ? smooth(frac) : frac;
+  const target = resolveLook(c.lookAt ?? c.target, actorStates);
+  const from = Array.isArray(c.from) && c.from.length >= 3 && c.from.every(Number.isFinite) ? c.from : [1.8, 1.8, 6.5];
+  const to = Array.isArray(c.to) && c.to.length >= 3 && c.to.every(Number.isFinite) ? c.to : null;
+  let pos = from;
+  if (mode === 'orbit') {
+    const dist = Number.isFinite(c.distance) ? c.distance : Math.max(1.5, Math.hypot(from[0] - target[0], from[2] - target[2]));
+    const baseAngle = Math.atan2(from[0] - target[0], from[2] - target[2]);
+    const sweep = (Number.isFinite(c.orbitDeg) ? c.orbitDeg : 90) * Math.PI / 180;
+    const ang = baseAngle + sweep * k;
+    const h = Number.isFinite(c.height) ? c.height : from[1];
+    pos = [target[0] + Math.sin(ang) * dist, h, target[2] + Math.cos(ang) * dist];
+  } else if (mode === 'follow') {
+    const off = Array.isArray(c.offset) && c.offset.length >= 3 && c.offset.every(Number.isFinite) ? c.offset : [1.8, 1.6, 5.5];
+    pos = [target[0] + off[0], Math.max(0.3, off[1]), target[2] + off[2]];
+  } else if (to) {
+    pos = [lerp(from[0], to[0], k), lerp(from[1], to[1], k), lerp(from[2], to[2], k)];
+  } else if (mode === 'track' && actorStates.length) {
+    const p0 = sampleActorPos(actorStates[0].actor, 0);
+    const pNow = actorStates[0];
+    pos = [from[0] + (pNow.x - p0.x), from[1] + (pNow.y - p0.y), from[2] + (pNow.z - p0.z)];
+  }
+  const fwd = norm(sub(target, pos));
+  const worldUp = Math.abs(fwd[1]) > 0.98 ? [0, 0, -1] : [0, 1, 0];
+  const right = norm(cross(fwd, worldUp));
+  const up = cross(right, fwd);
+  const focal = (H * 0.5) / Math.tan((fov * Math.PI) / 360);
+  const toCam = p => { const d = sub(p, pos); return [dot(d, right), dot(d, up), dot(d, fwd)]; };
+  const proj = v => [W * 0.5 + (v[0] / v[2]) * focal, H * 0.5 - (v[1] / v[2]) * focal];
+  return { pos, focal, toCam, proj };
+}
+
+function clipLine(a, b) {
+  if (a[2] < NEAR && b[2] < NEAR) return null;
+  let u = a, v = b;
+  if (u[2] < NEAR) { const t = (NEAR - u[2]) / (v[2] - u[2]); u = [lerp(u[0], v[0], t), lerp(u[1], v[1], t), NEAR]; }
+  else if (v[2] < NEAR) { const t = (NEAR - v[2]) / (u[2] - v[2]); v = [lerp(v[0], u[0], t), lerp(v[1], u[1], t), NEAR]; }
+  return [u, v];
+}
+
+function clipPoly(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const inA = a[2] >= NEAR, inB = b[2] >= NEAR;
+    if (inA && inB) out.push(b);
+    else if (inA && !inB) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([lerp(a[0], b[0], t), lerp(a[1], b[1], t), NEAR]); }
+    else if (!inA && inB) { const t = (NEAR - a[2]) / (b[2] - a[2]); out.push([lerp(a[0], b[0], t), lerp(a[1], b[1], t), NEAR], b); }
+  }
+  return out;
+}
+
+const LIGHT = norm([0.45, 0.85, 0.35]);
+const CUBE_FACES = [
+  { idx: [0, 1, 2, 3], n: [0, 0, 1] },
+  { idx: [5, 4, 7, 6], n: [0, 0, -1] },
+  { idx: [4, 0, 3, 7], n: [-1, 0, 0] },
+  { idx: [1, 5, 6, 2], n: [1, 0, 0] },
+  { idx: [3, 2, 6, 7], n: [0, 1, 0] },
+  { idx: [4, 5, 1, 0], n: [0, -1, 0] }
+];
+
+function drawPoly(cam, worldPts, fill, stroke) {
+  const clipped = clipPoly(worldPts.map(cam.toCam));
+  if (clipped.length < 3) return;
+  ctx.beginPath();
+  clipped.forEach((v, i) => { const [sx, sy] = cam.proj(v); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); });
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
+}
+
+function drawGround(cam, actorStates) {
+  let minX = -14, maxX = 14, minZ = -24, maxZ = 14;
+  for (const s of actorStates) { minX = Math.min(minX, s.x - 10); maxX = Math.max(maxX, s.x + 10); minZ = Math.min(minZ, s.z - 14); maxZ = Math.max(maxZ, s.z + 10); }
+  for (const p of props) { minX = Math.min(minX, p.x - 8); maxX = Math.max(maxX, p.x + 8); minZ = Math.min(minZ, p.z - 8); maxZ = Math.max(maxZ, p.z + 8); }
+  minX = Math.max(-50, Math.floor(minX)); maxX = Math.min(50, Math.ceil(maxX));
+  minZ = Math.max(-60, Math.floor(minZ)); maxZ = Math.min(50, Math.ceil(maxZ));
+  drawPoly(cam, [[minX - 30, 0, minZ - 30], [maxX + 30, 0, minZ - 30], [maxX + 30, 0, maxZ + 30], [minX - 30, 0, maxZ + 30]], P.ground || '#b8bec6');
+  if (P.grid === false) return;
+  const line3 = (a, b, major) => {
+    const seg = clipLine(cam.toCam(a), cam.toCam(b));
+    if (!seg) return;
+    const [x0, y0] = cam.proj(seg[0]), [x1, y1] = cam.proj(seg[1]);
+    ctx.strokeStyle = major ? 'rgba(60,68,78,0.28)' : 'rgba(60,68,78,0.13)';
+    ctx.lineWidth = major ? 1.4 : 1;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  };
+  for (let x = minX; x <= maxX; x += 1) line3([x, 0.005, minZ], [x, 0.005, maxZ], x % 5 === 0);
+  for (let z = minZ; z <= maxZ; z += 1) line3([minX, 0.005, z], [maxX, 0.005, z], z % 5 === 0);
+}
+
+function drawBox(cam, b) {
+  const hx = b.w * 0.5, hz = b.d * 0.5, y0 = b.y, y1 = b.y + b.h;
+  const v = [
+    [b.x - hx, y0, b.z + hz], [b.x + hx, y0, b.z + hz], [b.x + hx, y1, b.z + hz], [b.x - hx, y1, b.z + hz],
+    [b.x - hx, y0, b.z - hz], [b.x + hx, y0, b.z - hz], [b.x + hx, y1, b.z - hz], [b.x - hx, y1, b.z - hz]
+  ];
+  for (const f of CUBE_FACES) {
+    const pts = f.idx.map(i => v[i]);
+    const center = [(pts[0][0] + pts[2][0]) * 0.5, (pts[0][1] + pts[2][1]) * 0.5, (pts[0][2] + pts[2][2]) * 0.5];
+    if (dot(f.n, sub(cam.pos, center)) <= 0) continue;
+    const lum = 0.72 + 0.32 * Math.max(0, dot(f.n, LIGHT));
+    drawPoly(cam, pts, shade(b.rgb, lum), 'rgba(70,78,88,0.18)');
+  }
+}
+
+function drawActor(cam, st) {
+  const { actor, x, y, z, yaw } = st;
+  const r = actor.radius, h = actor.height;
+  // Ground contact shadow anchors weight and prevents floating look.
+  const shadow = [];
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2;
+    shadow.push([x + Math.cos(ang) * r * 1.15, 0.01, z + Math.sin(ang) * r * 1.15]);
+  }
+  drawPoly(cam, shadow, 'rgba(30,36,44,0.22)');
+
+  const cBot = cam.toCam([x, y + r, z]);
+  const cTop = cam.toCam([x, y + h - r, z]);
+  const cMid = cam.toCam([x, y + h * 0.5, z]);
+  if (cMid[2] < NEAR) return;
+  const pBot = cam.proj([cBot[0], cBot[1], Math.max(NEAR, cBot[2])]);
+  const pTop = cam.proj([cTop[0], cTop[1], Math.max(NEAR, cTop[2])]);
+  const pr = Math.max(3, (r / cMid[2]) * cam.focal);
+  const dx = pTop[0] - pBot[0], dy = pTop[1] - pBot[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+
+  const grad = ctx.createLinearGradient(pBot[0] - nx * pr, pBot[1] - ny * pr, pBot[0] + nx * pr, pBot[1] + ny * pr);
+  grad.addColorStop(0, shade(actor.rgb, 0.72));
+  grad.addColorStop(0.4, shade(actor.rgb, 1.08));
+  grad.addColorStop(1, shade(actor.rgb, 0.82));
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(pBot[0] - nx * pr, pBot[1] - ny * pr);
+  ctx.lineTo(pTop[0] - nx * pr, pTop[1] - ny * pr);
+  ctx.arc(pTop[0], pTop[1], pr, Math.atan2(-ny, -nx), Math.atan2(ny, nx));
+  ctx.lineTo(pBot[0] + nx * pr, pBot[1] + ny * pr);
+  ctx.arc(pBot[0], pBot[1], pr, Math.atan2(ny, nx), Math.atan2(-ny, -nx));
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(20,24,30,0.22)';
+  ctx.lineWidth = Math.max(1, pr * 0.06);
+  ctx.stroke();
+
+  // Facing nose dot so screen direction reads clearly without leaking stiff limbs.
+  const cNose = cam.toCam([x + Math.sin(yaw) * r * 0.92, y + h * 0.74, z + Math.cos(yaw) * r * 0.92]);
+  if (cNose[2] >= NEAR && cNose[2] <= cMid[2] + r * 0.35) {
+    const [nx2, ny2] = cam.proj(cNose);
+    ctx.fillStyle = shade(actor.rgb, 0.55);
+    ctx.beginPath();
+    ctx.arc(nx2, ny2, Math.max(2.5, pr * 0.24), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (P.labels === true) {
+    const cHead = cam.toCam([x, y + h + 0.28, z]);
+    if (cHead[2] >= NEAR) {
+      const [lx, ly] = cam.proj(cHead);
+      const fs = Math.round(Math.max(16, Math.min(W, H) * 0.026));
+      ctx.font = '700 ' + fs + 'px "PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif';
+      const tw = ctx.measureText(actor.name).width;
+      const padX = fs * 0.45, padY = fs * 0.28;
+      ctx.fillStyle = 'rgba(20,24,30,0.75)';
+      ctx.fillRect(lx - tw * 0.5 - padX, ly - fs - padY, tw + padX * 2, fs + padY * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(actor.name, lx, ly + padY * 0.35);
+    }
+  }
+}
+
+window.__obSeek = t => {
+  ctx.fillStyle = P.bg || '#cfd4da';
+  ctx.fillRect(0, 0, W, H);
+  const actorStates = actors.map(actor => ({ actor, ...sampleActor(actor, t) }));
+  const cam = sampleCamera(t, actorStates);
+  drawGround(cam, actorStates);
+  const drawables = [
+    ...props.map(b => ({ kind: 'box', item: b, z: cam.toCam([b.x, b.y + b.h * 0.5, b.z])[2] })),
+    ...actorStates.map(s => ({ kind: 'actor', item: s, z: cam.toCam([s.x, s.y + s.actor.height * 0.5, s.z])[2] }))
+  ].filter(d => d.z > NEAR - 2).sort((a, b) => b.z - a.z);
+  for (const d of drawables) d.kind === 'box' ? drawBox(cam, d.item) : drawActor(cam, d.item);
+  if (P.labels === true) {
+    const fs = Math.round(Math.max(18, Math.min(W, H) * 0.028));
+    ctx.font = '700 ' + fs + 'px monospace';
+    const text = 't = ' + Number(t).toFixed(2) + 's';
+    const tw = ctx.measureText(text).width;
+    ctx.fillStyle = 'rgba(20,24,30,0.72)';
+    ctx.fillRect(18, 18, tw + 20, fs + 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(text, 28, 24);
+  }
+};
+window.__obSeek(0);
+</script></body></html>`;
+
 const base = { kind: 'html', entry: 'index.html', aspect: '9:16', fps: 30, animate: true };
 
 export const BUILTIN_RECIPES = Object.freeze({
@@ -222,6 +539,28 @@ export const BUILTIN_RECIPES = Object.freeze({
         ...COMMON_SCHEMA
       },
       defaults: { ...COMMON_DEFAULTS }
+    }
+  },
+  previs: {
+    html: PREVIS,
+    recipe: {
+      ...base,
+      name: 'previs',
+      description: '零依赖 3D 白模走位与运镜预演（无肢体胶囊 + 场景方块 + 轨道/跟随/环绕机位）',
+      duration: 5,
+      fps: 24,
+      resolution: '720p',
+      paramsSchema: {
+        actors: { type: 'array', required: true, description: '[{name,color,height,radius,path:[[x,z]]或[{t,x,y,z}],ease}]，单位米，最多 8 个角色' },
+        props: { type: 'array', description: '[{x,z,y,w,h,d,color}]，场景参照箱体/墙体，最多 32 个' },
+        camera: { type: 'object', description: '{mode:static|follow|orbit|track,from:[x,y,z],to:[x,y,z],lookAt:[x,y,z]|角色名,offset:[x,y,z],orbitDeg,distance,height,fov,ease}' },
+        grid: { type: 'boolean', description: '是否显示 1m 地面网格（默认 true）' },
+        labels: { type: 'boolean', description: '审片时显示角色名与秒数；给视频模型当参考时保持 false（默认）' },
+        bg: { type: 'color', description: '背景灰（默认 #cfd4da）' },
+        ground: { type: 'color', description: '地面灰（默认 #b8bec6）' }
+      },
+      defaults: { props: [], camera: { mode: 'static', from: [1.8, 1.8, 6.5], fov: 45 }, grid: true, labels: false, bg: '#cfd4da', ground: '#b8bec6' },
+      limits: ['仅用于站位、路线和运镜预演；传给视频模型时请保持 labels:false，并由首帧和提示词决定真实外观与肢体动作']
     }
   }
 });

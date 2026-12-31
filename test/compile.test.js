@@ -289,3 +289,83 @@ test('ob_compile: 人物、说话人、服装和场景写错时给出候选提�
   const noCast = compileStoryboard({ shots: [{ id: 'x1', characters: ['林夏'], action: '走过' }] });
   assert.equal(noCast.warnings[0].msg, '角色「林夏」未在 cast 中定义，该镜不会带入外貌与参考图');
 });
+
+test('ob_compile: previs 白模契约输出 previsRef、防灰模提示词、recipe:previs 渲染参数与冲突告警', t => {
+  for (const model of ['seedance', 'kling', 'veo', 'vidu', 'hailuo', 'generic']) {
+    const plain = compileDuo(model, { speaker: '顾沉' }).shot;
+    assert.ok(!('previsRef' in plain) && !('previsSynth' in plain), model);
+
+    const { shot, codes } = compileDuo(model, {
+      speaker: '顾沉',
+      previs: 'previs/s1.mp4',
+      previsRoles: { 林晚: '红色胶囊', 顾沉: '蓝色胶囊' }
+    });
+    assert.equal(shot.previsRef, 'previs/s1.mp4');
+    assert.equal(shot.previsSynth, undefined);
+    if (model === 'veo') {
+      assert.match(shot.videoPrompt, /Previs mapping: 林晚 is 红色胶囊, 顾沉 is 蓝色胶囊/);
+      assert.match(shot.videoPrompt, /do not copy the puppet gait or gray clay look/);
+    } else {
+      assert.match(shot.videoPrompt, /白模对应：林晚为红色胶囊、顾沉为蓝色胶囊/);
+      assert.match(shot.videoPrompt, /参考视频只用于站位、路线和运镜.*不要出现灰色模型/);
+    }
+    const expectModelWarn = ['veo', 'hailuo', 'generic'].includes(model) ? ['PREVIS_MODEL'] : [];
+    assert.deepEqual(codes, expectModelWarn, model);
+  }
+
+  // recipe:previs object yields previsRef + ready-to-call previsSynth and infers role colours from actors.
+  const rec = compileStoryboard({
+    targetModel: 'seedance',
+    aspect: '16:9',
+    shots: [
+      {
+        id: 's03',
+        duration: 5,
+        framing: '空镜',
+        action: '红胶囊沿走廊冲刺，机位跟拍',
+        previs: {
+          src: 'recipe:previs',
+          params: { actors: [{ name: '林晚', color: '#d9534f', path: [[0, 0], [0, -12]] }] }
+        }
+      },
+      { id: 's04', duration: 4, htmlPath: 'recipe:compare', params: { left: 'a.png', right: 'b.png' } },
+      { id: 's05', duration: 4, tier: 'static_25d', visual: '照片', previs: 'previs/s05.mp4' },
+      { id: 's06', duration: 4, action: '对峙', visual: '起势', lastVisual: '落地', previs: 'previs/s06.mp4' }
+    ]
+  });
+  assert.equal(rec.ok, true);
+  assert.equal(rec.compiled[0].tier, 'i2v');
+  assert.equal(rec.compiled[0].previsRef, 'previs/s03.mp4');
+  assert.deepEqual(rec.compiled[0].previsSynth, {
+    mode: 'html',
+    htmlPath: 'recipe:previs',
+    params: { actors: [{ name: '林晚', color: '#d9534f', path: [[0, 0], [0, -12]] }] },
+    out: 'previs/s03.mp4',
+    duration: 5,
+    aspect: '16:9',
+    resolution: '720p'
+  });
+  assert.match(rec.compiled[0].videoPrompt, /白模对应：林晚为#d9534f/);
+  assert.equal(rec.compiled[1].tier, 'html_motion');
+  assert.equal(rec.compiled[1].synth.htmlPath, 'recipe:compare');
+  assert.equal(rec.compiled[2].previsRef, undefined);
+  assert.ok(rec.warnings.some(w => w.code === 'PREVIS_UNUSED' && /s05/.test(w.msg)));
+  assert.ok(rec.warnings.some(w => w.code === 'PREVIS_LAST_FRAME' && /s06/.test(w.msg)));
+
+  // Disk-backed shotsPath checks missing previs file while allowing existing file and recipe:previs.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-previs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'previs'));
+  fs.writeFileSync(path.join(dir, 'previs', 'ok.mp4'), 'stub');
+  const shotsPath = path.join(dir, 'shots.json');
+  fs.writeFileSync(shotsPath, JSON.stringify([
+    { id: 'p1', action: '冲刺', previs: 'previs/ok.mp4' },
+    { id: 'p2', action: '转向', previs: 'previs/missing.mp4' },
+    { id: 'p3', action: '环绕', previs: { src: 'recipe:previs', params: { actors: [{ name: '甲', path: [[0, 0]] }] } } }
+  ]));
+  const diskRes = compileStoryboard({ shotsPath, targetModel: 'seedance' });
+  const miss = diskRes.warnings.find(w => w.code === 'MISSING_FILE');
+  assert.ok(miss);
+  assert.match(miss.msg, /previs\/missing\.mp4/);
+  assert.doesNotMatch(miss.msg, /previs\/ok\.mp4|recipe:previs/);
+});
