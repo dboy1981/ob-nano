@@ -173,3 +173,54 @@ test('自带配方出片：图片路径含空格、中文、# 和 % 也能载入
   assert.match(marks.warnings.join(), /marks/);
   assert.deepEqual(marks.overlaps, []);
 });
+
+test('自带配方 recipe:previs（标准 MCP stdio）：零依赖 3D 白模先出审片静帧表，再渲染干净动态视频', needsChrome, async t => {
+  const { file, synth } = workspace(t);
+  const baseParams = {
+    actors: [
+      { name: '林晚', color: '#d9534f', path: [[-1.5, 0], [1.5, -6]] },
+      { name: '顾沉', color: '#3b82f6', path: [[1.5, 1], [-1.5, -4]] }
+    ],
+    props: [{ x: 0, z: -3, w: 0.8, h: 2.2, d: 0.8 }],
+    camera: { mode: 'orbit', from: [0, 2.2, 6.5], lookAt: '林晚', orbitDeg: 45, fov: 45 }
+  };
+
+  // Review sheet with labels:true produces multi-frame contact sheet with zero warnings.
+  const sheet = synth({
+    htmlPath: 'recipe:previs',
+    params: { ...baseParams, labels: true },
+    out: 'previs-sheet.png',
+    duration: 2,
+    resolution: '540p',
+    aspect: '16:9',
+    times: [0, 1, 2]
+  });
+  assert.deepEqual([sheet.stills, sheet.warnings], [3, undefined]);
+  const { video: sheetInfo } = await probeMedia(file('previs-sheet.png'));
+  assert.ok(sheetInfo.width > sheetInfo.height);
+
+  // Clean video render with labels:false (default) moves across frames without warnings.
+  const vid = synth({
+    htmlPath: 'recipe:previs',
+    params: baseParams,
+    out: 'previs.mp4',
+    duration: 1,
+    fps: 12,
+    resolution: '540p',
+    aspect: '16:9'
+  });
+  assert.deepEqual([vid.recipe, vid.animated, vid.warnings], ['previs', true, undefined]);
+  const { video: vidInfo } = await probeMedia(file('previs.mp4'));
+  assert.deepEqual([vidInfo.width, vidInfo.height], [960, 540]);
+
+  // Empty actors warns before wasting downstream video tokens.
+  const bad = synth({
+    htmlPath: 'recipe:previs',
+    params: { actors: [] },
+    out: 'empty.png',
+    duration: 1,
+    resolution: '540p',
+    times: [0]
+  });
+  assert.match((bad.warnings || []).join(), /actors/);
+});

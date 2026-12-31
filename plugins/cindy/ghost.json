@@ -219,7 +219,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Up to 200 shots: {id, duration (s), visual or action, lastVisual (end frame), characters:[name], line, speaker, scene, camera, framing, wear:{name:outfit}, dependsOn}"
+            "description": "Up to 200 shots: {id, duration (s), visual or action, lastVisual, previs, characters:[name], line, speaker, scene, camera, framing, wear:{name:outfit}, dependsOn}"
           },
           "shotsPath": {
             "type": "string",
@@ -693,7 +693,7 @@
           },
           "htmlPath": {
             "type": "string",
-            "description": "html: .html, recipe.json or recipe:compare/zoom/callout"
+            "description": "html: .html, recipe.json or recipe:compare/zoom/callout/previs"
           },
           "params": {
             "type": "object",
