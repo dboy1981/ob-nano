@@ -201,7 +201,27 @@ Top-level `texts` place titles and graphics in output seconds, above the colour 
 | `crossfadeMs` | Micro-fade at every audio cut, default 20 (max 100) |
 | `roomTone` | `quiet_room` or `night_wind` bed under everything |
 
-`sfx` (top level): `[{ "src": "sfx/whoosh.wav", "at": 3.2, "volume": 0.7, "name": "金属音效" }]`, `at` in output seconds.
+`sfx` (top level): `[{ "src": "sfx/whoosh.wav", "at": 3.2, "volume": 0.7, "name": "金属音效" }]`, `at` in output seconds (or a relative anchor object).
+
+## anchors (relative timing)
+
+Bind sound effects, titles, overlays, markers, music, voiceover, or subtitle cues to clip boundaries or shared named events so edits to earlier clips keep everything aligned:
+
+```json
+{
+  "anchors": {
+    "hero_reveal": { "clip": "hero", "edge": "start", "offset": 0.4 },
+    "flash_peak": { "anchor": "hero_reveal", "offset": 0.15 }
+  },
+  "sfx": [{ "src": "sfx/hit.wav", "at": { "anchor": "hero_reveal" } }],
+  "texts": [{ "text": "SSR 登场", "start": { "anchor": "hero_reveal" }, "duration": 1.6, "style": "title" }],
+  "overlays": [{ "src": "fx/flash.mov", "start": { "anchor": "flash_peak" }, "end": { "clip": "hero", "edge": "end" } }]
+}
+```
+
+- Reference shape: `{ "clip": 1 | "clip_id", "edge"?: "start" | "end" | "mid", "offset"?: 0 }` or `{ "anchor": "name", "offset"?: 0 }`.
+- `texts`, `overlays`, and `subtitles.cues` also accept `"duration"` when `"end"` is omitted.
+- `dryRun: true` reports every resolved anchor timestamp under `renderPlan.anchors`; `ops: [{ "op": "settings", "anchors": { ... } }]` merges or removes (`null`) anchors, and numeric `{ "clip": n }` references remap automatically across clip inserts, moves and removals.
 
 ## subtitles
 
@@ -239,7 +259,7 @@ Submit `ob_render({timelinePath,expect:rev,ops:[{op:"keep_sentences",ids:[1,3],s
 - `{ "op": "set_all", "src"?, "speed" | "transitionIn" | "audio" | "locked" | "fit" | "motion" | "look" }` on every unlocked clip (optionally only those from `src`)
 - `{ "op": "slip", "clip", "delta" | "start" }` move the trim window, keeping length
 - `{ "op": "retime", "factor" }` multiply every unlocked clip's speed
-- `{ "op": "settings", "output" | "look" | "audio" | "subtitles": {...} }` merge project settings; `"sfx"` / `"texts": [...]` replace the list
+- `{ "op": "settings", "output" | "look" | "audio" | "subtitles" | "anchors": {...} }` merge project settings (`null` removes an anchor key); `"sfx"` / `"texts"` / `"overlays"` / `"markers": [...]` replace the list
 - `{ "op": "beats", "every": 4, "src"?, "from"?, "clips"?: [first, last], "tolerance"? }` cut to the music: moves each cut, and the end of the last clip, to the nearest beat grid point by trimming or extending the clip before it (within its source). Grid = every N beats counted from the first bar start (`4` ≈ one bar, `2` = half bar, `1` = every beat). Music defaults to `audio.bgm.src` with its `from`; `clips` limits the range; `tolerance` (seconds) leaves cuts that are further away alone. Locked clips and clips with `ramp` are skipped. Text layers and sfx move with their clip. The reply adds `beats: {bpm, every, confidence, snapped, skipped}`; below 0.5 confidence listen to a preview or try `every` for the other tempo (`altBpm` from `ob_frame` beats)
 - `{ "op": "from_shots", "shotsPath", "takes"?, "dubs"?, "partial"?, "replace"? }` (first in a batch) build the clips from a storyboard: one per shot in order, `line` as `dialogue` (`""` for shots without a line). The only op that can create the timeline file. `shotsPath` is relative to the timeline, `takes` (folder or list, default `fixed` then `takes`) to `shots.json`; a shot's own `take` path wins. Missing shots fail the batch unless `partial: true`; an existing cut needs `replace: true` (settings stay, `undo` works). Results of `ob_inspect` are used: a dead head or tail is trimmed (`fromShots.trimmed`), a `hard_fail` version is skipped when another one is usable, and `warnings` names shots whose check is still open. `dubs` (folder, relative to `shots.json`) puts each voice file named after a shot id, as batch `tts` writes them, on its shot in place of the take's own sound (`fromShots.dubbed`). A line longer than its shot runs on over the next ones if nobody speaks there, else the shot shows as much more of the take as the line needs
 - `{ "op": "undo" }`, `{ "op": "redo" }` (alone in a batch)

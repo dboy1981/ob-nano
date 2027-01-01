@@ -273,3 +273,68 @@ test('关键帧插值与移焦豁免区间', () => {
   assert.ok(detailReport(scores, { period: 0.5, duration: 2.5 }).issues.some((i) => i.code === 'FOCUS_DRIFT'));
   assert.equal(detailReport(scores, { period: 0.5, duration: 2.5, ignore: [[1.5, 2.5]] }).issues.length, 0);
 });
+
+test('ob_synth product 支持 times 单帧与多帧静帧试拍，并与 ob_frame pair 联调打光对比', async (t) => {
+  const { file, rpc, cli } = project(t);
+  await ring(file('front.png'), 0);
+
+  // Single still at t=0.5s (.png) via standard MCP
+  const single = rpc('ob_synth', {
+    mode: 'product',
+    image: 'front.png',
+    duration: 2,
+    aspect: '9:16',
+    resolution: '540p',
+    times: [0.5],
+    product: { preset: 'reveal', light: 'soft' },
+    out: 'still-soft.png'
+  });
+  assert.deepEqual(single.times, [0.5]);
+  assert.equal(single.frames, 1);
+  assert.equal(single.res, '540x960');
+  const singleInfo = await probeMedia(file('still-soft.png'));
+  assert.equal(singleInfo.video.width, 540);
+  assert.equal(singleInfo.video.height, 960);
+
+  // Second lighting variant still (.png) and compare with ob_frame pair
+  const raking = cli('ob_synth', {
+    mode: 'product',
+    image: 'front.png',
+    duration: 2,
+    aspect: '9:16',
+    resolution: '540p',
+    times: [0.5],
+    product: { preset: 'reveal', light: 'raking', color: '#2b1b14' },
+    out: 'still-raking.png'
+  });
+  assert.equal(raking.frames, 1);
+  const cmp = rpc('ob_frame', {
+    mode: 'pair',
+    src: 'still-soft.png',
+    compareSrc: 'still-raking.png',
+    out: 'lookdev-pair.jpg'
+  });
+  assert.ok(cmp.diff.meanAbsDiff > 1, `lighting/bg change should be measurable, got ${JSON.stringify(cmp.diff)}`);
+
+  // Multi-still contact sheet (.jpg) without Chrome
+  const sheet = rpc('ob_synth', {
+    mode: 'product',
+    image: 'front.png',
+    duration: 2,
+    aspect: '9:16',
+    resolution: '540p',
+    times: [0, 1, 2],
+    product: { preset: 'reveal', light: 'sweep' },
+    out: 'stills-sheet.jpg'
+  });
+  assert.deepEqual(sheet.times, [0, 1, 2]);
+  assert.equal(sheet.frames, 3);
+  const sheetInfo = await probeMedia(file('stills-sheet.jpg'));
+  assert.ok(sheetInfo.video.width > 900, `expected 3-col sheet width, got ${sheetInfo.video.width}`);
+  assert.ok(sheetInfo.video.height > 400);
+
+  // Validation failures: wrong extension & out-of-range times
+  rpc('ob_synth', { mode: 'product', image: 'front.png', duration: 2, times: [0.5], out: 'wrong.mp4' }, true);
+  rpc('ob_synth', { mode: 'product', image: 'front.png', duration: 2, times: [2.5], out: 'late.png' }, true);
+  rpc('ob_synth', { mode: 'product', image: 'front.png', duration: 2, times: [], out: 'empty.png' }, true);
+});

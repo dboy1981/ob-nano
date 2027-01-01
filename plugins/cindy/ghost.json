@@ -431,44 +431,48 @@
             "items": {
               "type": "number"
             },
-            "description": "Seconds. times: frames to take (default [0]); similar: frame of src; pair: [src, compareSrc]"
+            "description": "Seconds. times: frames; similar: src frame; pair: [src, compareSrc]"
           },
           "crop": {
             "type": "array",
             "items": {
               "type": "number"
             },
-            "description": "tail/times/pair: [x, y, width, height] in source pixels"
+            "description": "tail/times/pair: [x,y,w,h] src px"
+          },
+          "regions": {
+            "type": "object",
+            "description": "pair: {edit?,protect?} [x,y,w,h] src px"
           },
           "mv": {
             "type": "object",
-            "description": "music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] song seconds}"
+            "description": "music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] s}"
           },
           "range": {
             "type": "array",
             "items": {
               "type": "number"
             },
-            "description": "strip/scenes/extract_audio/music_video: [start, end]"
+            "description": "strip/scenes/extract_audio/music_video: [start,end]"
           },
           "grid": {
             "type": "object",
-            "description": "slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect (warns if panels differ)}"
+            "description": "slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect}"
           },
           "compareSrc": {
             "type": "string",
-            "description": "pair/seam: second file; cast_sheet: cast.json; similar/sync: file or folder"
+            "description": "pair/seam: 2nd file; cast_sheet: cast.json; similar/sync: file/dir"
           },
           "window": {
             "type": "array",
             "items": {
               "type": "number"
             },
-            "description": "seam without compareSrc: [start, end] seconds of src"
+            "description": "seam without compareSrc: [start,end] s of src"
           },
           "width": {
             "type": "integer",
-            "description": "tail/times/pair/cast_sheet: output width in pixels, keeps proportions"
+            "description": "tail/times/pair/cast_sheet: output width px"
           }
         },
         "required": [
@@ -711,7 +715,7 @@
             "items": {
               "type": "number"
             },
-            "description": "html: stills at these seconds, as one sheet"
+            "description": "html/product: stills at these seconds, as one sheet"
           },
           "subtitles": {
             "type": "object",
@@ -805,7 +809,7 @@
           },
           "timeline": {
             "type": "object",
-            "description": "Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}], overlays?:[{src,start,end}] film seconds, across cuts}"
+            "description": "Inline {output:{path,quality?,crf?,maxMB?,maxSeconds?,platformSafeZone?,proxy?}, clips:[{src,trim?,fit?,focus?}], anchors?:{name:s|{clip,edge?,offset?}}, overlays?:[{src,start,end}]}"
           },
           "detail": {
             "enum": [

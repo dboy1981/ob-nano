@@ -5,6 +5,7 @@ import { throwIfCancelled } from './cancel.js';
 import { probeMedia } from './ffmpeg.js';
 import { NanoError, assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling } from './security.js';
 import { clipTiming } from './timemap.js';
+import { resolveTimelineAnchors } from './timeline-anchors.js';
 
 function checked(fn, ...args) {
   try { return fn(...args); }
@@ -83,12 +84,20 @@ export async function renderAudio(tl, out, { dryRun = false, cwd, timelinePath, 
     for (const [a, b] of ranges) {
       const { speed, map } = clipTiming(c, a, b, where);
       need(map.duration > 0, where + ' 音频片段过短');
-      clips.push({ absSrc: file, trimStart: a, trimEnd: b, speed, clipDuration: map.duration,
+      clips.push({ id: String(c.id || `c${i + 1}`), timelineStart: Number(total.toFixed(3)), absSrc: file, trimStart: a, trimEnd: b, speed, clipDuration: map.duration,
         lead: 0, tail: 0, audioMode: mode, hasAudio: true, effects: checked(audioEffects, options, map.duration) });
       total += map.duration;
     }
   }
   const totalDuration = Number(total.toFixed(3));
+  let resolvedSfx = sfx;
+  if (tl.anchors != null || sfx.some(s => s && typeof s.at === 'object' && s.at !== null)) {
+    try {
+      resolvedSfx = resolveTimelineAnchors(tl, clips, totalDuration).timeline.sfx ?? [];
+    } catch (err) {
+      throw new NanoError('INVALID', err.message);
+    }
+  }
   const master = checked(audioEffects, audio, totalDuration);
   let bgmSpec;
   if (audio.bgm != null) {
@@ -101,7 +110,7 @@ export async function renderAudio(tl, out, { dryRun = false, cwd, timelinePath, 
     bgmSpec = { absSrc: file, from, volume, ducking, fadeIn, fadeOut };
   }
   const sfxList = [];
-  for (const s of sfx) {
+  for (const s of resolvedSfx) {
     fields(s, ['src', 'at', 'volume'], 'sfx');
     const { at = 0, volume = 0.7 } = s;
     need(Number.isFinite(at) && at >= 0 && at < totalDuration, 'sfx.at 须在时间线内');

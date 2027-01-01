@@ -18,6 +18,7 @@ import { clipSound, cutOffDubs, cutOffText } from './sound.js';
 import { findDubs, findTakes, loadShots } from './takes.js';
 import { importNleData } from './nle-import.js';
 import { mergeTimelineFragments } from './timeline-merge.js';
+import { isTimeRef, remapTimeRef } from './timeline-anchors.js';
 import { normalizeRedactions } from './redact.js';
 import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readTextFile, resolveSafePath } from './security.js';
 
@@ -29,7 +30,7 @@ const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'review
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
 const OUTPUT_ASPECTS = new Set(['9:16', '16:9', '4:3', '21:9', '1:1', '4:5']);
-const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts', 'overlays', 'markers']);
+const SETTINGS_KEYS = new Set(['output', 'look', 'audio', 'subtitles', 'sfx', 'texts', 'overlays', 'markers', 'anchors']);
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const round = (n, d = 3) => Number(Number(n).toFixed(d));
@@ -154,11 +155,17 @@ function withTrim(clip, a, b) {
   return { ...clip, trim: [round(a, 4), round(b, 4)] };
 }
 
+const formatTimeTag = v => {
+  if (!isTimeRef(v)) return `${round(Number(v) || 0)}s`;
+  const base = v.anchor != null ? `#${v.anchor}` : `clip:${v.clip}${v.edge ? `.${v.edge}` : ''}`;
+  const off = Number(v.offset) || 0;
+  return off ? `${base}${off > 0 ? '+' : ''}${round(off)}s` : base;
+};
 const clipTag = (item, idx) => `第 ${idx + 1} 段${item.clip.id ? `（${item.clip.id}）` : ''}`;
-const sfxTag = s => `${String(s?.src || 'sfx').split(/[/\\]/).pop()} @ ${round(Number(s?.at) || 0)}s`;
+const sfxTag = s => `${String(s?.src || 'sfx').split(/[/\\]/).pop()} @ ${formatTimeTag(s?.at)}`;
 const textTag = t => {
   const raw = String(t?.text || '').replace(/\s+/g, ' ').trim();
-  if (!raw) return `HTML文字 @ ${round(Number(t?.start ?? 0))}s`;
+  if (!raw) return `HTML文字 @ ${formatTimeTag(t?.start ?? 0)}`;
   return `「${raw.length > 12 ? `${raw.slice(0, 12)}…` : raw}」`;
 };
 
@@ -166,11 +173,25 @@ const textTag = t => {
 const topLevel = key => ({ list: tl => tl[key], put: (tl, list) => { tl[key] = list; } });
 const SPAN_LAYERS = [
   { ...topLevel('texts'), name: '文字', tag: textTag, seconds: 3 },
-  { list: tl => tl.subtitles?.cues, put: (tl, cues) => { tl.subtitles = { ...tl.subtitles, cues: [...cues].sort((a, b) => a.start - b.start) }; }, name: '字幕', tag: textTag, seconds: 3 },
-  { ...topLevel('overlays'), name: '叠层', tag: o => `${String(o?.src || '叠层').split(/[/\\]/).pop()} @ ${round(Number(o?.start) || 0)}s`, seconds: Infinity }
+  {
+    list: tl => tl.subtitles?.cues,
+    put: (tl, cues) => {
+      tl.subtitles = {
+        ...tl.subtitles,
+        cues: [...cues].sort((a, b) => (typeof a?.start === 'number' && typeof b?.start === 'number' ? a.start - b.start : 0))
+      };
+    },
+    name: '字幕',
+    tag: textTag,
+    seconds: 3
+  },
+  { ...topLevel('overlays'), name: '叠层', tag: o => `${String(o?.src || '叠层').split(/[/\\]/).pop()} @ ${formatTimeTag(o?.start)}`, seconds: Infinity }
 ];
 
-const hasLayers = tl => [tl.sfx, ...SPAN_LAYERS.map(l => l.list(tl))].some(list => Array.isArray(list) && list.length > 0);
+const hasLayers = tl => Boolean(
+  (tl.anchors && typeof tl.anchors === 'object' && !Array.isArray(tl.anchors) && Object.keys(tl.anchors).length > 0)
+  || [tl.sfx, ...SPAN_LAYERS.map(l => l.list(tl))].some(list => Array.isArray(list) && list.length > 0)
+);
 
 function ownerStart(items, t) {
   const k = items.findLastIndex(it => t >= it.start - EPS);
@@ -226,9 +247,33 @@ function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 }
   const trimmedOutSfx = [];
   const srcChangedClips = new Set();
 
+  if (tl.anchors && typeof tl.anchors === 'object' && !Array.isArray(tl.anchors)) {
+    const nextAnchors = {};
+    for (const [name, spec] of Object.entries(tl.anchors)) {
+      const mapped = remapTimeRef(spec, oldToNew);
+      if (mapped.dropped) {
+        const oldIdx = spec.clip - 1;
+        warnings.push(`${clipTag(before.items[oldIdx], oldIdx)}已删除，锚点 anchors.${name} 的镜头引用失效，请更新`);
+        nextAnchors[name] = spec;
+      } else {
+        nextAnchors[name] = mapped.ref;
+      }
+    }
+    tl.anchors = nextAnchors;
+  }
+
   if (Array.isArray(tl.sfx) && tl.sfx.length) {
     const nextSfx = [];
     for (const s of tl.sfx) {
+      if (isTimeRef(s?.at)) {
+        const mapped = remapTimeRef(s.at, oldToNew);
+        if (mapped.dropped) {
+          droppedSfx.push(sfxTag(s));
+          continue;
+        }
+        nextSfx.push({ ...s, at: mapped.ref });
+        continue;
+      }
       const at = Number(s.at) || 0;
       const k = ownerStart(before.items, at);
       const nk = oldToNew[k];
@@ -264,6 +309,20 @@ function syncLayers(tl, before, after, oldToNew, warnings, { removedIndex = -1 }
     if (Array.isArray(layer.list(tl)) && layer.list(tl).length) {
       const nextTexts = [];
       for (const t of layer.list(tl)) {
+        if (isTimeRef(t?.start) || isTimeRef(t?.end)) {
+          const mStart = isTimeRef(t.start) ? remapTimeRef(t.start, oldToNew) : { ref: t.start, dropped: false };
+          const mEnd = isTimeRef(t.end) ? remapTimeRef(t.end, oldToNew) : { ref: t.end, dropped: false };
+          if (mStart.dropped && (t.end == null || mEnd.dropped)) {
+            droppedTexts.push(layer.tag(t));
+            continue;
+          }
+          nextTexts.push({
+            ...t,
+            ...(isTimeRef(t.start) ? { start: mStart.ref } : {}),
+            ...(isTimeRef(t.end) ? { end: mEnd.ref } : {})
+          });
+          continue;
+        }
         const ts = Number(t.start ?? 0);
         const hasEnd = t.end != null;
         const openEnd = !hasEnd && layer.seconds === Infinity;
@@ -752,7 +811,16 @@ async function applyOp(tl, op, ctx) {
       need(SETTINGS_KEYS.has(k), `settings 不支持：${k}（可用：${[...SETTINGS_KEYS].join(', ')}）`);
       if (op[k] === null) delete tl[k];
       else if (k === 'sfx' || k === 'texts' || k === 'overlays' || k === 'markers') tl[k] = clone(op[k]);
-      else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
+      else if (k === 'anchors') {
+        need(op[k] && typeof op[k] === 'object' && !Array.isArray(op[k]), 'settings.anchors 须为对象或 null');
+        const nextAnchors = { ...(tl.anchors || {}) };
+        for (const [ak, av] of Object.entries(op[k])) {
+          if (av === null) delete nextAnchors[ak];
+          else nextAnchors[ak] = clone(av);
+        }
+        if (Object.keys(nextAnchors).length) tl.anchors = nextAnchors;
+        else delete tl.anchors;
+      } else tl[k] = { ...(tl[k] || {}), ...clone(op[k]) };
     }
     return;
   }

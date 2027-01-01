@@ -47,6 +47,7 @@
     "./temporal-stability": "./src/temporal-stability.js",
     "./rational-time": "./src/rational-time.js",
     "./render-plan": "./src/render-plan.js",
+    "./timeline-anchors": "./src/timeline-anchors.js",
     "./timeline-merge": "./src/timeline-merge.js",
     "./html-motion": "./src/html-motion.js",
     "./pptx": "./src/pptx.js"

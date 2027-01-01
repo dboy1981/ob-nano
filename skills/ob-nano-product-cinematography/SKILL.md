@@ -31,7 +31,7 @@ key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather �
 
 ## 运镜与光线
 
-先用 `ob_synth` 的 product 模式和 540p 试镜，定稿用原图重做 1080p。例子以特写开场，掠过右侧字口，退到全貌后停稳。
+先用 `ob_synth` 的 product 模式传 `times:[0.5, 1.5, 3.0]` 输出 `.png`/`.jpg` 静帧试拍图（无需 Chrome，秒出单帧或带时间标的多帧拼图）确认光向、反光和构图，再出 `540p` 试镜或 `1080p` 定稿 `.mp4`。例子以特写开场，掠过右侧字口，退到全貌后停稳。
 
 ```json
 {"mode":"product","image":"front-cut.png","out":"reveal.mp4","aspect":"9:16","resolution":"1080p","duration":4,"fps":24,"product":{"light":"raking","keys":[{"at":0,"x":0.72,"y":0.41,"zoom":1.85,"yaw":-20},{"at":1.6,"y":0.57,"yaw":-9,"ease":"linear"},{"at":3.6,"x":0.5,"y":0.5,"zoom":1,"yaw":0,"ease":"out"}]}}
@@ -78,7 +78,7 @@ roi 是归一化 x,y,w,h。优先对照同机位清晰样本，分数 0–100 �
 
 ## 靶标定稿、返工守门与动效沉淀
 
-- **先定靶标再动工**：做高要求商业/文物片时，先出 1–3 张关键静态帧（Lookdev 效果图或 540p 单帧）请用户拍板构图、光向与色调，再做动态运镜。
-- **单变量迭代 + Best-So-Far 守门**：返修只改 1–2 个具体问题，先过 `ob_inspect` 拦截 `SUBTLE_FLICKER`（细微高频闪动）与 `FRAME_STUTTER`（运动掉帧），再用 `ob_frame({mode:"pair", src:"target.png", compareSrc:"v2.mp4", ...})` 同时对照成图与 `diff`（`similarity` / `lumaDelta` / `contrastRatio` / `rgbShift` / `changedRatio`）。若新版本清晰度或靶标贴合度退化，回退保留最佳版本。
+- **先定靶标再动工**：做高要求商业/文物片时，先用 `ob_synth({mode:"product", ..., times:[0.5, 1.5, 3.0], out:"lookdev.png"})` 或 HTML `times` 秒出 1–3 张关键静帧请用户拍板构图、光向与色调，再做动态运镜。
+- **单变量迭代 + Best-So-Far 守门**：返修只改 1–2 个具体问题，先过 `ob_inspect` 拦截 `SUBTLE_FLICKER`（细微高频闪动）与 `FRAME_STUTTER`（运动掉帧），再用 `ob_frame({mode:"pair", src:"target.png", compareSrc:"v2.mp4", regions:{edit:[x,y,w,h], protect:[...]}, ...})` 同时对照成图与 `diff`（`similarity` / `lumaDelta` / `contrastRatio` / `rgbShift` / `changedRatio` / `changedBounds`，以及 `edit` 修改区与 `protect` 保护区指标）。只传 `regions.edit` 时自动把框外作为保护区，可一眼拦截「该改的没改到位」或「误伤不该动的主体/背景」。若新版本清晰度或靶标贴合度退化，回退保留最佳版本。
 - **沉淀可复用配方**：反复调通的 HTML/WebGL 扫光、标注或揭幕动效，写成独立目录（`recipe.json` + `.html`，读取 `window.__obParams` 与 `window.__obMeta`）供 `ob_synth({mode:"html", htmlPath:"recipe.json", params:{...}, out})` 一键复用，并用 `ob_wiki(action="write", category="skills", ...)` 记录参数与适用限制（私有素材与配方留在用户本地目录，勿写入系统 Wiki）。
 - **按需外接 Blender**：仅在需要真实三维几何、玻璃折射或物理动画时，由宿主通过外部 Blender（如 `blender-mcp` 或命令行）渲染干净底片，再回流 OB-Nano 做 `ob_inspect`、`ob_frame(mode="pair")` 靶标核对、音效与 `ob_render` 交付。
