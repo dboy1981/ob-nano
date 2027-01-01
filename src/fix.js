@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
 import { buildCropBarsFilter } from './black-bars.js';
+import { buildPadFilterSpec, buildRestoreFilterSpec } from './speed-pad.js';
 import { findBlackBars, findSafeTrim } from './inspect.js';
 import { computeDubFit, extractAudioEnvelope, extractFaceMotionEnvelope, findActiveSpan, runLipSyncBridge } from './lipsync.js';
 import { filterRedactionsInRange, normalizeRedactions, redactionGraph, summarizeRedactions } from './redact.js';
@@ -74,6 +75,101 @@ export async function fixClip(input = {}) {
   }
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');
+
+  // Mode 0: Short-clip speed-pad (slow-mo pad to model min duration, or restore generated clip + original audio).
+  if (input.speedPad != null) {
+    const sp = input.speedPad;
+    need(sp && typeof sp === 'object' && !Array.isArray(sp), 'speedPad 须为对象');
+    const mode = sp.mode ?? sp.action;
+    need(['pad', 'restore'].includes(mode), 'speedPad.mode 须为 pad 或 restore');
+    need(input.src, 'speedPad 需要 src 输入视频');
+    need(!input.splice && !input.lipSync && !input.trim && !input.cuts && !input.speed && !input.autoTrim && !input.dub && !input.cropBars && !redactions.length,
+      'speedPad 不可与其他单段修复选项同时使用');
+    const src = resolveSafePath(input.src, { mustExist: true });
+    const origSrc = mode === 'restore' && sp.originalSrc ? resolveSafePath(sp.originalSrc, { mustExist: true }) : null;
+    assertDistinctOutput(out, [src, ...(origSrc ? [origSrc] : [])]);
+    const info = await probeMedia(src);
+    need(info.video, 'speedPad 输入文件缺少视频轨');
+    const tmp = tempOutputSibling(out, '.mp4');
+    try {
+      if (mode === 'pad') {
+        let spec;
+        try {
+          spec = buildPadFilterSpec({
+            sourceDuration: info.video.duration ?? info.duration,
+            minTargetDuration: sp.minTargetDuration ?? 4,
+            maxSlowFactor: sp.maxSlowFactor ?? 8,
+            fps: sp.fps ?? 24,
+            muteAudio: sp.muteAudio !== false,
+            hasAudio: Boolean(info.audio)
+          });
+        } catch (err) { throw new NanoError('INVALID', err.message); }
+        await runFfmpegWithCodecFallback(codec => {
+          const args = ['-nostdin', '-v', 'error', '-y', '-i', src, '-vf', spec.videoFilter, '-map', '0:v:0'];
+          if (spec.keepAudio && spec.audioFilter) {
+            args.push('-af', spec.audioFilter, '-map', '0:a:0', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
+          } else {
+            args.push('-an');
+          }
+          args.push(...codec, '-movflags', '+faststart', tmp);
+          return args;
+        }, { hwAccel: input.hwAccel ?? 'auto', step: 'ob_fix_speed_pad', timeoutMs: 120_000 });
+        commitTempOutput(tmp, out);
+        const outInfo = await probeMedia(out);
+        const actualDuration = Number((outInfo.video?.duration ?? outInfo.duration ?? spec.plan.paddedDuration).toFixed(3));
+        return {
+          out,
+          duration: actualDuration,
+          appliedOps: [spec.plan.needed ? `speed_pad(factor=${spec.plan.factor}x,target=${spec.plan.paddedDuration}s)` : 'speed_pad(noop)'],
+          speedPad: { ...spec.plan, mode: 'pad', actualDuration, originalHasAudio: Boolean(info.audio), audioMuted: !spec.keepAudio },
+          verified: Boolean(outInfo.video && actualDuration > 0)
+        };
+      }
+      const origInfo = origSrc ? await probeMedia(origSrc) : null;
+      let spec;
+      try {
+        spec = buildRestoreFilterSpec({
+          generatedDuration: info.video.duration ?? info.duration,
+          targetDuration: sp.targetDuration ?? null,
+          originalDuration: origInfo ? (origInfo.video?.duration ?? origInfo.duration ?? null) : null,
+          factor: sp.factor ?? null,
+          originalHasAudio: Boolean(origInfo?.audio),
+          generatedHasAudio: Boolean(info.audio),
+          restoreOriginalAudio: sp.restoreOriginalAudio !== false,
+          fps: sp.fps ?? 24
+        });
+      } catch (err) { throw new NanoError('INVALID', err.message); }
+      await runFfmpegWithCodecFallback(codec => {
+        const args = ['-nostdin', '-v', 'error', '-y', '-i', src];
+        if (spec.audioSource === 'original' && origSrc) args.push('-i', origSrc);
+        args.push('-filter_complex', spec.filters.join(';'), '-map', '[v]');
+        if (spec.hasAudioOutput) args.push('-map', '[a]', '-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2');
+        else args.push('-an');
+        args.push(...codec, '-movflags', '+faststart', tmp);
+        return args;
+      }, { hwAccel: input.hwAccel ?? 'auto', step: 'ob_fix_speed_restore', timeoutMs: 120_000 });
+      commitTempOutput(tmp, out);
+      const outInfo = await probeMedia(out);
+      const actualDuration = Number((outInfo.video?.duration ?? outInfo.duration ?? spec.targetDuration).toFixed(3));
+      return {
+        out,
+        duration: actualDuration,
+        appliedOps: [`speed_pad_restore(speed=${spec.effectiveSpeed}x,audio=${spec.audioSource})`],
+        speedPad: {
+          mode: 'restore',
+          generatedDuration: spec.generatedDuration,
+          targetDuration: spec.targetDuration,
+          actualDuration,
+          effectiveSpeed: spec.effectiveSpeed,
+          audioSource: spec.audioSource
+        },
+        verified: Boolean(outInfo.video && actualDuration > 0)
+      };
+    } catch (err) {
+      try { removeSafe(tmp); } catch {}
+      throw err;
+    }
+  }
   const appliedOps = [];
   const range = input.dubRange;
   if (range !== undefined) {

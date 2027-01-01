@@ -50,6 +50,7 @@
     "./timeline-anchors": "./src/timeline-anchors.js",
     "./timeline-merge": "./src/timeline-merge.js",
     "./html-motion": "./src/html-motion.js",
+    "./speed-pad": "./src/speed-pad.js",
     "./pptx": "./src/pptx.js"
   },
   "files": [
