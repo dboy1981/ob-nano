@@ -156,6 +156,36 @@ test('lookdev-diff: 准确量化同帧、亮暗色偏、局部修改与结构差
   }
   const localDiff = compareRgbFrames(base, localEdit, side);
   assert.ok(localDiff.changedRatio >= 0.2 && localDiff.changedRatio <= 0.3, `got ${localDiff.changedRatio}`);
+  assert.deepEqual(localDiff.changedBounds, [0, 0, 0.5, 0.5]);
+
+  // Targeted edit verification: edit box changed, outside_edit protect stayed completely untouched
+  const targeted = compareRgbFrames(base, localEdit, side, { edit: [0, 0, 0.5, 0.5] });
+  assert.equal(targeted.protectMode, 'outside_edit');
+  assert.ok(targeted.edit.changedRatio >= 0.9, `expected strong edit change, got ${targeted.edit.changedRatio}`);
+  assert.equal(targeted.protect.changedRatio, 0);
+  assert.equal(targeted.protect.similarity, 1);
+  assert.ok(!targeted.hints?.some(h => h.includes('保护区域') || h.includes('目标修改区')));
+
+  // Unintended drift outside edit box -> protect drift warning
+  const leakyEdit = Buffer.from(localEdit);
+  for (let y = side / 2; y < side; y++) {
+    for (let x = side / 2; x < side; x++) {
+      const o = (y * side + x) * 3;
+      leakyEdit[o] = 20;
+      leakyEdit[o + 1] = 220;
+      leakyEdit[o + 2] = 40;
+    }
+  }
+  const leaky = compareRgbFrames(base, leakyEdit, side, { edit: [0, 0, 0.5, 0.5] });
+  assert.ok(leaky.protect.changedRatio >= 0.25);
+  assert.ok(leaky.hints?.some(h => h.includes('目标区外的保护区域出现明显变化')));
+
+  // No-op edit inside specified edit box -> no-op warning
+  const noop = compareRgbFrames(base, localEdit, side, { edit: [0.5, 0.5, 0.5, 0.5], protect: [0, 0, 0.5, 0.5] });
+  assert.equal(noop.protectMode, 'explicit');
+  assert.equal(noop.edit.changedRatio, 0);
+  assert.ok(noop.hints?.some(h => h.includes('目标修改区几乎没有变化')));
+  assert.ok(noop.hints?.some(h => h.includes('保护区出现明显变化')));
 
   // Structure inversion -> low similarity + hint
   const inverted = Buffer.from(base.map(v => 255 - v));
@@ -232,6 +262,65 @@ test('标准 MCP stdio 回归：ob_frame pair diff、ob_inspect 时序检测与 
   assert.equal(Boolean(pairRes.isError), false, pairRes.content?.[0]?.text);
   const pairData = pairRes.structuredContent;
   assert.ok(pairData.diff, 'pair should return quantitative diff');
+  assert.deepEqual(pairData.diff.changedBounds, [0, 0, 1, 1]);
+
+  // 1b. ob_frame(mode="pair") with regions:{edit, protect} on targeted edit vs unintended drift
+  const beforePng = path.join(dir, 'before.png');
+  const cleanAfterPng = path.join(dir, 'after-clean.png');
+  const leakyAfterPng = path.join(dir, 'after-leaky.png');
+  await runFfmpeg(['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=#304050:s=160x160:d=0.1', '-frames:v', '1', beforePng], { step: 'mk_before' });
+  await runFfmpeg([
+    '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=#304050:s=160x160:d=0.1',
+    '-vf', 'drawbox=x=0:y=0:w=80:h=80:color=#e03030:t=fill', '-frames:v', '1', cleanAfterPng
+  ], { step: 'mk_clean_after' });
+  await runFfmpeg([
+    '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=#304050:s=160x160:d=0.1',
+    '-vf', 'drawbox=x=0:y=0:w=80:h=80:color=#e03030:t=fill,drawbox=x=80:y=80:w=80:h=80:color=#30d050:t=fill', '-frames:v', '1', leakyAfterPng
+  ], { step: 'mk_leaky_after' });
+
+  const cleanRegionRes = (await request('tools/call', {
+    name: 'ob_frame',
+    arguments: {
+      mode: 'pair',
+      src: beforePng,
+      compareSrc: cleanAfterPng,
+      regions: { edit: [0, 0, 80, 80] },
+      out: path.join(dir, 'pair-clean.jpg')
+    }
+  })).result;
+  assert.equal(Boolean(cleanRegionRes.isError), false, cleanRegionRes.content?.[0]?.text);
+  assert.ok(cleanRegionRes.structuredContent.diff.edit.changedRatio > 0.9);
+  assert.equal(cleanRegionRes.structuredContent.diff.protect.changedRatio, 0);
+  assert.equal(cleanRegionRes.structuredContent.diff.protectMode, 'outside_edit');
+  assert.equal(cleanRegionRes.structuredContent.warnings, undefined);
+
+  const leakyRegionRes = (await request('tools/call', {
+    name: 'ob_frame',
+    arguments: {
+      mode: 'pair',
+      src: beforePng,
+      compareSrc: leakyAfterPng,
+      regions: { edit: [0, 0, 80, 80], protect: [80, 80, 80, 80] },
+      out: path.join(dir, 'pair-leaky.jpg')
+    }
+  })).result;
+  assert.equal(Boolean(leakyRegionRes.isError), false, leakyRegionRes.content?.[0]?.text);
+  assert.equal(leakyRegionRes.structuredContent.diff.protectMode, 'explicit');
+  assert.ok(leakyRegionRes.structuredContent.diff.protect.changedRatio > 0.8);
+  assert.ok(leakyRegionRes.structuredContent.warnings?.some(w => w.includes('保护区出现明显变化')));
+
+  // Out-of-bounds region rejected cleanly
+  const badRegionRes = (await request('tools/call', {
+    name: 'ob_frame',
+    arguments: {
+      mode: 'pair',
+      src: beforePng,
+      compareSrc: cleanAfterPng,
+      regions: { edit: [120, 120, 80, 80] },
+      out: path.join(dir, 'pair-bad.jpg')
+    }
+  })).result;
+  assert.equal(Boolean(badRegionRes.isError), true);
   assert.equal(typeof pairData.diff.similarity, 'number');
   assert.ok(pairData.diff.rgbShift[0] > 40, `expected warm R shift, got ${pairData.diff.rgbShift}`);
   assert.ok(pairData.diff.hints?.some(h => h.includes('色偏')));

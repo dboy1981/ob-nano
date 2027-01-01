@@ -33,6 +33,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./temporal-stability', 'src/temporal-stability.js'],
     ['./rational-time', 'src/rational-time.js'],
     ['./render-plan', 'src/render-plan.js'],
+    ['./timeline-anchors', 'src/timeline-anchors.js'],
     ['./timeline-merge', 'src/timeline-merge.js'],
     ['./pptx', 'src/pptx.js']
   ];

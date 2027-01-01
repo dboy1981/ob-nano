@@ -29,6 +29,7 @@ import { takeTraits } from './inspect.js';
 import { levelClips } from './loudness.js';
 import { exportNle, installJianyingDraft } from './nle-export.js';
 import { buildRenderPlan, parseWindowRange, planRenderWindows } from './render-plan.js';
+import { resolveTimelineAnchors } from './timeline-anchors.js';
 import { filterRedactionsInRange, normalizeRedactions, redactionGraph } from './redact.js';
 import { activeBaseDir, NanoError, assertDistinctOutput, atomicWriteFile, commitTempOutput, need, readJsonFile, readTextFile, removeSafe, renameSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 import { detectSpeechRanges, formatAss, formatSrt, parseSrt, wrapAvoidEdgePunctuation } from './subtitles.js';
@@ -629,7 +630,7 @@ async function limitSize(file, audioFile, duration, maxMB) {
 export async function renderTimeline(input = {}, { finish = false, startedAt = Date.now() } = {}) {
   // ops: edit timeline.json in place (with undo history) instead of rendering.
   if (input.ops !== undefined) return editTimeline(input);
-  const tl = loadTimeline(input);
+  let tl = loadTimeline(input);
   const dryRun = Boolean(input.dryRun);
   const preview = Boolean(input.preview);
   const draftOnly = Boolean(input.draftOnly);
@@ -809,6 +810,15 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
   }
 
   const totalDuration = Number(cursor.toFixed(3));
+  let resolvedAnchors = {};
+  try {
+    const anchored = resolveTimelineAnchors(tl, resolvedClips, totalDuration);
+    tl = anchored.timeline;
+    resolvedAnchors = anchored.anchors;
+    warnings.push(...anchored.warnings);
+  } catch (err) {
+    throw new NanoError('INVALID', err.message);
+  }
   if (draftOnly && maxSeconds != null && totalDuration > maxSeconds) {
     warnings.push(`时间线 ${totalDuration}s，超过 ${maxSeconds}s 上限，请在剪辑软件里缩短`);
   } else if (!dryRun && !preview && maxSeconds != null && totalDuration > maxSeconds) {
@@ -1100,7 +1110,10 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       targetRes: `${width}x${height}`,
       fps,
       segments: windows.length,
-      renderPlan: buildRenderPlan({ windows, width, height, fps, totalDuration, preview }),
+      renderPlan: {
+        ...buildRenderPlan({ windows, width, height, fps, totalDuration, preview }),
+        ...(Object.keys(resolvedAnchors).length ? { anchors: resolvedAnchors } : {})
+      },
       hasBgm: Boolean(bgmSpec),
       sfxCount: sfxList.length,
       textCount: texts.length,

@@ -5,6 +5,7 @@ const EPS = 1e-3;
 const MIN_LEFT = 0.5; // a title or subtitle that loses more than half its time is no longer readable
 const round = t => Number(t.toFixed(3));
 const listOf = v => (Array.isArray(v) ? v : v ? [v] : []);
+const isRef = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // trims: [{ clip, trim: [from, to] }] in source seconds; items: clips as laid out for output.
 export function removedRanges(items, trims) {
@@ -36,6 +37,7 @@ export function rippleLayers(tl, ranges, { voiceDurations = [], cues = null } = 
     return { ...item, ...changes };
   };
   const span = (item, layer, defaultLength) => {
+    if (isRef(item?.start) || isRef(item?.end)) return item;
     const start = Number(item.start ?? 0);
     const end = item.end == null ? start + defaultLength : Number(item.end);
     const next = [shift(start), shift(end)];
@@ -49,10 +51,13 @@ export function rippleLayers(tl, ranges, { voiceDurations = [], cues = null } = 
   if (Array.isArray(tl.texts)) next.texts = tl.texts.map(t => span(t, 'texts', 3));
   if (Array.isArray(tl.overlays)) {
     // Without an end an overlay stays to the end of the film, however long that is.
-    next.overlays = tl.overlays.map(o => (o?.end == null ? move(o, { start: shift(Number(o?.start ?? 0)) }) : span(o, 'overlays', 0)));
+    next.overlays = tl.overlays.map(o => (isRef(o?.start) || isRef(o?.end)
+      ? o
+      : (o?.end == null ? move(o, { start: shift(Number(o?.start ?? 0)) }) : span(o, 'overlays', 0))));
   }
   if (Array.isArray(tl.sfx)) {
     next.sfx = tl.sfx.map(s => {
+      if (isRef(s?.at)) return s;
       const at = Number(s?.at) || 0;
       // Exactly on a cut it belongs to the cut; inside the removed part it has lost its picture.
       for (const r of ranges) if (at > r.start + EPS && at < r.end - EPS) block(r, 'sfx');
@@ -76,6 +81,7 @@ export function rippleLayers(tl, ranges, { voiceDurations = [], cues = null } = 
     if (audio[voiceKey]) {
       const voices = listOf(audio[voiceKey]).map((entry, i) => {
         const item = typeof entry === 'string' ? { src: entry } : entry;
+        if (isRef(item?.at) || isRef(item?.start)) return entry;
         const at = Number(item?.at ?? item?.start ?? 0) || 0;
         // Narration cannot be shortened: the picture under it has to stay as long as it is.
         for (const r of during(at, at + (voiceDurations[i] ?? Infinity))) block(r, 'voiceover');

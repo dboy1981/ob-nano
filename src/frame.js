@@ -9,7 +9,7 @@ import { detectScenes, findSimilar, syncTakes } from './footage.js';
 import { buildTimeStrip } from './contact-sheet.js';
 import { beatsReport, musicVideoReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
-import { compareRgbFrames } from './lookdev-diff.js';
+import { compareRgbFrames, regionDiffWarnings } from './lookdev-diff.js';
 import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
 
 function buildCropFilter(crop, width) {
@@ -61,14 +61,42 @@ function pairCrops(crop, a, b) {
   return [filter(1, 1), filter(b.width / a.width, b.height / a.height)];
 }
 
+// Normalize pixel-space pair regions ({ edit?, protect? }) into 0..1 coordinates relative to src (or crop).
+function parsePairRegions(regions, crop, video) {
+  if (regions == null) return null;
+  need(regions && typeof regions === 'object' && !Array.isArray(regions), 'regions 须为对象，如 {edit:[x,y,w,h], protect:[x,y,w,h]}');
+  const keys = Object.keys(regions);
+  need(keys.length > 0 && keys.every(k => k === 'edit' || k === 'protect'), 'regions 仅支持 edit 与 protect 字段');
+  need(video && video.width > 0 && video.height > 0, 'regions 需要 src 有画面');
+  const [bx, by, bw, bh] = crop ? crop.map(n => Math.round(Number(n))) : [0, 0, video.width, video.height];
+  const parseList = (val, label) => {
+    if (val == null) return null;
+    const isSingle = Array.isArray(val) && val.length === 4 && val.every(n => typeof n === 'number' || typeof n === 'string');
+    const boxes = isSingle ? [val] : val;
+    need(Array.isArray(boxes) && boxes.length > 0 && boxes.length <= 16, `${label} 须为 [x, y, 宽, 高] 或最多 16 个框的数组`);
+    return boxes.map((b, idx) => {
+      need(Array.isArray(b) && b.length === 4 && b.every(n => Number.isFinite(Number(n))), `${label}${isSingle ? '' : `[${idx}]`} 须为 [x, y, 宽, 高]`);
+      const [x, y, w, h] = b.map(n => Math.round(Number(n)));
+      need(w >= 2 && h >= 2 && x >= bx && y >= by && x + w <= bx + bw && y + h <= by + bh,
+        `${label}${isSingle ? '' : `[${idx}]`} 超出对比画面范围（${bx},${by} ${bw}x${bh}）`);
+      return [(x - bx) / bw, (y - by) / bh, w / bw, h / bh];
+    });
+  };
+  const edit = parseList(regions.edit, 'regions.edit');
+  const protect = parseList(regions.protect, 'regions.protect');
+  need(edit || protect, 'regions 至少提供 edit 或 protect 之一');
+  return { ...(edit ? { edit } : {}), ...(protect ? { protect } : {}) };
+}
+
 // Before/after & lookdev checks: compute quantitative diff and catch fixes that never reached the picture.
-async function comparePairFrames(a, b, samePath) {
+async function comparePairFrames(a, b, samePath, normRegions = null) {
   const warnings = [];
   if (!samePath && await sameBytes(a.file, b.file)) {
     warnings.push('两个文件完全相同；如果这是改前改后对比，改动没有生效，请确认已重新渲染');
   }
   const [x, y] = await Promise.all([a, b].map(m => extractRawRgb(m.file, m.at, { side: 160, crop: m.crop })));
-  const diff = x && y ? compareRgbFrames(x, y, 160) : null;
+  const diff = x && y ? compareRgbFrames(x, y, 160, normRegions || {}) : null;
+  if (diff) warnings.push(...regionDiffWarnings(diff));
   if (!samePath && !warnings.length && x && y && !x.some((v, i) => Math.abs(v - y[i]) > 12)) {
     warnings.push('这两帧看不出差别；如果这是改前改后对比，问题可能还在，或用 crop 放大出问题的区域再看');
   }
@@ -94,6 +122,7 @@ export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
   const valid = ['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
+  need(input.regions == null || mode === 'pair', 'regions 仅用于 pair 模式');
   if (mode === 'photo') return preparePhoto(input);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
@@ -302,6 +331,7 @@ export async function extractFrame(input = {}) {
     const timeB = input.times?.[1] ?? input.times?.[0] ?? Math.max(0, (compInfo.duration || 0) * 0.5);
     const w = Math.max(160, Math.min(1080, Number(input.width) || 480));
     const [cropA, cropB] = pairCrops(input.crop, info.video, compInfo.video);
+    const normRegions = parsePairRegions(input.regions, input.crop, info.video);
     const tmp = tempOutputSibling(out, path.extname(out) || '.jpg');
     try {
       await runFfmpeg([
@@ -318,7 +348,8 @@ export async function extractFrame(input = {}) {
       const { diff, warnings } = await comparePairFrames(
         { file: src, at: Number(timeA), crop: cropA },
         { file: compareSrc, at: Number(timeB), crop: cropB },
-        src === compareSrc
+        src === compareSrc,
+        normRegions
       );
       return { mode: 'pair', out, times: [timeA, timeB], ...(diff ? { diff } : {}), ...(warnings.length ? { warnings } : {}) };
     } catch (err) {
