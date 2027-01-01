@@ -228,6 +228,28 @@
     "expect": ["ob-nano-remake"]
   },
   {
+    "id": "dance-pos-1",
+    "skill": "ob-nano-dance",
+    "kind": "should_trigger",
+    "prompt": "这是一段街舞视频 dance.mp4，让我设计的虚拟玩偶角色跳一模一样的舞，配原来的音乐。",
+    "expect": ["ob-nano-dance"]
+  },
+  {
+    "id": "dance-neg-1",
+    "skill": "ob-nano-dance",
+    "kind": "should_not_trigger",
+    "prompt": "只有一首歌 song.wav，没有参考舞蹈，帮我按节拍编一套新舞步并排成唱跳 MV 的分镜。",
+    "notExpect": ["ob-nano-dance"],
+    "prefer": ["ob-nano-music-video"]
+  },
+  {
+    "id": "dance-edge-1",
+    "skill": "ob-nano-dance",
+    "kind": "edge_case",
+    "prompt": "动作迁移模型一次最多 10 秒，我已经生成了同一段舞的前后两段，中间有 1 秒重叠，帮我找接缝拼起来并和原舞对照。",
+    "expect": ["ob-nano-dance"]
+  },
+  {
     "id": "mv-pos-1",
     "skill": "ob-nano-music-video",
     "kind": "should_trigger",

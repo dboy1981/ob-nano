@@ -35,6 +35,11 @@
     "description": "Break down a reference video and remake it: keep its structure with new content, or adapt the idea to a new topic. Optionally reads a rea-video VIDEO.md breakdown. Not for editing the user's own raw footage without a reference video, or simple trim/subtitle fixes."
   },
   {
+    "dir": "ob-nano-dance",
+    "name": "ob-nano-dance",
+    "description": "Make a virtual character perform the dance in a reference video (舞蹈复刻、动作迁移、让角色跳这段舞): check the dance, prepare the character picture and overlapping motion clips, run a short paid test, join the takes on the original music and compare. Not for planning a new MV from a song (use ob-nano-music-video), or remaking a video's shots and story with new content (use ob-nano-remake)."
+  },
+  {
     "dir": "ob-nano-short-drama",
     "name": "ob-nano-short-drama",
     "description": "Industrial AI short-drama production workflow: 4-panel asset locking, fresh-context subagent/session handoff, tail-frame chaining, wave concurrency, L1 triage, and one-pass render. Not for standalone audio, subtitle, or trim edits on existing footage, talking-head explainers, or music videos."
