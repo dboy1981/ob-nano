@@ -209,6 +209,16 @@ node bin/ob-nano.js skills read ob-nano
 
 OB-Nano 不生成画面，也不从链接下载视频：镜头由 Agent 平台的视频工具生成或自己拍摄，且 Agent 需要能看图。如果已有 [rea-video](https://github.com/JuneYaooo/rea-video) 的拆解结果，Skill 可以读取其中的 `VIDEO.md`，没有也能用。画面、音乐、肖像和品牌只使用你有权使用的。
 
+## 把常做的视频存成模板
+
+同一类视频做过两条以上，Agent 可以把固定做法、每次要换的内容、步骤和检查项总结成模板，下次直接沿用。也可以主动说“把这类视频做成模板”。
+
+- **每次都会告知**：用到模板时，Agent 会先说明用了哪个模板、它决定了什么。
+- **由你决定**：可以说“这次不用模板”“这次字幕调高一点”“修改模板”“先停用”“删除模板”或“有哪些模板”。删除模板不会删除已完成的视频。
+- **只存在本地**：模板是用户 Wiki（`~/.ob-nano/wiki/skills/template-*.md`）里的普通 Markdown，各 Agent 平台共用，不会随安装包发布。
+
+具体规则见 `ob-nano-templates` Skill（`ob-nano://skills/ob-nano-templates`）。
+
 ## 快速开始
 
 在存放素材的那台电脑上选择客户端。无论哪种方式，这台电脑都需要装好 **FFmpeg / ffprobe**。

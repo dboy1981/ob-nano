@@ -209,6 +209,16 @@ Give your agent a local video file and say "remake this with my product". The `o
 
 OB-Nano does not generate footage or download videos from links: your agent platform's video tools or your own camera supply the shots, and the agent needs to be able to view images. If you already have a [rea-video](https://github.com/JuneYaooo/rea-video) breakdown, the skill can read its `VIDEO.md`; it is optional. Only reuse footage, music, faces and brands you have the rights to.
 
+## Save the videos you make often as templates
+
+Once you have finished two or more videos of the same kind, your agent can turn what stays the same, what changes each time, the steps and the checks into a template for the next one. You can also just say "make a template from these videos".
+
+- **You are always told**: when a template is used, the agent says which one and what it decides.
+- **You stay in control**: say "skip the template this time", "raise the subtitles for this one", "change the template", "pause it", "delete the template" or "list my templates". Deleting a template never deletes finished videos.
+- **Local only**: templates are plain Markdown in your user wiki (`~/.ob-nano/wiki/skills/template-*.md`), shared by all your agent platforms and never included in a release package.
+
+See the `ob-nano-templates` skill (`ob-nano://skills/ob-nano-templates`) for the full rules.
+
 ## Get started
 
 Choose a client on the computer where you keep your footage. Every option needs **FFmpeg / ffprobe** installed on that computer.

@@ -292,5 +292,27 @@
     "kind": "edge_case",
     "prompt": "已经有一份现有 deck.pptx，想按 60-30-10 配色重排并生成单张整套缩略图联系表检查文字是否溢出。",
     "expect": ["ob-nano-ppt"]
+  },
+  {
+    "id": "templates-pos-1",
+    "skill": "ob-nano-templates",
+    "kind": "should_trigger",
+    "prompt": "我最近老做产品开箱短视频，把这套做法总结成模板，下次直接套用。",
+    "expect": ["ob-nano-templates"]
+  },
+  {
+    "id": "templates-neg-1",
+    "skill": "ob-nano-templates",
+    "kind": "should_not_trigger",
+    "prompt": "网上这条爆款视频 ref.mp4 的节奏很好，照着它的结构给我的新品翻拍一条。",
+    "notExpect": ["ob-nano-templates"],
+    "prefer": ["ob-nano-remake"]
+  },
+  {
+    "id": "templates-edge-1",
+    "skill": "ob-nano-templates",
+    "kind": "edge_case",
+    "prompt": "这次先别用开箱模板，另外把那个模板里的字幕位置永久调高一点。",
+    "expect": ["ob-nano-templates"]
   }
 ]

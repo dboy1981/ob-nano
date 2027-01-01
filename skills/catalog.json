@@ -55,6 +55,11 @@
     "description": "Full timeline.json reference for ob_render: output, clips, transitions, fit, push-in/pan motion, speed ramps, colour grade and LUTs, text layers, audio-only editing and mixing, subtitles, sound effects, and edit ops. Not for writing scripts, designing image/video generation prompts, or installing OB-Nano."
   },
   {
+    "dir": "ob-nano-templates",
+    "name": "ob-nano-templates",
+    "description": "Turn the kinds of video a user makes again and again into reusable templates, and manage them — announce the template in use, skip it for one job, change, pause or delete it (视频模板、做成模板、沿用上次做法、这次不用模板、修改模板、删除模板). Not for remaking someone else's reference video (use ob-nano-remake), one-off style preferences (use ob-nano-wiki), or PPT themes (use ob-nano-ppt)."
+  },
+  {
     "dir": "ob-nano-wiki",
     "name": "ob-nano-wiki",
     "description": "Lightweight local grep + LLM wiki memory: recording and retrieving user preferences, non-sensitive configs, production logs, and skills. Not for storing API keys/secrets or editing video/audio timelines."
