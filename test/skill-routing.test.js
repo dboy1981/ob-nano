@@ -45,7 +45,7 @@ function connectMcp(t) {
   });
 }
 
-test('标准 MCP stdio：全部 13 个公开 Skill 暴露反触发边界，prompt-craft 含 AI 友好型剧情调度与判停规则', async t => {
+test('标准 MCP stdio：全部 14 个公开 Skill 暴露反触发边界，prompt-craft 含 AI 友好型剧情调度与判停规则', async t => {
   const request = connectMcp(t);
   await request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } });
 
@@ -71,10 +71,10 @@ test('标准 MCP stdio：全部 13 个公开 Skill 暴露反触发边界，promp
 test('Skill 路由正负样本集：覆盖全部公开 Skill，离线校验、盲测导出与判分准确', t => {
   const report = validateSkillRoutingSuite(ROOT);
   assert.equal(report.ok, true, report.errors.join('\n'));
-  assert.equal(report.skillCount, 13);
-  assert.ok(report.byKind.should_trigger >= 13);
-  assert.ok(report.byKind.should_not_trigger >= 13);
-  assert.ok(report.byKind.edge_case >= 13);
+  assert.equal(report.skillCount, 14);
+  assert.ok(report.byKind.should_trigger >= 14);
+  assert.ok(report.byKind.should_not_trigger >= 14);
+  assert.ok(report.byKind.edge_case >= 14);
 
   const cases = loadRoutingCases(ROOT);
   const blind = exportBlindPrompts(cases);

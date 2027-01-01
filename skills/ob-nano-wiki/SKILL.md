@@ -16,7 +16,7 @@ On `index` / `search` / `read` with `scope="all"`, priority is **`project` > `us
 - `preferences`: User style & workflow defaults (aspect ratio, default model, subtitle/BGM rules). **Defaults only — always visible, editable, and forgettable.**
 - `config`: Non-sensitive environment mappings (tool paths, resolution presets). **Never store API keys, tokens, or passwords** (automatically blocked by `SECRET_BLOCKED`).
 - `productions`: Episode production logs, render settings, model hit-rates, and lessons learned.
-- `skills`: Reusable custom prompt patterns, genre recipes, or domain craft notes.
+- `skills`: Reusable custom prompt patterns, genre recipes, or domain craft notes. Video templates live here as `template-<name>` pages tagged `template`; manage them with `ob-nano-templates`.
 - `entities`: Cross-episode character bibles, locations, and voice references linked via `[[category/slug]]`.
 
 ## Best Practices
