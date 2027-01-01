@@ -163,6 +163,47 @@ test('MCP + CLI 实物照片配准、内孔、翻面侧壁、光照与原片保�
   });
 });
 
+test('MCP alignBack 对位后翻面，背面左右与实拍一致', async (t) => {
+  const { file, rpc } = project(t);
+  const W = 120;
+  // 不对称轮廓：正面缺右上角，从背后看缺左上角；背面左红右蓝。
+  const plate = async (name, notchLeft, color) => {
+    const data = Buffer.alloc(W * W * 4);
+    for (let y = 10; y < 110; y++)
+      for (let x = 10; x < 110; x++) {
+        if (y < 45 && (notchLeft ? x < 45 : x >= 75)) continue;
+        data.set([...color(x), 255], 4 * (y * W + x));
+      }
+    await runFfmpeg(
+      ['-y', '-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${W}x${W}`, '-i', 'pipe:0', '-frames:v', '1', file(name)],
+      { input: data }
+    );
+  };
+  await plate('正 面.png', false, () => [60, 200, 60]);
+  await plate('背 面.png', true, (x) => (x < 60 ? [220, 30, 30] : [30, 30, 220]));
+  const res = rpc('ob_frame', { mode: 'photo', src: '背 面.png', out: 'back.png', photo: { alignBack: '正 面.png' } });
+  assert.ok(res.backAlign.iou > 0.95, `轮廓应重合，实际 ${res.backAlign.iou}`);
+  const back = await readPlate(file('back.png'));
+  const at = (x, y) => back.data.subarray(4 * (y * W + x), 4 * (y * W + x) + 4);
+  assert.ok(at(25, 80)[0] > 150 && at(95, 80)[2] > 150, '背面图保持左红右蓝');
+  assert.ok(at(25, 25)[3] < 20 && at(95, 25)[3] > 235, '背面图保持自己的缺角方向');
+
+  rpc('ob_synth', {
+    mode: 'product',
+    image: '正 面.png',
+    out: 'rear.png',
+    times: [0],
+    duration: 0.5,
+    aspect: '1:1',
+    resolution: '540p',
+    product: { back: 'back.png', thickness: 0.04, light: 'soft', keys: [{ at: 0, yaw: 180 }, { at: 0.5, yaw: 180 }] }
+  });
+  const rear = await readPlate(file('rear.png'));
+  const px = (x, y) => rear.data.subarray(4 * (Math.round(y * rear.height) * rear.width + Math.round(x * rear.width)));
+  const [l, r] = [px(0.35, 0.6), px(0.65, 0.6)];
+  assert.ok(l[0] > l[2] + 60 && r[2] > r[0] + 60, '翻到背面后仍是左红右蓝');
+});
+
 test('MCP 定点声效、左右声像、配乐叠层与错误检查', async (t) => {
   const { rpc, file } = project(t);
   const sound = {
