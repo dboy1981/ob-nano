@@ -659,7 +659,8 @@ function resizeAlphaMask(photo, tw, th) {
   return mask;
 }
 
-// Mirror and align a back-face plate onto the exact canvas and silhouette of `front` for 3D flips.
+// Align a back-face plate onto the exact canvas and mirrored silhouette of `front` for 3D flips.
+// The result keeps the orientation of the back photo (mirror: false skips both mirror steps).
 export function alignBackPhoto(front, back, { mirror = true, maxAngle = 5, maxShift = 24 } = {}) {
   const fb = subjectBounds(front);
   const bb = subjectBounds(back);
@@ -747,8 +748,10 @@ export function alignBackPhoto(front, back, { mirror = true, maxAngle = 5, maxSh
       }
     }
   }
+  // Alignment runs in the front's mirrored frame; productRenderer expects the back as photographed.
+  const plate = mirror ? mirrorHorizontal({ data: out, width: fw, height: fh }) : { data: out };
   return {
-    data: out,
+    data: plate.data,
     width: fw,
     height: fh,
     iou: Number(bestIou.toFixed(3)),

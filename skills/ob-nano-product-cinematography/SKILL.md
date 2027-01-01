@@ -27,7 +27,7 @@ description: Photograph and film real objects with OB-Nano. Prepare transparent 
 {"mode":"photo","src":"front.png","photo":{"key":"auto","merge":["front-near.png"],"blend":"focus","trim":true,"targetWidth":1080},"out":"front-cut.png"}
 ```
 
-key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather 默认 12；带角落水印或单侧软阴影的常见实拍图加 `isolateSubject:true`，自动避开角落水印采样、抑制平滑投影并仅保留中心最大连通主体（保留内部穿孔与拱裆）。省略 key 保留原透明度。复杂背景可传同尺寸灰度 `mask`，或直接传矢量轮廓 `polygon:[[x,y],...]`、镂空 `holes`（椭圆 `[x0,y0,x1,y1]` / `{cx,cy,rx,ry}` 或多边形）与 `maskFeather`（0–12 像素），可与 key 叠加。斜拍长条形实物（如刀币、器物）可传 `upright:true` 自动沿主轴摆正竖直，传 `depthOut:"depth.png"` 一并生成浮雕深度图，背面图传 `alignBack:"front.png"`（或 `{ref:"front.png",mirror:true}`）自动水平镜像并配准到与正面严格等大的画布。需要把斜拍侧面展平做环绕贴图时，传 `quad:[[tl],[tr],[br],[bl]]`、`quadSize:[w,h]`、`tileMirror`（1–8 无缝镜像拼接）与 `rotate90:true`。检查镂空、边缘和近背景色的包浆。gains 为 RGB 三通道乘数（各 0.25–4）。merge 最多另加四张，只校正约 ±24 像素的整像素平移，检查 offsets。blend 可选 focus、exposure 或 mean。正反面各自裁切后尺寸不一致时，改用 `alignBack` 或对齐好的等大透明画布并关闭 trim。
+key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather 默认 12；带角落水印或单侧软阴影的常见实拍图加 `isolateSubject:true`，自动避开角落水印采样、抑制平滑投影并仅保留中心最大连通主体（保留内部穿孔与拱裆）。省略 key 保留原透明度。复杂背景可传同尺寸灰度 `mask`，或直接传矢量轮廓 `polygon:[[x,y],...]`、镂空 `holes`（椭圆 `[x0,y0,x1,y1]` / `{cx,cy,rx,ry}` 或多边形）与 `maskFeather`（0–12 像素），可与 key 叠加。斜拍长条形实物（如刀币、器物）可传 `upright:true` 自动沿主轴摆正竖直，传 `depthOut:"depth.png"` 一并生成浮雕深度图，背面图传 `alignBack:"front.png"`（或 `{ref:"front.png",mirror:true}`）自动按镜像轮廓配准到与正面严格等大的画布，输出保持背面实拍的左右方向，可直接用作 `product.back`。需要把斜拍侧面展平做环绕贴图时，传 `quad:[[tl],[tr],[br],[bl]]`、`quadSize:[w,h]`、`tileMirror`（1–8 无缝镜像拼接）与 `rotate90:true`。检查镂空、边缘和近背景色的包浆。gains 为 RGB 三通道乘数（各 0.25–4）。merge 最多另加四张，只校正约 ±24 像素的整像素平移，检查 offsets。blend 可选 focus、exposure 或 mean。正反面各自裁切后尺寸不一致时，改用 `alignBack` 或对齐好的等大透明画布并关闭 trim。
 
 ## 运镜与光线
 
@@ -44,7 +44,7 @@ key 取四角背景中值，或指定 #RRGGBB，tolerance 默认 30、feather �
 - preset 选 reveal、orbit、dolly、macro、crane、rack_focus、parallax、turntable。自定义 keys 与 preset 二选一。2–64 帧，at 为秒，从 0 严格递增，末帧后保持姿态。到达该帧的 ease 可选 smooth、linear、in、out，其他省略属性继承前帧。
 - x/y 是画面中心对准的正面归一化位置，默认 0.5。zoom 为 0.1–8，distance 为 1.5–16，yaw/roll 为 ±720°，pitch 为 ±75°。focus 选横向焦点 0–1，aperture 设离焦强度 0–1，默认 0。斜拍时才有明显纵深。sweep 为扫光位置偏移 ±2，light 在关键帧内为增亮量 0–2。
 - product.light 选 soft、raking、sweep、rim。color 为 #RRGGBB。background 可传独立背景图（随相机产生视差），或直接用内置暗调预设 `museum_dark` / `obsidian` / `warm_slate`。beam、reflection、vignette（四角暗角）、topScrim（顶部标题区柔羽化暗底，特写镜头推荐 0.4–0.7）、bottomScrim（底部字幕区暗底渐变，竖屏推荐 0.4–0.7）均取 0–1，particles 取 0–500。写实镜头慎用光效，避免掩盖实物颜色。
-- 翻面必须给等大背面 back，轮廓与孔位应镜像对齐。thickness 为照片长边比例（0–0.5）。可提供 edge 展开贴图，否则侧壁沿正面边缘估算。可给正面同尺寸 depth 灰度高度图（白凸起），relief 为高度比例 0–0.2。这些是照片投影与近似几何，无法还原遮挡区域或测定实际厚度。缺素材就缩小旋转角度。普通照片需先抠出主体，否则整个矩形会转动。
+- 翻面必须给等大背面 back，轮廓与孔位应与正面镜像对齐，画面保持从背后实拍的左右方向（不要预先翻转）。thickness 为照片长边比例（0–0.5）。可提供 edge 展开贴图，否则侧壁沿正面边缘估算。可给正面同尺寸 depth 灰度高度图（白凸起），relief 为高度比例 0–0.2。这些是照片投影与近似几何，无法还原遮挡区域或测定实际厚度。缺素材就缩小旋转角度。普通照片需先抠出主体，否则整个矩形会转动。
 - 返回值包含 `subjectBox`（`{x,y,w,h,top,bottom,left,right}` 归一化包络），排字时直接据此避开主体（例如 `top:0.17` 时把标题落在 `y:0.08–0.14` 留白区；满屏特写 `top:0` 时给字卡加 `bg:"rgba(8,12,11,0.72)"`），避免反复重渲试错。
 - 分镜中可设 image 和 product，无人物的自动分档会给本地合成参数。按需传 audio。时长 0.5–30 秒，12–60 fps。控制峰值放大，给观众留出读字的静止时间。
 
