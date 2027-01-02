@@ -194,6 +194,7 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   }
   await call('ob_synth', { mode: 'animatic', slides: [{ image: file('tail.png'), duration: 0.5 }], out: file('animatic.mp4') });
   await call('ob_frame', { mode: 'beats', src: file('score.wav') });
+  await call('ob_frame', { mode: 'beats', src: file('score.wav'), out: file('hits.json') });
   await call('ob_frame', { mode: 'music_video', src: file('score.wav'), out: file('mv.json') });
 
   const timelinePath = writeJson('timeline.json', {

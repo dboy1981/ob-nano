@@ -23,6 +23,8 @@ function onsetEnvelopes(samples) {
   const flux = new Float64Array(frames);
   const low = new Float64Array(frames);
   const rms = new Float64Array(frames);
+  const lowPower = new Float64Array(frames);
+  const power = new Float64Array(frames);
   let prev = new Float64Array(bins);
   const re = new Float64Array(WIN);
   const im = new Float64Array(WIN);
@@ -40,7 +42,10 @@ function onsetEnvelopes(samples) {
     let sum = 0;
     let lowSum = 0;
     for (let b = 1; b < bins; b++) {
-      mag[b] = Math.log1p(100 * Math.hypot(re[b], im[b]));
+      const p = re[b] * re[b] + im[b] * im[b];
+      power[f] += p;
+      if (b <= lowBins) lowPower[f] += p;
+      mag[b] = Math.log1p(100 * Math.sqrt(p));
       const d = mag[b] - prev[b];
       if (d > 0) { sum += d; if (b <= lowBins) lowSum += d; }
     }
@@ -48,7 +53,7 @@ function onsetEnvelopes(samples) {
     low[f] = lowSum;
     prev = mag;
   }
-  return { flux: normalize(flux), low: normalize(low), rms };
+  return { flux: normalize(flux), low: normalize(low), rms, rise: flux.map(v => v / bins), lowRise: low.map(v => v / lowBins), power, lowPower };
 }
 
 // Remove the slowly varying part, keep the rises, scale to unit deviation.
@@ -152,27 +157,91 @@ function refineBeats(frames, flux, samples, period) {
   });
   while (snapped.length > 2 && flux[snapped[0]] < 0.5) snapped.shift();
   while (snapped.length > 2 && flux[snapped.at(-1)] < 0.5) snapped.pop();
+  return snapped.map(f => ({ f, t: attackTime(f, samples) }));
+}
+
+// Seconds at which the attack heard in analysis frame `f` starts. `hit` ({low}) is for hits that may be
+// quieter than the music around them: it measures the rise from the background level, and follows treble
+// hits in the differentiated signal, where held notes are weak.
+function attackTime(f, samples, hit = null) {
   const BLOCK = 64;
-  return snapped.map(f => {
-    const center = f * HOP + WIN / 2;
-    const a = Math.max(0, Math.floor((center - 0.06 * SR) / BLOCK));
-    const b = Math.min(Math.floor(samples.length / BLOCK) - 1, Math.ceil((center + 0.04 * SR) / BLOCK));
-    const e = [];
-    for (let k = a; k <= b; k++) {
-      let s = 0;
-      for (let i = k * BLOCK; i < (k + 1) * BLOCK; i++) s += samples[i] * samples[i];
-      e.push(s);
+  const center = f * HOP + WIN / 2;
+  const a = Math.max(0, Math.floor((center - 0.06 * SR) / BLOCK));
+  const b = Math.min(Math.floor(samples.length / BLOCK) - 1, Math.ceil((center + 0.04 * SR) / BLOCK));
+  const e = [];
+  for (let k = a; k <= b; k++) {
+    let s = 0;
+    for (let i = k * BLOCK; i < (k + 1) * BLOCK; i++) {
+      const v = hit && !hit.low ? samples[i] - (samples[i - 1] ?? 0) : samples[i];
+      s += v * v;
     }
-    if (!e.length) return { f, t: center / SR };
-    // Largest rise, then walk back to where the attack starts.
-    let m = 1;
-    for (let k = 1; k < e.length; k++) if (e[k] - e[k - 1] > e[m] - e[m - 1]) m = k;
-    let peak = m;
-    while (peak + 1 < e.length && e[peak + 1] > e[peak]) peak++;
-    let start = m;
-    while (start > 0 && e[start - 1] > 0.05 * e[peak]) start--;
-    return { f, t: ((a + start) * BLOCK) / SR };
-  });
+    e.push(s);
+  }
+  if (e.length < 2) return center / SR;
+  // Largest rise, then walk back to where the attack starts.
+  let m = 1;
+  for (let k = 1; k < e.length; k++) if (e[k] - e[k - 1] > e[m] - e[m - 1]) m = k;
+  let peak = m;
+  while (peak + 1 < e.length && e[peak + 1] > e[peak]) peak++;
+  let level = 0.05 * e[peak];
+  if (hit) {
+    const quiet = e.slice(0, Math.max(1, Math.ceil(m * 0.6))).sort((x, y) => x - y);
+    const floor = quiet[quiet.length >> 1];
+    level = floor + 0.1 * (e[peak] - floor);
+  }
+  let start = m;
+  while (start > 0 && e[start - 1] > level) start--;
+  return ((a + start) * BLOCK) / SR;
+}
+
+// Every drum hit or other sharp attack, on the beat or not: {t, strength 0-1 (loudest = 1), low}.
+// `low` means most of the added energy is below 160 Hz (kick, tom, bass drop).
+function findHits({ flux, low, rise, lowRise, power, lowPower }, samples) {
+  const R = 4; // about 46 ms: one window, so one attack gives one peak
+  const n = flux.length;
+  // Steady noise and held notes also have small local peaks: ask for a clear rise over the band.
+  const isPeak = (x, f) => {
+    for (let k = Math.max(0, f - R); k <= Math.min(n - 1, f + R); k++) if (x[k] > x[f] || (k < f && x[k] === x[f])) return false;
+    return true;
+  };
+  const around = (x, f) => {
+    const part = x.subarray(Math.max(0, f - Math.round(FPS / 2)), f + Math.round(FPS / 2));
+    return part.reduce((s, v) => s + v, 0) / part.length;
+  };
+  const found = [];
+  for (let f = 0; f < n; f++) {
+    // A kick under hiss or cymbals barely moves the full spectrum, so the low band is searched as well.
+    const wide = flux[f] >= 0.8 && rise[f] >= 0.08 && isPeak(flux, f);
+    const deep = low[f] >= 1 && lowRise[f] >= 0.3 && isPeak(low, f);
+    if (!wide && !deep) continue;
+    // Energy just before the attack against the peak just after it.
+    const gainOf = x => {
+      let before = x[f];
+      let after = x[f];
+      for (let k = Math.max(0, f - R); k < f; k++) before = Math.min(before, x[k]);
+      for (let k = f; k <= Math.min(n - 1, f + R); k++) after = Math.max(after, x[k]);
+      return { gain: after - before, before, after };
+    };
+    const all = gainOf(power);
+    const bass = gainOf(lowPower);
+    const isLow = bass.gain > 0.5 * all.gain;
+    const { gain, before } = wide ? all : bass;
+    if (gain <= 0.05 * before || gain <= 1e-4) continue;
+    // Rumble and noise wander in so narrow a band: only a hit that towers over the second around it counts.
+    if (!wide && (bass.gain <= 0.25 * all.gain || bass.after <= 4 * around(lowPower, f))) continue;
+    found.push({ t: attackTime(f, samples, { low: isLow }), gain: Math.sqrt(gain), low: isLow });
+  }
+  const max = found.reduce((m, h) => Math.max(m, h.gain), 0);
+  const hits = [];
+  for (const h of found.sort((x, y) => x.t - y.t)) {
+    const strength = round(h.gain / max, 2);
+    if (strength < 0.02) continue;
+    const hit = { t: round(h.t), strength, low: h.low };
+    const last = hits.at(-1);
+    if (last && hit.t - last.t < 0.05) { if (strength > last.strength) hits[hits.length - 1] = hit; }
+    else hits.push(hit);
+  }
+  return hits;
 }
 
 // Tempo from a least-squares line through the beat times (robust to a few misplaced beats).
@@ -226,7 +295,7 @@ function sections(downbeats, rms) {
 }
 
 export async function analyzeBeats(absPath) {
-  return cachedJson(path.dirname(absPath), 'analysis', { kind: 'beats', v: 3, file: fileFingerprint(absPath) }, async () => {
+  return cachedJson(path.dirname(absPath), 'analysis', { kind: 'beats', v: 4, file: fileFingerprint(absPath) }, async () => {
     const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', '-i', absPath, '-vn', '-t', String(MAX_SEC),
       '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { step: 'ob_frame_beats_audio', timeoutMs: 10 * 60_000 });
     const buf = Buffer.from(stdout);
@@ -234,7 +303,8 @@ export async function analyzeBeats(absPath) {
     for (let i = 0; i < samples.length; i++) samples[i] = buf.readFloatLE(i * 4);
     const duration = samples.length / SR;
     need(duration >= 4, '音乐太短（至少 4 秒）才能分析节拍');
-    const { flux, low, rms } = onsetEnvelopes(samples);
+    const env = onsetEnvelopes(samples);
+    const { flux, low, rms } = env;
     // Tempo from the full spectrum plus the kick/bass band, which carries the beat in most music.
     const tempoEnv = flux.map((v, i) => v + 1.5 * low[i]);
     let period = estimatePeriod(tempoEnv);
@@ -277,17 +347,38 @@ export async function analyzeBeats(absPath) {
       confidence,
       beats: times,
       downbeats: downFrames.map(t),
-      sections: secs
+      sections: secs,
+      hits: findHits(env, samples)
     };
   });
 }
 
 // ob_frame mode "beats": compact summary; the full grid stays in the cache for the beats edit op.
+// With `out` (.json) every beat, bar and drum hit goes to the file and the reply is a receipt.
 export async function beatsReport(input) {
   const src = resolveSafePath(input.src, { mustExist: true });
+  const out = input.out ? resolveSafePath(input.out) : null;
+  if (out) {
+    need(path.extname(out).toLowerCase() === '.json', 'beats 的 out 须为 .json 文件');
+    assertDistinctOutput(out, [src]);
+  }
   const info = await probeMedia(src);
   need(info.audio, 'beats 模式需要带音轨的音乐或视频');
   const a = await analyzeBeats(src);
+  if (out) {
+    const { duration, bpm, altBpm, confidence, beats, downbeats, sections: parts, hits } = a;
+    atomicWriteFile(out, JSON.stringify({
+      src: path.relative(path.dirname(out), src), duration, bpm, altBpm, confidence, beats, downbeats, sections: parts, hits
+    }, null, 1) + '\n');
+    const warnings = [];
+    if (!hits.length) warnings.push('没有找到清晰的鼓点，请试听音乐，或改用 downbeats');
+    else if (confidence < 0.5) warnings.push('节拍置信度低，beats 和 downbeats 仅供参考；hits 是实际听到的起音，请试听核对');
+    if (info.duration > duration + 0.25) warnings.push(`只分析了前 ${MAX_SEC} 秒`);
+    return {
+      ok: true, mode: 'beats', src, out, duration, bpm, altBpm, confidence,
+      beatCount: beats.length, barCount: downbeats.length, hitCount: hits.length, lowHitCount: hits.filter(h => h.low).length, warnings
+    };
+  }
   return {
     ok: true,
     mode: 'beats',

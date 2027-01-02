@@ -202,7 +202,7 @@ export const TOOLS = Object.freeze([
         mode: oneOf(['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'join', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
         photo: obj('key,isolateSubject,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth'),
         src: str('Source (cast_sheet: shots.json; sync: reference recording)'),
-        out: str('Output file. Several images get _01, _02...'),
+        out: str('Output file. Several images get _01, _02... beats: optional .json with all beats and every drum hit (t, strength, low)'),
         outPaths: list('One path per time or panel, instead of out', 'string'),
         times: list('Seconds. times: frames; similar: src frame; pair: [src, compareSrc]; join: [compareSrc start in src]', 'number'),
         crop: list('tail/times/pair: [x,y,w,h] src px', 'number'),
@@ -233,6 +233,7 @@ export const TOOLS = Object.freeze([
       bpm: num('beats: tempo; altBpm is the half or double reading'),
       confidence: num('beats: below 0.5 is unreliable'),
       downbeats: any('beats: bar starts in seconds'),
+      hitCount: int('beats with out: drum hits saved'),
       sheetPath: str('Contact sheet written'),
       reportPath
     }),

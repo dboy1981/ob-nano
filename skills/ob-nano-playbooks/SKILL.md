@@ -1,6 +1,6 @@
 ---
 name: ob-nano-playbooks
-description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, translated subtitles (字幕翻译、本地化), raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, and picture-synced sound effects (按画面配音效). Use when a user asks for a finished video of one of these kinds. Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama).
+description: End-to-end OB-Nano recipes for common editing jobs — talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo with titles, TTS voiceover and dubbing, translated subtitles (字幕翻译、本地化), raw-footage triage, 3D clay previs (白模预演) for fights, chases and camera moves, picture-synced sound effects (按画面配音效), and lights coming on block by block with the drums (按鼓点点亮、点亮城市). Use when a user asks for a finished video of one of these kinds. Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama).
 ---
 
 # OB-Nano Playbooks
@@ -40,7 +40,7 @@ Each recipe is a short sequence of OB-Nano calls. Field details live in `ob-nano
 5. Accent the drops: on the hit, use a short `ramp` slow-down or a fast transition (`zoomin`, `smoothleft`, `slideup`) of ≤ 0.2 s; overlapping transitions shorten the clip before them, so run `beats` again after adding them. Add `sfx` `impact`/`whoosh` from `ob_synth` at the cut times.
 6. Run `preview`. If a cut still feels late, `slip` that clip instead of moving the cut.
 
-Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting on every beat for more than 4 bars tires the eye.
+Keep cuts on bars for emotional pieces and on beats for energetic ones. Cutting on every beat for more than 4 bars tires the eye. To place effects or titles on single drum hits rather than the beat grid, add `out:"music/hits.json"` to step 1 (see recipe 13).
 
 ## 3. Multi-camera interview (多机位访谈)
 
@@ -230,3 +230,63 @@ Spot sound effects to exact picture moments — cuts, title entries, and on-scre
 **4. Write, verify and preview**
 - Apply the list with `ob_render({timelinePath, ops:[{op:"settings", sfx:[...]}], expect:rev})`. Top-level `sfx` also exports to Jianying / FCPXML NLE tracks (`output.exportNle`) if the user wants frame-level tweaking there.
 - Run `dryRun:true`, then render a `preview:true` pass and check at full speed for late hits, masked dialogue, or doubled original sound.
+
+## 13. Light up on the drums (按鼓点逐块点亮)
+
+One locked picture goes from dark to lit, block by block, each block on a drum hit: a skyline, a shop front, product parts, an old photo gaining colour. The camera never moves; the music does the cutting.
+
+1. **Hits first.** `ob_frame({mode:"beats", src:"music/track.mp3", out:"music/hits.json"})`. The file holds all `beats`, `downbeats`, `sections` and `hits: [{t, strength, low}]`: `strength` 0–1 (loudest = 1), `low:true` for kicks and bass drops. `hits` are attacks really heard, on the beat or not, so they stay usable when `confidence` is low. Plucked notes count as hits too: listen before trusting quiet ones.
+2. **Three plates, one camera.** Approve the fully lit plate first, at the film's aspect and size. Then *edit that same picture* (never generate afresh) into half lit (street lamps and a few windows) and dark (all lights off, blue dusk, every edge still readable):
+
+   > 保持同一张照片的机位、构图、建筑轮廓和每扇窗的位置完全不变，只关闭所有灯光，变成入夜前的蓝调暗景。不移动、不增删任何物体。
+
+   Compare dark and half against full with `ob_frame({mode:"pair", src:"plates/full.png", compareSrc:"plates/dark.png", crop:[x,y,w,h], out})` on two far-apart corners. If rooflines or windows shifted, redo the edit: a shift shows as a double edge when the light comes on.
+3. **Moving base.** Generate the video from the dark plate as first frame with a fixed camera (`固定镜头`): only water, steam, traffic and clouds move, and no light turns on. Check the last frame against the dark plate with `pair`. Drift of more than a few pixels means another take, or a still base.
+4. **Cue table.** Take 6–20 hits, not all of them. Small blocks go on light hits, landmarks on the strongest `low` hits of the track, and the whole picture on the biggest drop or a `downbeats` entry where a louder section starts. Leave at least 0.15 s between cues and a dark second before the finale. Film seconds are `at = t - bgm.from`.
+5. **Light layer.** Save this page as `fx/lights.html` next to copies of `half.png` and `full.png`. Region points are fractions of the picture, clockwise. Draw them on buildings; give a reflection its own region on the same cue, and keep moving water and traffic outside, because a lit region shows the still plate.
+
+```html
+<!doctype html><meta charset="utf-8">
+<style>html,body{margin:0;overflow:hidden;background:transparent}svg{display:block}</style>
+<svg id="stage"></svg>
+<script>
+const { regions, cues, feather = 6, rise = 0.08 } = window.__obParams;
+const W = innerWidth, H = innerHeight, stage = document.getElementById('stage');
+stage.setAttribute('width', W); stage.setAttribute('height', H);
+stage.innerHTML = `<filter id="soft"><feGaussianBlur stdDeviation="${feather}"/></filter>` +
+  Object.entries(regions).map(([, points], i) => `<mask id="m${i}" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">
+    <polygon fill="#fff" filter="url(#soft)" points="${points.map(([x, y]) => x * W + ',' + y * H).join(' ')}"/></mask>`).join('') +
+  cues.map(c => `<g mask="url(#m${Object.keys(regions).indexOf(c.region)})"><image href="${c.plate || 'full'}.png"
+    width="${W}" height="${H}" preserveAspectRatio="none" opacity="0"/></g>`).join('');
+const lights = [...stage.querySelectorAll('image')];
+window.__obSeek = t => cues.forEach((c, i) => {
+  const age = t - c.at;
+  lights[i].setAttribute('opacity', Math.max(0, Math.min(1, (age + 1e-6) / rise)));
+  lights[i].style.filter = age > 0 && age < 1 ? `brightness(${1 + 0.6 * (c.strength ?? 0.5) * Math.exp(-8 * age)})` : 'none';
+});
+</script>
+```
+
+   Cues are drawn in order, so list a region's `half` cue before its `full` one. Check stills first with `times` and a `.png` `out`, then render the layer at the film's `fps`, `aspect` and `resolution`:
+
+```json
+{
+  "mode": "html", "htmlPath": "fx/lights.html", "transparent": true, "animate": true,
+  "duration": 12, "fps": 30, "aspect": "9:16", "resolution": "1080p",
+  "params": {
+    "regions": { "tower": [[0.40,0.20],[0.55,0.20],[0.55,0.70],[0.40,0.70]], "all": [[0,0],[1,0],[1,1],[0,1]] },
+    "cues": [
+      { "at": 1.20, "region": "tower", "plate": "half", "strength": 0.4 },
+      { "at": 2.07, "region": "tower", "strength": 0.9 },
+      { "at": 8.00, "region": "all", "strength": 1 }
+    ]
+  },
+  "out": "fx/lights.mov"
+}
+```
+
+   One page covers up to 30 s. For a longer film render one layer per part and subtract the part's start from `at`; repeat the blocks already lit with `at: -1`.
+6. **Assemble.** Put the base clip in `clips`, the layer in the top-level `overlays` (`{"src":"fx/lights.mov","start":0,"widthRatio":1,"x":"0","y":"0"}`), and the music in `audio.bgm` with `ducking:false` and the same `from` as in step 4.
+7. **Check.** In a `preview`, pull frames with `ob_frame({mode:"times"})` 0.05 s before and 0.1 s after three cues: dark, then lit, with no double edges. Then listen at full speed. If lights feel late, move every `at` one frame earlier rather than single cues.
+
+For a few blocks the polygons are enough. For many irregular buildings, cut a mask per block in any segmentation tool the user has (SAM 2.1, Photoshop) and replace the `<polygon>` with `<image href="mask-tower.png">` at full width and height, white on black.

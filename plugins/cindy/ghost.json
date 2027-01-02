@@ -418,7 +418,7 @@
           },
           "out": {
             "type": "string",
-            "description": "Output file. Several images get _01, _02..."
+            "description": "Output file. Several images get _01, _02... beats: optional .json with all beats and every drum hit (t, strength, low)"
           },
           "outPaths": {
             "type": "array",
