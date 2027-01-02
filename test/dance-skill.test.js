@@ -62,16 +62,14 @@ test('舞蹈复刻 Skill（标准 MCP stdio）：示例可直接运行，重叠�
   const core = (await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano' })).result.contents[0].text;
   assert.ok(core.includes(URI), 'the core skill points to the dance skill');
 
-  const [motion, pair, film] = [...text.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map(m => JSON.parse(m[1]));
+  const [motion, join, film] = [...text.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map(m => JSON.parse(m[1]));
   const at = name => path.join(dir, ...name.split('/'));
   const startB = motion.clips[0].trim[0];
   const total = motion.clips[0].trim[1];
 
   // Examples agree with each other: same dance moment in both takes, and trims that add up to the dance.
-  near(pair.times[0] - pair.times[1], startB, 1e-6, 'pair times');
-  assert.equal(film.clips[0].trim[1], pair.times[0]);
-  assert.equal(film.clips[1].trim[0], pair.times[1]);
-  assert.equal(film.clips[1].trim[1], film.clips[2].trim[0]);
+  assert.deepEqual(join.times, [startB]);
+  near(film.clips[0].trim[1] - film.clips[1].trim[0], startB, 1e-6, 'cut');
   near(film.clips.reduce((sum, c) => sum + c.trim[1] - c.trim[0], 0), total, 1e-6, 'film length');
 
   // A box whose position is a function of time stands in for the dancer. Brown noise never repeats, so sync is unambiguous.
@@ -97,10 +95,12 @@ test('舞蹈复刻 Skill（标准 MCP stdio）：示例可直接运行，重叠�
     fs.copyFileSync(at(`motion/${name}.mp4`), at(`takes/${name}.mp4`));
   }
 
-  const compare = times => rpc.call('ob_frame', { ...pair, times, src: at(pair.src), compareSrc: at(pair.compareSrc), out: at(pair.out) });
-  const same = (await compare(pair.times)).diff.similarity;
-  const other = (await compare([pair.times[0], pair.times[1] + 2])).diff.similarity;
-  assert.ok(same > 0.9 && same > other, `same moment ${same}, other moment ${other}`);
+  const seam = await rpc.call('ob_frame', { ...join, src: at(join.src), compareSrc: at(join.compareSrc), out: at(join.out) });
+  assert.equal(seam.reliable, true, JSON.stringify(seam));
+  const [{ cut, align }] = seam.joins;
+  near(cut[0] - cut[1], startB, 2e-3, 'same dance moment on both sides of the cut');
+  near(align.zoom, 1, 0.02, 'identical takes need no zoom');
+  assert.deepEqual(Object.keys(film.clips[1].align), Object.keys(align), 'the example shows the reply as it comes');
 
   const timelinePath = at('film.json');
   fs.writeFileSync(timelinePath, JSON.stringify(film));
@@ -109,7 +109,7 @@ test('舞蹈复刻 Skill（标准 MCP stdio）：示例可直接运行，重叠�
   near(done.duration, total, 0.1, 'film duration');
   const preview = at('out/dance.preview.mp4');
 
-  // After the seam and the eased zoom the picture is still at the original moment.
+  // After the seam and the eased alignment the picture is still at the original moment.
   const late = await rpc.call('ob_frame', { mode: 'pair', src: at('takes/b.mp4'), compareSrc: preview,
     times: [15 - startB, 15], out: at('qc/late.jpg') });
   assert.ok(late.diff.similarity > 0.9, `late ${late.diff.similarity}`);

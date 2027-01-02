@@ -3,7 +3,7 @@
 
 export const CLIP_FIELDS = Object.freeze([
   'id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue',
-  'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look'
+  'audio', 'overlays', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'align', 'look'
 ]);
 
 const CLIP_FIELD_SET = new Set(CLIP_FIELDS);

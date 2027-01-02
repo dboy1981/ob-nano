@@ -215,6 +215,7 @@ Give your agent a dance video and a character, and say "make this character do t
 
 - **You approve first**: the agent shows the character and states the number of paid submissions and the files to upload before anything is generated. It does not retry on its own.
 - **You need a motion-transfer model**: OB-Nano does not generate the performance. Your agent platform must offer a video model that takes one character picture and one motion video.
+- **Joining the takes**: `ob_frame` `join` finds the best cut in the overlap by the dancer's outline, and the `align` it returns lines up size, position and colour in `ob_render`, then eases back. It works for one person on a plain backdrop. Otherwise it says why and leaves the choice to you.
 - **Best input**: one dancer, whole body in frame, one continuous shot. Use choreography, music and likenesses only with the right to do so.
 
 ## Save the videos you make often as templates

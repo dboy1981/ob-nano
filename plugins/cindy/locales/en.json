@@ -15,7 +15,7 @@
       "description": "QC 1–24 files for decode, freezes, focus, sound, identity or lip-sync. Returns ok/review/auto_trim (ob_fix)/hard_fail. Retry pending=true. Never changes sources. Caches locally and replaces contactSheetOut."
     },
     "ob_frame": {
-      "description": "Extract frames, grids, audio or strips. Analyse seams, shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src."
+      "description": "Extract frames, grids, audio or strips. Analyse seams, overlaps (join), shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src."
     },
     "ob_fix": {
       "description": "Repair one MP4/audio file or splice parts (including short-clip speedPad pad/restore). For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact."

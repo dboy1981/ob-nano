@@ -8,7 +8,7 @@ const outputKeys = new Set(
   )
 );
 const clipKeys = new Set(
-  'src trim speed ramp id note reviewed locked audio dialogue transitionIn focus fit motion look overlays'.split(' ')
+  'src trim speed ramp id note reviewed locked audio dialogue transitionIn focus fit motion align look overlays'.split(' ')
 );
 const profiles = { compact: [24, '3500k'], standard: [19, '6M'], detail: [15, '14M'] };
 

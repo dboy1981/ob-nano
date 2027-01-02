@@ -193,26 +193,26 @@ export const TOOLS = Object.freeze([
   {
     name: 'ob_frame',
     title: 'Extract frames and analyse footage',
-    description: 'Extract frames, grids, audio or strips. Analyse seams, shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.',
+    description: 'Extract frames, grids, audio or strips. Analyse seams, overlaps (join), shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.',
     inputSchema: {
       type: 'object',
       properties: {
         projectDir, budgetPath,
         detail: oneOf(['full', 'compact'], 'compact limits the reply to maxBytes (default full)'), maxBytes,
-        mode: oneOf(['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
+        mode: oneOf(['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'join', 'cast_sheet', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video'], 'What to extract or analyse'),
         photo: obj('key,isolateSubject,mask,polygon,holes,quad,upright,depthOut,alignBack,tolerance,feather,trim,merge,blend,gains,targetWidth'),
         src: str('Source (cast_sheet: shots.json; sync: reference recording)'),
         out: str('Output file. Several images get _01, _02...'),
         outPaths: list('One path per time or panel, instead of out', 'string'),
-        times: list('Seconds. times: frames; similar: src frame; pair: [src, compareSrc]', 'number'),
+        times: list('Seconds. times: frames; similar: src frame; pair: [src, compareSrc]; join: [compareSrc start in src]', 'number'),
         crop: list('tail/times/pair: [x,y,w,h] src px', 'number'),
         regions: obj('pair: {edit?,protect?} [x,y,w,h] src px'),
         mv: obj('music_video: {beatsPerShot:4|8|16, performer, style, aspect, performance:dance|singing, vocalRange:[start,end] s}'),
         range: list('strip/scenes/extract_audio/music_video: [start,end]', 'number'),
         grid: obj('slice_grid: {cols, rows (1-6, default 2), trimBorder (px), aspect}'),
-        compareSrc: str('pair/seam: 2nd file; cast_sheet: cast.json; similar/sync: file/dir'),
+        compareSrc: str('pair/seam/join: 2nd file; cast_sheet: cast.json; similar/sync: file/dir'),
         window: list('seam without compareSrc: [start,end] s of src', 'number'),
-        width: int('tail/times/pair/cast_sheet: output width px')
+        width: int('Output width px')
       },
       required: ['mode', 'src']
     },
@@ -221,9 +221,10 @@ export const TOOLS = Object.freeze([
       out: str('File written'),
       frames: any('times: time and path per image'),
       panels: any('slice_grid: row, col and path per panel'),
-      warnings: any('slice_grid/pair warnings'),
+      warnings: any('Warnings'),
       diff: obj('pair: similarity, lumaDelta, rgbShift, changedRatio, changedBounds, edit?, protect?'),
       seamMetric: any('seam: meanAbsDiff, seamless'),
+      joins: list('join: {cut:[src, compareSrc], score, align}; no align: judge by eye', 'object'),
       characters: any('cast_sheet: per-character ref and shot drift metrics'),
       scenes: any('scenes: start and end per shot'),
       matches: any('similar: src, at, from, to and score (0-1), best first'),

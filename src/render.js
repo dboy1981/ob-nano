@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { editTimeline, isScriptedSilent, revisionOf } from './timeline-edit.js';
-import { FIT_MODES, normalizeFocus, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
+import { FIT_MODES, alignFilters, normalizeAlign, normalizeFocus, assertLook, assertTransition, fitGraph, gradeFilters, motionFilters, normalizeMotion, overlapDuration, xfadeName } from './effects.js';
 import { readCachedTranscript, transcriptCues } from './transcribe.js';
 import { clipTiming } from './timemap.js';
 import { writeVarispeedWav } from './varispeed.js';
@@ -359,6 +359,12 @@ export async function runAdaptiveSegmentQueue({
   });
 }
 
+// Size of the whole source picture once fitted into the frame.
+function pictureSize(c, width, height) {
+  const scale = (c.fit === 'cover' ? Math.max : Math.min)(width / c.width, height / c.height);
+  return { pictureW: c.width * scale, pictureH: c.height * scale };
+}
+
 async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
   const { clips, width, height, fps, look, subtitle, cues, hasAssFilter } = ctx;
   const pieces = piecesForWindow(win, clips, fps);
@@ -412,6 +418,7 @@ async function encodeWindow(win, ctx, encoder, outFile, { threads = 0 } = {}) {
       parts.push(fitGraph(c.fit, `pre${k}`, `fit${k}`, width, height, `f${k}`, c.focus, p.localFrom));
       const vf = [
         `fps=${fps}:start_time=0`,
+        ...alignFilters(c.align, { W: width, H: height, ...pictureSize(c, width, height), fps, localFrom: p.localFrom }),
         ...motionFilters(c.motion, { W: width, H: height, localFrom: p.localFrom, clipDuration: c.clipDuration }),
         ...gradeFilters(c.look, lutFile(c.look?.absLut)),
         BT709
@@ -754,6 +761,12 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       framing.push({ clip: i + 1, fit, samples, missed: missed.map(s => Number(s.toFixed(3))) });
     }
     need(FIT_MODES.includes(fit), `clips[${i}].fit 须为 ${FIT_MODES.join(' / ')}`);
+    const align = normalizeAlign(c.align, `clips[${i}]`);
+    if (align) {
+      need(focus == null, `clips[${i}]：align 不能和 focus 同时使用`);
+      const shape = info.video.width / info.video.height / (width / height);
+      need(fit === 'cover' || Math.abs(shape - 1) < 0.02, `clips[${i}]：align 遇到黑边会一起移动，请用 fit:"cover"`);
+    }
     assertLook(c.look, `clips[${i}]`);
     const clipLook = c.look ? { grade: c.look.grade, adjust: c.look.adjust, absLut: c.look.lut ? resolveRel(c.look.lut, true) : null } : null;
     if (clipLook?.absLut) allInputPaths.push(clipLook.absLut);
@@ -802,6 +815,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
       fit,
       focus: normalizeFocus(focus, fit),
       motion: normalizeMotion(c.motion),
+      align,
       look: clipLook,
       redactions: clipRedactions,
       overlays
@@ -1253,6 +1267,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         resolvedClips.some(c => c.motion) && '推拉运镜',
         resolvedClips.some(c => c.focus) && '取景焦点'
       ]),
+      resolvedClips.some(c => c.align) && '接缝对齐',
       (looks || resolvedClips.some(c => c.look)) && '调色',
       resolvedClips.some(c => c.redactions?.length) && '局部打码',
       resolvedClips.some(c => c.ramp) && '曲线变速（已换成平均速度）',
@@ -1333,6 +1348,7 @@ export async function renderTimeline(input = {}, { finish = false, startedAt = D
         speed: c.speed, ramp: c.ramp, at: Number(p.winStart.toFixed(4)), fade: c.transitionIn?.type === 'fadeblack' && p.starts ? c.transitionIn : null,
         dissolve: c.dissolveDur, xfade: c.xfade, fit: c.fit, focus: c.focus && [c.focus, c.focus.length > 1 ? p.localFrom : 0],
         motion: c.motion ? { ...c.motion, localFrom: Number(p.localFrom.toFixed(4)), d: c.clipDuration } : null,
+        ...(c.align && { align: { ...c.align, localFrom: Number(p.localFrom.toFixed(4)) } }),
         look: c.look ? { grade: c.look.grade, adjust: c.look.adjust, lut: c.look.absLut ? fp(c.look.absLut) : null } : null,
         redactions: c.redactions.length ? c.redactions : null,
         overlays: c.overlays.map(o => ({ src: fp(o.absSrc), displayWidth: o.displayWidth, s: Number((c.timelineStart + o.start - win.start).toFixed(3)), e: Number((c.timelineStart + o.end - win.start).toFixed(3)), x: o.x, y: o.y, ...(o.still ? {} : { timing: 2 }) }))

@@ -60,31 +60,32 @@ Keep the speed at 1. Write down where each clip starts in the dance (`a` = 0, `b
 
 ## 5. Join the takes
 
-**Find the seam.** The same moment of the dance exists in both takes. For dance time `T` it is `T` in `a` and `T - 9.1` in `b`. Compare several moments in the overlap:
+**Find the seam.** The same moment of the dance exists in both takes. For dance time `T` it is `T` in `a` and `T - 9.1` in `b`. Give the start of `b` inside `a`:
 
 ```json
-{ "mode": "pair", "src": "takes/a.mp4", "compareSrc": "takes/b.mp4", "times": [9.5, 0.4], "out": "qc/seam.jpg" }
+{ "mode": "join", "src": "takes/a.mp4", "compareSrc": "takes/b.mp4", "times": [9.1], "out": "qc/seam.jpg" }
 ```
 
-Take the moment where limbs, feet and facing match best. Decide by looking at the pictures: `diff.similarity` also counts the backdrop, and different poses can score almost as high as matching ones. Prefer a fast movement such as crossing hands. Use a hard cut: a dissolve shows four arms.
+`joins` lists up to three cuts, best first: `cut` is where `a` ends and `b` starts, `align` lines `b` up with `a`. They are ranked by the outline of the figure, not by the backdrop. The sheet has one row per cut: `a`, `b` lined up, both on top of each other. Look at it before choosing: an outline cannot tell a front from a back or a left hand from a right one. Prefer a fast movement such as crossing hands when scores are close. Use a hard cut: a dissolve shows four arms.
 
-**Even out size and colour.** Takes often differ by a few percent. If the figure in `b` is smaller, start `b` with a slightly larger `zoom` and ease it back to 1 over 2–3 s. If it is larger, ease the end of `a` in instead. `zoom` keeps the chosen `x`/`y` edge in place and cannot move the figure freely, so a small offset may remain. For brightness use `look.adjust` on that clip.
+`reliable: false` comes without `align`, and `warnings` says why: busy backdrop, more than one person, figure cut off by the frame, or poses that do not match (check the start of `b` first). Then compare moments yourself with `ob_frame` `pair` and set `motion` zoom by eye. Only one dancer on a plain backdrop is supported.
+
+**Line up size, position and colour.** Copy `align` into the clip of `b`. It starts lined up with `a` and eases back to its own framing in `ease` seconds.
 
 ```json
 {
   "output": { "path": "out/dance.mp4", "aspect": "9:16", "resolution": "1080p", "fps": 24, "fit": "cover" },
   "clips": [
     { "id": "a", "src": "takes/a.mp4", "trim": [0, 9.5], "dialogue": "", "audio": { "mode": "mute" } },
-    { "id": "b1", "src": "takes/b.mp4", "trim": [0.4, 3.4], "dialogue": "", "audio": { "mode": "mute" },
-      "motion": { "from": { "zoom": 1.05, "x": 0.5, "y": 1 }, "to": { "zoom": 1, "x": 0.5, "y": 1 } } },
-    { "id": "b2", "src": "takes/b.mp4", "trim": [3.4, 10], "dialogue": "", "audio": { "mode": "mute" } }
+    { "id": "b", "src": "takes/b.mp4", "trim": [0.4, 10], "dialogue": "", "audio": { "mode": "mute" },
+      "align": { "zoom": 1.05, "x": -0.03, "y": -0.02, "brightness": 1.01, "cb": 0.5, "cr": -0.5, "ease": 2.5 } }
   ],
   "audio": { "bgm": { "src": "ref.mp4", "volume": 1, "ducking": false, "from": 0, "fadeOut": 0.3 }, "loudnorm": false },
   "subtitles": { "mode": "none" }
 }
 ```
 
-Every take is muted and the original music runs once underneath, so the seam cannot be heard. `from` is where the dance starts in the reference. Use the fps of the takes. `cover` avoids hairline bars when a take is not exactly 9:16. The trims must add up to the dance: 9.5 + 3 + 6.6 = 19.1. Run `dryRun:true`, then `preview:true`, then the final.
+Every take is muted and the original music runs once underneath, so the seam cannot be heard. `from` is where the dance starts in the reference. Use the fps of the takes. `cover` avoids hairline bars when a take is not exactly 9:16. The trims must add up to the dance: 9.5 + 9.6 = 19.1. Run `dryRun:true`, then `preview:true`, then the final.
 
 ## 6. Check every take and the film
 
@@ -99,7 +100,7 @@ Every take is muted and the original music runs once underneath, so the seam can
 | Second shoe, stray stripe or blob beside the figure | Cover it the same way while it is clear of the body. Otherwise move the seam or end the film before it |
 | Limb smeared for 2–3 frames in a kick | Usually reads as motion blur. Tell the user the time |
 | Face or outfit changes, wrong leg, missing move | Not repairable locally. Show it and ask before paying again |
-| Figure jumps at the seam | Try another moment in the overlap, then adjust `zoom` |
+| Figure jumps at the seam | Try the next cut in `joins` with its own `align`. A longer `ease` hides the way back |
 
 Frames cannot prove smoothness. Ask the user to watch the seam and the ending at normal speed.
 
