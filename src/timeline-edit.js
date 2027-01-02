@@ -10,7 +10,7 @@ import { readCachedTranscript } from './transcribe.js';
 import { timelineDelta } from './compact.js';
 import { audioEncoder } from './audio-edit.js';
 import { probeMedia } from './ffmpeg.js';
-import { overlapDuration } from './effects.js';
+import { continueAlign, normalizeAlign, overlapDuration } from './effects.js';
 import { clipTiming } from './timemap.js';
 import { analyzeBeats } from './beats.js';
 import { openCodes } from './inspect.js';
@@ -25,7 +25,7 @@ import { activeBaseDir, NanoError, atomicWriteFile, need, readJsonFile, readText
 const EPS = 1e-3;
 const MAX_OPS = 100;
 const SLIVER_SEC = 0.1;
-const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'redactions', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'look']);
+const CLIP_FIELDS = new Set(['id', 'src', 'trim', 'speed', 'ramp', 'transitionIn', 'dialogue', 'audio', 'overlays', 'redactions', 'locked', 'reviewed', 'note', 'fit', 'focus', 'motion', 'align', 'look']);
 const BULK_FIELDS = new Set(['speed', 'transitionIn', 'audio', 'locked', 'reviewed', 'fit', 'focus', 'motion', 'look']);
 const TIMING_FIELDS = new Set(['src', 'trim', 'start', 'end', 'speed', 'ramp', 'transitionIn']);
 const FROM_SHOTS_FIELDS = new Set(['op', 'shotsPath', 'takes', 'dubs', 'partial', 'replace']);
@@ -67,6 +67,7 @@ async function normalizeClip(clip, sourceInfo, outputPath) {
     need(!clip.redactions?.length, '纯音频不支持局部打码');
   } else {
     need(info.hasVideo, `素材没有视频轨：${clip.src}`);
+    normalizeAlign(clip.align);
     if (clip.redactions != null) {
       try { normalizeRedactions(clip.redactions, 'clip.redactions'); }
       catch (err) { throw new NanoError('INVALID', err.message); }
@@ -438,7 +439,7 @@ function cutItem(item, ls, le, warnings) {
     return [c];
   }
   const first = withTrim(clip, item.a, map.src(ls));
-  const second = withTrim(clip, map.src(le), item.b);
+  const second = continueAlign(withTrim(clip, map.src(le), item.b), le);
   delete second.transitionIn;
   second.id = `${clip.id || `c${item.index + 1}`}b`;
   if (overlays) {
@@ -642,7 +643,7 @@ async function applyOp(tl, op, ctx) {
     assertUnlocked(it.clip, it.index + 1);
     const ls = at - it.start;
     const first = withTrim(it.clip, it.a, it.map.src(ls));
-    const second = withTrim(it.clip, it.map.src(ls), it.b);
+    const second = continueAlign(withTrim(it.clip, it.map.src(ls), it.b), ls);
     delete second.transitionIn;
     second.id = `${it.clip.id || `c${it.index + 1}`}b`;
     if (it.clip.overlays) {
@@ -1026,7 +1027,8 @@ async function followScriptOp(tl, op, ctx, rev) {
   const from = [];
   for (const { clip: k, start, end, text } of laid.cut) {
     const it = items[k];
-    const c = { ...withTrim(it.clip, start, end), dialogue: text };
+    const piece = { ...withTrim(it.clip, start, end), dialogue: text };
+    const c = from.includes(k) ? continueAlign(piece, it.map.out(start)) : piece;
     delete c.transitionIn;
     if (it.clip.overlays) c.overlays = splitOverlays(it.clip.overlays, it.map.out(start), it.map.out(end));
     c.id = from.includes(k) ? `${it.clip.id || `c${k + 1}`}b` : it.clip.id || `c${k + 1}`;
@@ -1100,7 +1102,8 @@ async function keepSentences(tl, op, ctx, rev) {
         return;
       }
       const from = cursor - it.start, to = end - it.start;
-      const c = withTrim(it.clip, it.map.src(from), it.map.src(to));
+      const piece = withTrim(it.clip, it.map.src(from), it.map.src(to));
+      const c = first ? piece : continueAlign(piece, from);
       if (!first) {
         delete c.transitionIn;
         c.id = `${it.clip.id || `c${it.index + 1}`}b`;

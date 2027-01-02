@@ -16,6 +16,7 @@ test('pure export modules have zero relative imports for standalone lock-version
     ['./jianying-draft', 'src/jianying-draft.js'],
     ['./nle-import', 'src/nle-import.js'],
     ['./music-video', 'src/music-video.js'],
+    ['./take-seam', 'src/take-seam.js'],
     ['./identity-core', 'src/identity-core.js'],
     ['./lipsync-core', 'src/lipsync-core.js'],
     ['./appearance-shift', 'src/appearance-shift.js'],

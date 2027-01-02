@@ -109,6 +109,70 @@ export function motionFilters(motion, { W, H, localFrom, clipDuration }) {
   ];
 }
 
+// ---- Seam alignment: start a clip lined up with the one before, then ease back to its own framing -----------
+// align: { zoom, x, y, brightness, cb, cr, ease, at } as ob_frame join suggests it. Zoom is about the picture centre;
+// x/y shift the picture by a fraction of its size (right/down positive); ease = seconds until the clip is itself again;
+// at = seconds already eased, for the second half of a split clip.
+const ALIGN_RANGES = {
+  zoom: [0.8, 1.25, 1], x: [-0.2, 0.2, 0], y: [-0.2, 0.2, 0], brightness: [0.7, 1.4, 1], cb: [-24, 24, 0], cr: [-24, 24, 0],
+  ease: [0.2, 10, 2.5], at: [0, 10, 0]
+};
+
+export function normalizeAlign(align, where = 'clip') {
+  if (align == null) return null;
+  need(typeof align === 'object' && !Array.isArray(align), `${where}.align 须为对象，如 {zoom:1.05,x:-0.04,y:-0.04,ease:2.5}`);
+  for (const key of Object.keys(align)) need(Object.hasOwn(ALIGN_RANGES, key), `${where}.align 不支持字段：${key}（可用：${Object.keys(ALIGN_RANGES).join(', ')}）`);
+  const out = {};
+  for (const [key, [lo, hi, fallback]] of Object.entries(ALIGN_RANGES)) {
+    const v = align[key] ?? fallback;
+    need(Number.isFinite(v) && v >= lo && v <= hi, `${where}.align.${key} 须在 ${lo}–${hi} 之间`);
+    out[key] = v;
+  }
+  const neutral = ['zoom', 'x', 'y', 'brightness', 'cb', 'cr'].every(key => out[key] === ALIGN_RANGES[key][2]);
+  return neutral || out.at >= out.ease ? null : out;
+}
+
+// The rest of a clip after `seconds` of it have played, so that a split does not show.
+export function continueAlign(clip, seconds) {
+  if (!clip.align) return clip;
+  const at = Number(((clip.align.at ?? 0) + seconds).toFixed(3));
+  if (at < (clip.align.ease ?? ALIGN_RANGES.ease[2])) return { ...clip, align: { ...clip.align, at } };
+  const { align, ...rest } = clip;
+  return rest;
+}
+
+// pictureW/H: size of the whole picture inside the W x H frame (larger than the frame with cover).
+export function alignFilters(align, { W, H, pictureW = W, pictureH = H, fps, localFrom = 0 }) {
+  const a = normalizeAlign(align);
+  if (!a) return [];
+  const from = localFrom + a.at;
+  if (from >= a.ease) return [];
+  const left = clock => {
+    const P = `clip((${clock}+${from.toFixed(6)})/${a.ease.toFixed(6)},0,1)`;
+    return `(1-${P}*${P}*(3-2*${P}))`;
+  };
+  const out = [];
+  if (a.zoom !== 1 || a.x || a.y) {
+    // perspective samples between pixels and repeats the outermost ones, so a slow move neither shakes nor shows a gap.
+    const E = left(`(on-1)/${fps}`);
+    const Z = `(1+${(a.zoom - 1).toFixed(6)}*${E})`;
+    const axis = (size, shift) => edge => `${size}/2+(${edge === 0 ? '-' : ''}${size}/2-(${shift.toFixed(4)})*${E})/${Z}`;
+    const X = axis('W', a.x * pictureW);
+    const Y = axis('H', a.y * pictureH);
+    out.push(`perspective=x0='${X(0)}':y0='${Y(0)}':x1='${X(1)}':y1='${Y(0)}':x2='${X(0)}':y2='${Y(1)}':x3='${X(1)}':y3='${Y(1)}':interpolation=cubic:eval=frame`);
+  }
+  if (a.brightness !== 1 || a.cb || a.cr) {
+    const E = left('t');
+    // eq works on YUV: contrast plus a matching offset scales luma from black; gamma_b/gamma_r bend only the chroma planes.
+    // A gamma a hair off 1 selects its exact lookup table (the fast path rounds brightness to whole percents).
+    // That table maps level i to trunc(256 * f(i / 255)); the constants make it round, and leave neutral colours untouched.
+    const k = (a.brightness - 1).toFixed(6);
+    const chroma = offset => `pow(log(128/255)/log((128.5+(${offset})*${E})/256),2)`;
+    out.push(`eq=contrast='(1+(${k})*${E})*255/256':brightness='(${k})*${E}*111.5/256':gamma=1.000001:gamma_b='${chroma(a.cb)}':gamma_r='${chroma(a.cr)}':eval=frame`);
+  }
+  return out;
+}
+
 // ---- Colour: presets, adjustments, LUTs ------------------------------------------------------
 export const LOOK_PRESETS = Object.freeze({
   natural_film: 'eq=contrast=1.04:saturation=1.06,curves=r=\'0/0 0.5/0.51 1/1\':b=\'0/0 0.5/0.49 1/1\'',

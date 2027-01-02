@@ -79,6 +79,7 @@ Use `trim:[in,out]` in source seconds. Top-level clip start/end trigger a dry-ru
 | `fit` | Overrides `output.fit` for this clip |
 | `focus` | Original-image point, timed points or `"auto"` for cover (below). Jianying drafts carry it as position keyframes; FCPXML and OTIO omit it. |
 | `motion` | Push-in / pan keyframes (see Motion) |
+| `align` | Starts the clip lined up with the one before, then eases back (see Joining overlapping takes) |
 | `look` | Per-clip colour (see Colour); applied before the timeline look |
 | `redactions` | `[{ "rect": [0.12, 0.03, 0.65, 0.06], "start": 2, "end": 8, "mode": "solid", "color": "#000000", "strength": 16 }]` — masks sensitive areas in **source normalized coordinates (`0–1`) and source seconds** (stays locked across `trim`, `split`, `cover`/`focus` and `motion`). `mode`: `solid` (default, safest for URLs/passwords/QR codes), `mosaic`, or `blur`; `strength` 4–64 controls mosaic block size / blur radius. Omit `start`/`end` to mask the whole clip. NLE drafts do not carry `redactions`; bake via `ob_fix` first when exporting to Jianying. |
 | `dialogue` | Subtitle text for this clip, in any language: the original line or its translation. Without it, subtitles come from the cached `ob_inspect` transcript. `""` = nobody speaks in this clip's own sound: no subtitles, no speech checks, no level matching (a `dub` file still counts) |
@@ -130,6 +131,19 @@ For designed speech videos follow `ob-nano://skills/ob-nano-visual-director`. En
 - `zoom` 1–3 (1 = framed as `fit` gives it); `x`/`y` 0–1 is the point the frame drifts towards (0 = left/top edge).
 - Runs over the whole clip; `ease` is `inout` (default) or `linear`. Zoom 1 → 1 means no motion.
 - Good defaults: slow push-in `1 → 1.12` on emotional beats, `1.2 → 1` pull-out to reveal, same zoom with `x` 0.3 → 0.7 for a pan across stills.
+
+## Joining overlapping takes
+
+For one long action generated in parts, with about 1 s of overlap. `ob_frame({mode:"join", src:"a.mp4", compareSrc:"b.mp4", times:[9.1], out:"seam.jpg"})`, where `b` starts at 9.1 s of `a`, returns up to three `joins`. End `a` at `cut[0]`, start `b` at `cut[1]`, and copy `align` into the clip of `b`:
+
+```json
+"align": { "zoom": 1.05, "x": -0.03, "y": -0.02, "brightness": 1.01, "cb": 0.5, "cr": -0.5, "ease": 2.5 }
+```
+
+- `zoom` 0.8–1.25 about the picture centre, then `x`/`y` shift by a fraction of the picture (right/down positive, up to 0.2). `brightness` is a factor, `cb`/`cr` are colour offsets in 8-bit levels. All ease back to neutral in `ease` seconds (0.2–10, default 2.5).
+- The outermost pixels are repeated where the shift would show a gap. That is invisible on a plain backdrop only.
+- Needs `fit:"cover"` when the aspect differs, and does not combine with `focus`. Splitting the clip keeps the move going (`at` = seconds already eased). Editor drafts do not carry it.
+- Made for one person on a plain backdrop. Otherwise the reply has `reliable:false`, a reason in `warnings` and no `align`: choose by eye.
 
 ## Speed ramps
 

@@ -365,7 +365,7 @@
     },
     {
       "name": "ob_frame",
-      "description": "Extract frames, grids, audio or strips. Analyse seams, shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.",
+      "description": "Extract frames, grids, audio or strips. Analyse seams, overlaps (join), shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -397,6 +397,7 @@
               "slice_grid",
               "pair",
               "seam",
+              "join",
               "cast_sheet",
               "scenes",
               "strip",
@@ -431,7 +432,7 @@
             "items": {
               "type": "number"
             },
-            "description": "Seconds. times: frames; similar: src frame; pair: [src, compareSrc]"
+            "description": "Seconds. times: frames; similar: src frame; pair: [src, compareSrc]; join: [compareSrc start in src]"
           },
           "crop": {
             "type": "array",
@@ -461,7 +462,7 @@
           },
           "compareSrc": {
             "type": "string",
-            "description": "pair/seam: 2nd file; cast_sheet: cast.json; similar/sync: file/dir"
+            "description": "pair/seam/join: 2nd file; cast_sheet: cast.json; similar/sync: file/dir"
           },
           "window": {
             "type": "array",
@@ -472,7 +473,7 @@
           },
           "width": {
             "type": "integer",
-            "description": "tail/times/pair/cast_sheet: output width px"
+            "description": "Output width px"
           }
         },
         "required": [

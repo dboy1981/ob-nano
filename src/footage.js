@@ -1,11 +1,13 @@
-// Footage analysis for ob_frame: shot changes, frames that look like a reference, and audio sync
-// offsets between takes or cameras. Results are cached under .ob-cache next to each source.
+// Footage analysis for ob_frame: shot changes, frames that look like a reference, the best cut between
+// overlapping takes, and audio sync offsets between takes or cameras. Results are cached under .ob-cache next to each source.
 import fs from 'node:fs';
 import path from 'node:path';
 import { cachedJson, fileFingerprint } from './cache.js';
 import { fft } from './dsp.js';
+import { alignFilters } from './effects.js';
 import { probeMedia, runFfmpeg } from './ffmpeg.js';
 import { assertDistinctOutput, commitTempOutput, need, removeSafe, resolveSafePath, tempOutputSibling, withTempDir } from './security.js';
+import { findSeams } from './take-seam.js';
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi', '.mts', '.mxf']);
 const MEDIA_EXT = new Set([...VIDEO_EXT, '.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg']);
@@ -161,6 +163,84 @@ export async function findSimilar(input) {
   const result = { ok: true, mode: 'similar', reference: { src, at }, searched: files.length, matches: top };
   if (input.out && top.length) result.sheetPath = await writeSheet(top.map(m => ({ file: m.src, at: m.at })), input.out);
   return result;
+}
+
+// ---------- best cut between overlapping takes ----------
+
+const JOIN_LONG_SIDE = 192;
+const JOIN_MAX_FRAMES = 96;
+const JOIN_EASE = 2.5;
+
+async function yuvFrames(file, from, { fps, count, width, height }) {
+  const { stdout } = await runFfmpeg(['-nostdin', '-v', 'error', ...(from > 0 ? ['-ss', from.toFixed(4)] : []), '-i', file, '-an', '-map', '0:v:0',
+    '-vf', `fps=${fps}:start_time=0,scale=${width}:${height}:flags=area:out_range=tv,format=yuv444p`, '-frames:v', String(count), '-f', 'rawvideo', '-'],
+  { step: 'ob_frame_join', timeoutMs: 60_000 });
+  const buf = Buffer.from(stdout);
+  const size = width * height * 3;
+  return Array.from({ length: Math.floor(buf.length / size) }, (_, i) => buf.subarray(i * size, (i + 1) * size));
+}
+
+// One row per candidate, best first: the first take, the second take lined up with it, and both on top of each other.
+async function joinSheet(src, compareSrc, joins, out, video, tileWidth) {
+  const W = Math.round(tileWidth / 2) * 2;
+  const H = Math.max(2, Math.round((W * video.height) / video.width / 2) * 2);
+  const inputs = [];
+  const graph = [];
+  // Times are rounded to the millisecond: step back a little, or the last frame could be missed.
+  const seek = s => Math.max(0, s - 0.002).toFixed(4);
+  joins.forEach(({ cut, align }, k) => {
+    inputs.push('-ss', seek(cut[0]), '-i', src, '-ss', seek(cut[1]), '-i', compareSrc);
+    const still = label => `scale=${W}:${H},setsar=1,format=yuv420p,trim=end_frame=1,setpts=0${label}`;
+    graph.push(`[${2 * k}:v]${still(`,split[a${k}][a${k}x]`)}`);
+    graph.push(`[${2 * k + 1}:v]${[still(''), ...alignFilters(align, { W, H, fps: 1 }), 'format=yuv420p'].join(',')},split[b${k}][b${k}x]`);
+    graph.push(`[a${k}x][b${k}x]blend=all_mode=average[m${k}]`, `[a${k}][b${k}][m${k}]hstack=inputs=3[r${k}]`);
+  });
+  const rows = joins.map((_, k) => `[r${k}]`).join('');
+  graph.push(joins.length > 1 ? `${rows}vstack=inputs=${joins.length}[out]` : `${rows}null[out]`);
+  const tmp = tempOutputSibling(out, path.extname(out));
+  try {
+    await runFfmpeg(['-nostdin', '-v', 'error', '-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', '-frames:v', '1', '-q:v', '3', tmp],
+      { step: 'ob_frame_join_sheet', timeoutMs: 60_000 });
+    commitTempOutput(tmp, out);
+  } catch (err) {
+    try { removeSafe(tmp); } catch {}
+    throw err;
+  }
+}
+
+export async function findJoin(input) {
+  const src = resolveSafePath(input.src, { mustExist: true });
+  need(input.compareSrc, 'join 模式需要 compareSrc（后一段视频）');
+  const compareSrc = resolveSafePath(input.compareSrc, { mustExist: true });
+  need(input.out, 'join 模式需要 out：对照图路径');
+  const out = resolveSafePath(input.out);
+  need(/\.(png|jpe?g)$/i.test(out), 'join 输出应为 PNG 或 JPEG');
+  assertDistinctOutput(out, [src, compareSrc]);
+  const [a, b] = await Promise.all([probeMedia(src), probeMedia(compareSrc)]);
+  need(a.video && b.video, 'join 模式需要两段视频');
+  const start = input.times?.[0];
+  const lengthA = a.video.duration ?? a.duration ?? 0;
+  const lengthB = b.video.duration ?? b.duration ?? 0;
+  need(Number.isFinite(start) && start >= 0, 'join 模式需要 times:[后一段从前一段的第几秒开始]');
+  const overlap = Math.min(lengthA - start, lengthB);
+  need(overlap >= 0.2, `两段重叠不足 0.2 秒：前一段长 ${round(lengthA)} 秒，后一段从第 ${start} 秒开始`);
+  const shape = (a.video.width / a.video.height) / (b.video.width / b.video.height);
+  need(Math.abs(shape - 1) < 0.02, '两段画幅不同，无法比较人物位置');
+
+  const fps = round(Math.min(b.video.fps || 24, 30, JOIN_MAX_FRAMES / overlap));
+  const scale = JOIN_LONG_SIDE / Math.max(a.video.width, a.video.height);
+  const frame = { fps, count: Math.max(1, Math.floor(overlap * fps)), width: Math.max(32, Math.round(a.video.width * scale)), height: Math.max(32, Math.round(a.video.height * scale)) };
+  const [framesA, framesB] = await Promise.all([yuvFrames(src, start, frame), yuvFrames(compareSrc, 0, frame)]);
+  need(framesA.length && framesB.length, '无法读取重叠处的画面');
+  const { reliable, reasons, seams } = findSeams({ a: framesA, b: framesB, width: frame.width, height: frame.height });
+  const joins = seams.map(({ index, score, align }) => ({
+    cut: [round(start + index / fps), round(index / fps)], score, ...(align && { align: { ...align, ease: JOIN_EASE } })
+  }));
+  await joinSheet(src, compareSrc, joins, out, a.video, Math.max(120, Math.min(640, Number(input.width) || 270)));
+  return {
+    mode: 'join', out, reliable, joins,
+    ...(!reliable && { warnings: [`结果不可靠：${reasons.map(r => r.message).join('；')}。请看图决定接缝`] })
+  };
 }
 
 // ---------- audio sync ----------

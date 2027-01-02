@@ -1,11 +1,11 @@
 // ob_frame: Deterministic pixel & audio extractor (tail frame, timed/cropped frames, voice sample, grid slice, pair, seam)
-// plus footage analysis (shot changes, similar frames, audio sync between takes).
+// plus footage analysis (shot changes, similar frames, best cut and audio sync between takes).
 import { preparePhoto } from './photo.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
-import { detectScenes, findSimilar, syncTakes } from './footage.js';
+import { detectScenes, findJoin, findSimilar, syncTakes } from './footage.js';
 import { buildTimeStrip } from './contact-sheet.js';
 import { beatsReport, musicVideoReport } from './beats.js';
 import { buildCastSheet } from './identity.js';
@@ -120,12 +120,13 @@ const outPath = input => {
 
 export async function extractFrame(input = {}) {
   const mode = String(input.mode || '').trim().toLowerCase();
-  const valid = ['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
+  const valid = ['photo', 'tail', 'times', 'extract_audio', 'slice_grid', 'pair', 'seam', 'join', 'scenes', 'strip', 'similar', 'sync', 'beats', 'music_video', 'cast_sheet'];
   need(valid.includes(mode), `mode 须为 ${valid.join(' / ')}`);
   need(input.regions == null || mode === 'pair', 'regions 仅用于 pair 模式');
   if (mode === 'photo') return preparePhoto(input);
   if (mode === 'scenes') return detectScenes(input);
   if (mode === 'similar') return findSimilar(input);
+  if (mode === 'join') return findJoin(input);
   if (mode === 'sync') return syncTakes(input);
   if (mode === 'music_video') return musicVideoReport(input);
   if (mode === 'beats') return beatsReport(input);

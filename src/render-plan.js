@@ -36,7 +36,7 @@ export function planRenderWindows(clips, totalDuration, fps, { targetSec = 10 } 
       // For a single normal-speed take, anchoring to the source grid leaves the
       // following windows reusable after a head trim. Never introduce a fractional-frame shift.
       const c = clips[0];
-      const offset = clips.length === 1 && c.speed === 1 && !c.ramp && !c.motion &&
+      const offset = clips.length === 1 && c.speed === 1 && !c.ramp && !c.motion && !c.align &&
         Math.abs(q(c.trimStart) - c.trimStart * fps) < EPS ? c.trimStart : 0;
       const nextMark = (Math.floor((offset + start + EPS) / targetSec) + 1) * targetSec;
       let f = offset ? q(nextMark - offset) : q(start + targetSec);
