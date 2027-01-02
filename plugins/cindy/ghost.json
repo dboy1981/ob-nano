@@ -484,7 +484,7 @@
     },
     {
       "name": "ob_fix",
-      "description": "Repair one MP4/audio file or splice parts (including short-clip speedPad pad/restore). For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact.",
+      "description": "Repair one MP4/audio file, splice parts or replace a plain backdrop. For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -498,11 +498,11 @@
           },
           "src": {
             "type": "string",
-            "description": "Input clip (required unless splice)"
+            "description": "Input (not for splice)"
           },
           "out": {
             "type": "string",
-            "description": "New .mp4, audio, or image (redactions); never a source"
+            "description": "New .mp4, audio or image; never a source"
           },
           "audio": {
             "type": "object",
@@ -511,6 +511,10 @@
           "detailFilter": {
             "type": "object",
             "description": "Video: sharpen, denoise (0-1)"
+          },
+          "backdrop": {
+            "type": "object",
+            "description": "Swap a plain backdrop: {src, shadow?, match? (0-1)}; .png out: still"
           },
           "redactions": {
             "type": "array",
@@ -521,11 +525,11 @@
           },
           "cropBars": {
             "type": "boolean",
-            "description": "Remove letterbox/pillarbox bars"
+            "description": "Remove black bars"
           },
           "autoTrim": {
             "type": "boolean",
-            "description": "Cut frozen/black head and tail"
+            "description": "Trim dead head/tail"
           },
           "trim": {
             "type": "array",
@@ -536,7 +540,7 @@
           },
           "cuts": {
             "type": "array",
-            "description": "Remove [[start, end], ...] s",
+            "description": "Cut [[start, end], ...] s",
             "items": {
               "type": "array",
               "items": {
@@ -557,11 +561,11 @@
           },
           "speedPad": {
             "type": "object",
-            "description": "Short-clip {mode:\"pad\"|\"restore\", minTargetDuration?, originalSrc?, targetDuration?, factor?}"
+            "description": "{mode:\"pad\"|\"restore\", minTargetDuration?, originalSrc?, targetDuration?, factor?}"
           },
           "zoomEnd": {
             "type": "number",
-            "description": "Push-in zoom 1-1.6"
+            "description": "Push-in 1-1.6"
           },
           "colorRef": {
             "type": "string",
@@ -584,7 +588,7 @@
           },
           "dubFit": {
             "type": "boolean",
-            "description": "Align dub 0.88-1.15x (default true)"
+            "description": "Align dub (default true)"
           },
           "lipSync": {
             "type": "boolean",

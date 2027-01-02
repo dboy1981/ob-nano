@@ -18,7 +18,7 @@
       "description": "Extract frames, grids, audio or strips. Analyse seams, overlaps (join), shots, sync, beats and similar takes. music_video builds a storyboard. photo prepares RGBA for ob_synth. For QC use ob_inspect. Existing out is replaced, never src."
     },
     "ob_fix": {
-      "description": "Repair one MP4/audio file or splice parts (including short-clip speedPad pad/restore). For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact."
+      "description": "Repair one MP4/audio file, splice parts or replace a plain backdrop. For layers use ob_render, for synthesis ob_synth. trim overrides autoTrim. Times in source seconds. Existing out is replaced. Sources stay intact."
     },
     "ob_synth": {
       "description": "Local creation. product: relief camera, light. 25d: flat move. html: Chrome animation, times first for stills. animatic: slides. tts: voice. sfx: sounds. Repeat pending calls. Assemble with ob_render (music: audio.bgm). Existing out is replaced."

@@ -35,6 +35,7 @@
     "./product-camera": "./src/product-camera.js",
     "./sound-design": "./src/sound-design.js",
     "./photo-core": "./src/photo-core.js",
+    "./backdrop-core": "./src/backdrop-core.js",
     "./sharpness": "./src/sharpness.js",
     "./framing": "./src/framing.js",
     "./delivery": "./src/delivery.js",

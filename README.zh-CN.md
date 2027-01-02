@@ -39,7 +39,7 @@ OB-Nano 把对话记忆、任务规划、多子 Agent 并发与云端生图/生�
 | `ob_compile` | 纯函数分镜静检、多模型提示词编译（Seedance/Kling/Veo/Vidu/Hailuo，按 `speaker` 写明说话人，Seedance 逐张标明参考图是谁，按 `wear` 逐镜切换角色服装，写了 `lastVisual` 的镜头同时给出首帧和尾帧提示词，写了 `previs`/`previsRoles` 的镜头自动校验并输出 `previsRef`/`previsSynth`、防灰模泄漏约束与模型兼容提醒，缺外貌、参考图或文件不存在时提醒）、降本分层与 DAG 并发波次排期；传 `timelinePath` 则改为剪辑复查（评分、切进发音、长停顿、语气词、口吃、重说的句子、闪帧、重复 take），返回按成片时间排列的台词 `script`，以及可直接交给 `ob_render` 的 `suggestedOps` |
 | `ob_inspect` | 批量 L1 机器质检（`-xerror` 解码/黑场/频闪/细微抖动 `SUBTLE_FLICKER`/运动掉帧 `FRAME_STUTTER`/整条没动/头尾坏段/中途定格/断声/爆音/响度/镜内变脸与定妆照或尾帧漂移、口型音画同步 `LIP_STATIC`、`AV_OFFSET`、`GHOST_LIP`，支持可选本机比脸桥接）→ `ok \| review \| auto_trim \| hard_fail` + 定妆照并排多镜联系表 JPEG；传 `inputs:[{shotsPath, castPath}]` 自动找素材、绑定 `wear` 定妆照并核对台词与口型，新版本又犯同样问题时提醒换做法；一个文件损坏不影响其余，没改过的文件不重复解码；可选本地 whisper.cpp 转写（缓存于 `.ob-cache/`） |
 | `ob_frame` | 精准抽尾帧 PNG、定时/微距裁切帧、24kHz 角色音色样本、2×2/3×3 宫格无损切分、A/B 与靶标对照图（自动返回结构相似度、亮度/反差、RGB 色偏、变化区域占比与 `changedBounds` 包围盒；支持传 `regions:{edit?,protect?}` 分别校验目标改区与保护区防跑偏；可用 `crop` 放大同一区域，改动没生效或误改他处时会提醒）、切点微切片与整集角色比脸总检图 `cast_sheet`；素材分析：镜头切换检测、按画面在文件夹里找相似镜头、多机位/外录音频按声音自动对齐；音乐分析：BPM、节拍、小节起点与段落 |
-| `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、短镜头变速补长与原声还原 `speedPad`、推进、色彩拉齐、视频与截图局部遮挡打码 `redactions`、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
+| `ob_fix` | 零费用本地 FFmpeg 微创救镜（护语音 `autoTrim`、裁切、删坏段、跨版带音频主轨 `splice`、变速、短镜头变速补长与原声还原 `speedPad`、推进、色彩拉齐、视频与截图局部遮挡打码 `redactions`、音画偏移校正 `audioShift`、本地配音自动贴合 `dub`/`dubFit`、纯色背景换景并保留影子 `backdrop` 及可选 `OB_NANO_LIPSYNC_CMD` 对口型桥接），绝不覆写原片 |
 | `ob_synth` | 零视频 API 合成：2.5D 运镜、无头 Chrome 1080p HTML 动效卡与 CDP 逐帧透明动效图层（ProRes 4444 `.mov` / VP9 Alpha `.webm`；可用 `__obSeek`、CSS 或注册到 `__timelines` 的 GSAP 时间线驱动，支持通过 `params` 注入 `window.__obParams`/`window.__obMeta` 及可复用 `recipe.json` 动效配方，画面没动时会提醒；`times` 先出静帧拼图并指出会被字幕压住的字，`scenes` 一次渲染多个页面，自带 `recipe:compare` 双图对比、`recipe:zoom` 局部放大、`recipe:callout` 标注、`recipe:previs` 零依赖 3D 白模预演）、自定义 Three.js/WebGL 白模场景（无需独立显卡）、Animatic、TTS（离线 Kokoro、edge-tts 或 macOS `say`，支持逐句时间与 `shotsPath` + `castPath` 按角色音色批量配音，并指出比镜头长的台词）、定点音效 |
 | `ob_render` | 声明式 `timeline.json` 分段缓存、可续接的硬件加速渲染（540p 快速 `preview`；改片只重渲改动的分段；支持命名 `anchors` 与镜头相对锚点 `{clip, edge, offset}` / `{anchor, offset}`，让音效、文字、叠层与标记随剪辑自动对齐；`ops` 直接编辑时间线（剪切/分割/移动/滑动/变速…，`from_shots` 从分镜直接生成粗剪、接上配音并剪掉坏头尾，`beats` 按音乐节拍卡点，锁定片段，撤销/重做）；字幕支持显式 `cues`/`srtPath`（`sync` 可按人声重新对时间）、转写或 `audio.voiceover` 全片旁白，原文和译文都按说话时间出现和消失，支持与自定义 `y`/`marginBottom`/`color`；`audio.voiceEnhance` 人声降噪，`audio.levelMatch` 拉齐各镜头人声响度；J/L-Cut、30+ 种转场、留黑/裁切/模糊背景适配画幅、推拉摇移运镜、曲线变速、横竖排片名/人名条/角标/花字文字层、调色预设 + LUT + 单片段校色、-16 LUFS + 多轨 `audio.bgmTracks` 压低（可设起播点与淡入淡出）、VAD 对齐字幕 SRT/ASS、剪映命名多轨草稿包（支持 `nleInstall` 自动写入本机草稿库与 `nleCover` 封面）/FCPXML/OTIO 导出）+ 渲染后自动验收；`dryRun` 渲染前体检，一次列出缺失文件、黑边、没剪的坏头尾、分辨率过低、台词念不完、配音会被切掉、有台词没声音、剪映缺独立字幕轨和没处理的质检问题，能直接修的附上 `suggestedOps`；渲染后自动复查成片，在 `qcWarnings` 里按秒数和段号列出黑场、定格、断声、频闪和爆音 |
 
@@ -213,10 +213,23 @@ OB-Nano 不生成画面，也不从链接下载视频：镜头由 Agent 平台�
 
 把舞蹈视频和角色交给 Agent，说“让这个角色跳这段舞”。`ob-nano-dance` Skill（`ob-nano://skills/ob-nano-dance`）会引导它检查舞蹈、确认角色图、切出带重叠的动作片段、先试跳约 5 秒，再把各段拼起来并配回原音乐。
 
-- **先确认再花钱**：生成前会先给你看角色图，并说明要提交几次、上传哪些文件。失败不会自动重试。
-- **需要动作迁移模型**：OB-Nano 不生成表演画面，Agent 平台要有能同时接收一张人物图和一段动作视频的视频模型。
+- **先确认再花钱**：生成前会先给你看角色图和大头照，并说明要提交几次、上传哪些文件。失败不会自动重试。
+- **需要动作迁移模型**：OB-Nano 不生成表演画面，Agent 平台要有能同时接收人物图和动作视频的视频模型；能再多收一张图的，才用得上大头照。
+- **自动补大头照**：全身画面里脸很小，容易变形。你没有提供大头照时，Agent 会用平台的图片工具按角色图生成一张，不用你另外准备。
 - **接缝对齐**：`ob_frame` 的 `join` 按人物轮廓在重叠处找最佳接缝，返回的 `align` 交给 `ob_render`，就能对齐人物大小、位置和颜色，再平滑恢复原样。适用于单人、干净背景；其他情况会说明原因，由你看图决定。
 - **合适的素材**：单人、全身入镜、一镜到底。编舞、音乐和肖像只使用你有权使用的。
+
+### 换背景
+
+单人、纯色背景的视频可以直接换到另一个场景，不用重新生成。对 Agent 说“把背景换成这个庭院”，或调用 `ob_fix`：
+
+```json
+{ "src": "takes/dance.mp4", "out": "qc/look.png", "trim": [5, 6], "backdrop": { "src": "courtyard.png" } }
+```
+
+`out` 写 `.png` 时先出一张效果图供确认。改成 `.mp4` 并去掉 `trim` 就处理整段，每次最多 60 秒，原声保留。`backdrop.src` 可以是图片或视频，视频会循环播放。`shadow`（0–1，默认 0.6）控制原有影子落在新地面上的深浅，`match`（0–1，默认 0.4）控制人物受新场景光线影响的程度。
+
+全程在本机完成，macOS、Windows、Linux 都能用，不需要安装模型。原背景要均匀、不能太暗，镜头要固定，背景颜色最好不出现在衣服、头发和皮肤上。实景或杂乱背景会说明原因并停止。
 
 ## 把常做的视频存成模板
 

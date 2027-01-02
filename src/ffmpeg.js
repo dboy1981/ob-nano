@@ -194,7 +194,13 @@ export function runBinary(bin, args, { step = 'exec', timeoutMs = 15 * 60_000, i
     const out = [];
     const err = [];
     let errBytes = 0;
-    child.stdout.on('data', onStdout ?? (chunk => out.push(chunk))); // onStdout: read long output as it arrives
+    // onStdout: read long output as it arrives. A promise it returns holds the child back until that settles.
+    child.stdout.on('data', onStdout ? chunk => {
+      const wait = onStdout(chunk);
+      if (!wait) return;
+      child.stdout.pause();
+      wait.finally(() => child.stdout.resume());
+    } : chunk => out.push(chunk));
     child.stderr.on('data', chunk => {
       errBytes += chunk.length;
       err.push(chunk);
@@ -427,7 +433,8 @@ export async function probeMedia(file) {
       fps: parseRate(v.avg_frame_rate) || parseRate(v.r_frame_rate) || null,
       duration: vDur,
       start: toNum(v.start_time) ?? 0,
-      pixFmt: v.pix_fmt || null
+      pixFmt: v.pix_fmt || null,
+      colorSpace: v.color_space && v.color_space !== 'unknown' ? v.color_space : null
     } : null,
     audio: a ? {
       codec: a.codec_name,

@@ -7,7 +7,7 @@ description: Make a virtual character perform the dance in a reference video (�
 
 Dance video + character picture → motion clips → one short test → all takes → one film on the original music → check against the original.
 
-OB-Nano prepares the clips, measures, joins and renders. It does not generate the performance and does not extract a skeleton: the host needs a video model that takes **one character picture and one motion video**. A model that only takes text or first and last frames cannot copy a choreography. If no such model is available, say so and still deliver the move table, the motion clips and the character picture. You also need to be able to view images.
+OB-Nano prepares the clips, measures, joins and renders. It does not generate the performance and does not extract a skeleton: the host needs a video model that takes **a character picture and a motion video**. Prefer one that also accepts a second picture for the face (section 2). A model that only takes text or first and last frames cannot copy a choreography. If no such model is available, say so and still deliver the move table, the motion clips and the character picture. You also need to be able to view images.
 
 ## 1. Check the dance video
 
@@ -28,10 +28,18 @@ Show the picture to the user and get it approved before paying for video. It dec
 
 - Whole body from hair to shoe soles, front view, arms slightly away from the body, fingers apart, nothing in the hands. Leave room above and beside the figure for raised arms and kicks.
 - Proportions close to the dancer's. Very large heads or very short limbs distort.
-- Same aspect as the final film. A plain backdrop makes seams and repairs much easier.
+- Same aspect as the final film. A plain backdrop makes seams and repairs much easier, and lets you change the scene later (section 7). If the user wants another scene, still generate on a plain, fairly light backdrop whose colour is not in the clothes, hair or skin.
 - Avoid what flies or flickers: bags, long chains, long loose braids, dense small patterns on cuffs and lower legs. Skirts need shorts underneath when there are kicks.
 
 Use the same file for every take.
+
+**Face close-up.** In a full-body frame the face is only a few dozen pixels wide, so it deforms easily in turns and when hands cross it. Always prepare a close-up as well. Use the user's if they gave one. **If not, make it yourself with the host's image tool; do not ask the user for it.**
+
+- Reference: the finished character picture. Ask for the same person, head and shoulders, front view, eyes open, calm face, even light, plain backdrop, nothing covering the face, at least 1024 px. Keep hair, hair accessories, marks and collar unchanged.
+- Compare it with the character picture at full size. Redo it if the face, hair or accessories differ: a wrong close-up is worse than none. Show both pictures together for approval before paying for video, so the user decides once.
+- Submit both with every take, test included, and say what each is for: picture 1 is body and outfit, picture 2 is the face only, the video is movement only. The film stays full-body.
+- No image tool: crop the head from the largest character picture and tell the user it adds no new detail.
+- The model takes only one picture: do not paste the close-up into it. Let the figure fill more of the frame while raised arms and kicks still fit, and tell the user the face is more likely to deform.
 
 ## 3. Motion clips
 
@@ -91,7 +99,7 @@ Every take is muted and the original music runs once underneath, so the seam can
 
 - `ob_frame` `pair` of original and take at each entry of the move table: same arm, same leg, same facing, same moment. Left and right are easily swapped.
 - `ob_inspect({inputs:[{path:"takes/a.mp4", danceBeats:[...]}], lipSync:false, transcribe:"false"})` with beats in seconds of that take (first 30 s). `DANCE_OFF_BEAT` and `DANCE_JUMP` only point to places to look at, and a turn with the back to the camera can raise `IDENTITY_DRIFT`. Check the frames before calling a take bad, and do not take silence as proof that it is good.
-- Look at full-size frames of hands crossing the face, kicks, the first and last half second, and **all four picture edges**.
+- Look at full-size frames of the face in turns and with hands crossing it, kicks, the first and last half second, and **all four picture edges**.
 - Around the seam, view 5 frames on each side.
 
 | Seen | Do |
@@ -99,9 +107,25 @@ Every take is muted and the original music runs once underneath, so the seam can
 | Coloured strip along an edge | `cropBars` does not catch it. Cover it with a `solid` clip `redactions` rect in the backdrop colour, only if it never touches the figure |
 | Second shoe, stray stripe or blob beside the figure | Cover it the same way while it is clear of the body. Otherwise move the seam or end the film before it |
 | Limb smeared for 2–3 frames in a kick | Usually reads as motion blur. Tell the user the time |
-| Face or outfit changes, wrong leg, missing move | Not repairable locally. Show it and ask before paying again |
+| Face or outfit changes, wrong leg, missing move | Not repairable locally. For a face, check that the close-up was submitted and matches. Show it and ask before paying again |
 | Figure jumps at the seam | Try the next cut in `joins` with its own `align`. A longer `ease` hides the way back |
 
 Frames cannot prove smoothness. Ask the user to watch the seam and the ending at normal speed.
+
+## 7. Another scene behind the dancer
+
+Do this last, on the joined film. It costs no video generation: `ob_fix` `backdrop` cuts the dancer off the plain backdrop and keeps the floor shadow.
+
+1. Scene picture: the user's, or make one with the host's image tool. Same aspect as the film, nobody in it, camera level at hip height, flat open floor from about 70% of the height to the bottom edge, soft even light, little detail behind the figure. Keep the scene at medium brightness so that dark and light clothes both stand out.
+2. Make stills at two or three moments (`out` ends in `.png`, time in `trim`) and look at hair, hands and soles at full size. Show one to the user.
+3. Render the whole film with the same settings:
+
+   `{"src":"out/dance.mp4","out":"out/dance-courtyard.mp4","backdrop":{"src":"scene.png","shadow":0.6,"match":0.4}}`
+
+4. Check the first second, the fastest moves and gaps between arms and head. `warnings` means that part of the figure is close to the old backdrop's colour.
+
+Feet that seem to float need more `shadow`. A figure that looks pasted on needs more `match`, or a scene with softer light. A camera that moves around the dancer cannot be done this way.
+
+## 8. Deliver
 
 Deliver the film and a comparison (the original as a small corner `overlays` video, or `pair` sheets), what was repaired, the flaws that remain with their times, the real resolution of the takes if the export is larger, and the number of paid submissions.
