@@ -187,10 +187,10 @@ export function createKeyer({ width: w, height: h, backdrop, shadow = 0.6, match
   const floorY = Math.round(backdrop.floorTop * h);
   const sm = new Float32Array(N * 3), line = new Float32Array(N * 3);
   const like = new Uint8Array(N), sure = new Uint8Array(N), back = new Uint8Array(N), fore = new Uint8Array(N);
-  const mid = new Int32Array(N), nearA = new Int32Array(N), nearB = new Int32Array(N), queue = new Int32Array(N);
+  const mid = new Int32Array(N), nearA = new Int32Array(N), nearB = new Int32Array(N), nearC = new Int32Array(N), queue = new Int32Array(N);
   const alpha = new Float32Array(N), raw = new Float32Array(N), inside = new Float32Array(N * 3);
   const Q = 4, qw = Math.ceil(w / Q), qh = Math.ceil(h / Q);
-  const inner = px(4), outer = px(2), reach = px(4) + px(9);
+  const inner = px(4), outer = px(2), reach = px(4) + px(9), blurred = px(18);
 
   let light = null;
   const gain = [1, 1, 1];
@@ -283,8 +283,37 @@ export function createKeyer({ width: w, height: h, backdrop, shadow = 0.6, match
     // Edge band: how much of each pixel is figure, judged against the colour just inside the edge.
     countNear(back, w, h, inner, mid, nearA);
     countNear(fore, w, h, outer, mid, nearB);
+    countNear(back, w, h, blurred, mid, nearC);
     const tone = new Uint8ClampedArray(N * 4);
-    let band = 0, weak = 0;
+    let band = 0, weak = 0, rim = 0;
+    // A moving limb fades into the backdrop over many pixels. Judge those against the colour well inside the figure:
+    // on the line from backdrop to that colour they are a mix of both, off that line they are a detail of the figure.
+    const deep = [0, 0, 0];
+    const mixed = (p, x, y) => {
+      const i = p * 3, ux = sm[i] - P[i], uy = sm[i + 1] - P[i + 1], uz = sm[i + 2] - P[i + 2], all = ux * ux + uy * uy + uz * uz;
+      const found = [];
+      for (const [rx, ry] of RAYS) {
+        let left = 3; // near, and a little deeper: one of them is likely free of prints, stripes and folds
+        for (let d = 1; d <= blurred * 2 && left; d++) {
+          const nx = x + rx * d, ny = y + ry * d;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) break;
+          const q = (ny * w + nx) * 3;
+          if (nearC[q / 3]) continue;
+          left--;
+          d += inner;
+          const vx = sm[q] - P[i], vy = sm[q + 1] - P[i + 1], vz = sm[q + 2] - P[i + 2], len = vx * vx + vy * vy + vz * vz;
+          const t = (ux * vx + uy * vy + uz * vz) / Math.max(len, 1);
+          const fit = step(26, 44, Math.sqrt(len)) * (1 - step(8, 16, Math.sqrt(Math.max(0, all - t * t * len))));
+          if (fit >= 0.05) found.push([t, fit, q]);
+        }
+      }
+      if (!found.length) return null;
+      // Lean towards the colours that leave the pixel solid, so that prints and shading are not taken for a fade.
+      found.sort((m, n) => m[0] - n[0]);
+      const [share, sureness, q] = found[Math.floor(found.length * 0.85)];
+      deep[0] = sm[q]; deep[1] = sm[q + 1]; deep[2] = sm[q + 2];
+      return { share: clamp(share, 0, 1), sureness };
+    };
     for (let y = 0, p = 0; y < h; y++) {
       for (let x = 0; x < w; x++, p++) {
         raw[p] = alpha[p] = nearB[p] && !nearA[p] ? 1 : 0;
@@ -315,16 +344,49 @@ export function createKeyer({ width: w, height: h, backdrop, shadow = 0.6, match
           const s = y >= floorY && back[p] ? Math.min(soft, hard) : soft;
           a = clamp((clamp(s, 0, 1) * trust + hard * (1 - trust) - 0.05) / 0.9, 0, 1);
         }
+        const far = y < floorY || !back[p] ? mixed(p, x, y) : null;
+        if (far && far.sureness > 0) {
+          a += (clamp((far.share - 0.24) / 0.66, 0, 1) - a) * far.sureness;
+          for (let c = 0; c < 3; c++) inside[j + c] = n ? inside[j + c] + (deep[c] - inside[j + c]) * far.sureness : deep[c];
+        }
         if (n && Math.hypot(fr - P[i], fg - P[i + 1], fb - P[i + 2]) < 20) weak++;
         raw[p] = a;
         queue[band++] = p;
       }
     }
     stats.weak = band ? weak / band : 0;
+    // Follow the fade inwards from the edge, as far as it goes.
+    sure.fill(0);
+    rim = band;
+    for (let m = 0; m < band; m++) sure[queue[m]] = 1;
     for (let m = 0; m < band; m++) {
-      const p = queue[m], x = p % w, up = p >= w ? p - w : p, dn = p < N - w ? p + w : p, lf = x ? 1 : 0, rt = x < w - 1 ? 1 : 0;
-      alpha[p] = (4 * raw[p] + 2 * (raw[up] + raw[dn] + raw[p - lf] + raw[p + rt]) +
-        raw[up - lf] + raw[up + rt] + raw[dn - lf] + raw[dn + rt]) / 16;
+      const from = queue[m];
+      if (raw[from] > 0.97) continue;
+      const fx = from % w;
+      for (const q of [fx ? from - 1 : from, fx < w - 1 ? from + 1 : from, from >= w ? from - w : from, from < N - w ? from + w : from]) {
+        if (sure[q] || !fore[q] || !nearC[q]) continue;
+        sure[q] = 1;
+        const far = mixed(q, q % w, (q / w) | 0);
+        if (!far) continue;
+        const a = 1 + (clamp((far.share - 0.24) / 0.66, 0, 1) - 1) * far.sureness;
+        if (a > 0.97) continue;
+        raw[q] = a;
+        for (let c = 0; c < 3; c++) inside[band * 3 + c] = deep[c];
+        queue[band++] = q;
+      }
+    }
+    // The sharp edge gets a light smoothing, the long fade behind it a wider one.
+    const wide = px(2);
+    for (let m = 0; m < band; m++) {
+      const p = queue[m], x = p % w, y = (p / w) | 0, r = m < rim ? 1 : wide;
+      let sum = 0, all = 0;
+      for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r); j++) {
+        for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) {
+          const s = (r + 1 - Math.abs(i - x)) * (r + 1 - Math.abs(j - y));
+          sum += raw[j * w + i] * s; all += s;
+        }
+      }
+      alpha[p] = sum / all;
     }
     for (let p = 0; p < N; p++) {
       if (!nearB[p] || nearA[p]) continue;

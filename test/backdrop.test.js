@@ -77,6 +77,40 @@ test('backdrop-core：保留米白衣袖、抠掉封闭空隙、影子只压暗�
   assert.equal(plain[(Math.round(h * 0.91) * w + Math.round(w * 0.65)) * 4 + 3], 0, 'shadow 0 leaves the floor alone');
 });
 
+// A limb in motion: its edge fades into the backdrop over many pixels, and a dark print sits close to that edge.
+test('backdrop-core：移动的手脚边缘不留原背景的浅色毛边，纹样不被抠穿', () => {
+  const SKIN = [214, 160, 142], PRINT = [70, 50, 48], FADE = 10;
+  const limb = (w, h, scale) => {
+    const f = new Uint8Array(w * h * 3);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const d = (w * 0.14 - Math.abs(x + 0.5 - w / 2)) / scale; // distance inside the limb
+        const a = y > h * 0.1 && y < h * 0.8 ? Math.min(1, Math.max(0, d / FADE)) : 0;
+        const c = d > 14 && d < 22 && y > h * 0.4 && y < h * 0.5 ? PRINT : SKIN;
+        for (let k = 0; k < 3; k++) f[(y * w + x) * 3 + k] = Math.round(c[k] * a + BACK[k] * (1 - a));
+      }
+    }
+    return f;
+  };
+  const w = 720, h = 720;
+  const backdrop = analyseBackdrop(Array.from({ length: 6 }, () => limb(180, 180, 0.25)), 180, 180);
+  assert.equal(backdrop.ok, true);
+  const rgba = createKeyer({ width: w, height: h, backdrop, match: 0 })(limb(w, h, 1));
+  const at = (d, y) => [...rgba.subarray((y * w + Math.floor(w / 2 - w * 0.14 + d)) * 4).subarray(0, 4)];
+  for (const y of [150, 250, 325, 420]) {
+    const half = at(FADE / 2, y);
+    assert.ok(half[3] > 60 && half[3] < 190, `half-way through the fade: ${half}`);
+    for (const d of [4, 5, 6, 7, 8, 9]) {
+      const px = at(d, y);
+      // On a black scene the old backdrop would show as light added to the skin.
+      assert.ok(px.slice(0, 3).every((v, k) => v * px[3] / 255 <= SKIN[k] * Math.min(1, (d + 1.5) / FADE) + 10), `fringe at ${d}, row ${y}: ${px}`);
+      assert.ok(px[2] < SKIN[2] + 14, `old backdrop colour at ${d}, row ${y}: ${px}`);
+    }
+    assert.ok(at(13, y)[3] > 245, `solid skin in row ${y}: ${at(13, y)}`);
+  }
+  assert.deepEqual(at(18, 325), [...PRINT, 255]);
+});
+
 test('backdrop-core：杂乱、过暗或没有人物的背景给出原因', () => {
   const noise = Array.from({ length: 6 }, (_, s) => Uint8Array.from({ length: 60 * 100 * 3 }, (_, i) => (i * 7919 + s * 31) % 256));
   assert.equal(analyseBackdrop(noise, 60, 100).reason, 'not_plain');
