@@ -12,7 +12,7 @@
   {
     "dir": "ob-nano-playbooks",
     "name": "ob-nano-playbooks",
-    "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, translated subtitles, raw-footage triage, 3D clay previs, picture-synced sound effects. Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama)."
+    "description": "End-to-end OB-Nano recipes: talking-head clean-up, beat-synced montage, multi-camera interview, landscape-to-vertical cut-downs, product promo, TTS voiceover and dubbing, translated subtitles, raw-footage triage, 3D clay previs, picture-synced sound effects, drum-synced light-up (点亮城市). Not for designing new talking-head visual beats (use ob-nano-visual-director) or full multi-episode AI drama pipelines (use ob-nano-short-drama)."
   },
   {
     "dir": "ob-nano-visual-director",

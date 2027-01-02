@@ -184,6 +184,13 @@
     "expect": ["ob-nano-playbooks"]
   },
   {
+    "id": "playbooks-pos-2",
+    "skill": "ob-nano-playbooks",
+    "kind": "should_trigger",
+    "prompt": "想做一条城市夜景视频：机位不动，地标的灯跟着音乐鼓点一块一块亮起来。",
+    "expect": ["ob-nano-playbooks"]
+  },
+  {
     "id": "timeline-pos-1",
     "skill": "ob-nano-timeline",
     "kind": "should_trigger",
