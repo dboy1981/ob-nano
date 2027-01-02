@@ -168,6 +168,10 @@ test('标准 MCP stdio：8 个工具各种回执的真实返回都符合 outputS
   await call('ob_fix', { src: clip, out: file('dubbed.mp4'), dub: file('voice.wav'), dubFit: true, audioShift: 0.05 });
   await call('ob_fix', { splice: [{ src: clip, start: 0, end: 1, audioMaster: true }, { src: clip, start: 1, end: 2 }], out: file('spliced.mp4') });
   await call('ob_fix', { src: clip, out: clip }, true);
+  // A figure almost in the colour of its backdrop: usable, with a warning to look at the edge.
+  await runFfmpeg(['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xd2c5c9:s=180x320:r=12:d=1', '-f', 'lavfi', '-i', 'color=c=0xdec5be:s=60x200:r=12:d=1',
+    '-filter_complex', '[0:v][1:v]overlay=x=40+40*t:y=80', '-c:v', 'libx264', '-crf', '10', '-pix_fmt', 'yuv420p', file('pale.mp4')]);
+  await call('ob_fix', { src: file('pale.mp4'), out: file('scene.png'), trim: [0.5, 0.6], backdrop: { src: clip } });
 
   // Left out of the definitions, kept for older callers.
   await call('ob_synth', { mode: 'score', out: file('score.wav'), duration: 4 });

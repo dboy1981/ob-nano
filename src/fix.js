@@ -4,6 +4,7 @@ import { fixAudio } from './audio-only.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLipSyncBridge, probeMedia, runFfmpeg, runFfmpegWithCodecFallback, writeConcatList } from './ffmpeg.js';
+import { replaceBackdrop } from './backdrop.js';
 import { buildCropBarsFilter } from './black-bars.js';
 import { buildPadFilterSpec, buildRestoreFilterSpec } from './speed-pad.js';
 import { findBlackBars, findSafeTrim } from './inspect.js';
@@ -72,6 +73,12 @@ export async function fixClip(input = {}) {
     try { redactions = normalizeRedactions(input.redactions, 'redactions'); }
     catch (err) { throw new NanoError('INVALID', err.message); }
     if (redactions.length) need(!audioEncoder(out) && !input.splice && !input.lipSync, 'redactions 仅限单段视频或图片');
+  }
+  if (input.backdrop != null) {
+    need(!audioEncoder(out) && ['splice', 'cuts', 'speed', 'speedPad', 'zoomEnd', 'colorRef', 'audioShift', 'dub', 'dubRange', 'lipSync',
+      'autoTrim', 'cropBars', 'detailFilter', 'audio'].every(k => input[k] == null || input[k] === false) && !redactions.length,
+      'backdrop 只能与 trim 同用；其他修复请先做或后做');
+    return replaceBackdrop(input, out);
   }
   if (audioEncoder(out)) return fixAudio(input, out);
   need(input.audio === undefined, 'audio 需要 .mp3、.wav、.flac、.m4a 或 .aac 输出');

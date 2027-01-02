@@ -56,7 +56,8 @@ test('舞蹈复刻 Skill（标准 MCP stdio）：示例可直接运行，重叠�
   const { result: { resources } } = await rpc.request('resources/list', {});
   assert.ok(resources.some(r => r.uri === URI));
   const text = (await rpc.request('resources/read', { uri: URI })).result.contents[0].text;
-  for (const rule of [/Submit only after they agree/, /Do not resubmit/, /adult or clearly not human/, /without that person's consent/]) {
+  for (const rule of [/Submit only after they agree/, /Do not resubmit/, /adult or clearly not human/, /without that person's consent/,
+    /make it yourself with the host's image tool; do not ask the user for it/, /Show both pictures together for approval before paying/]) {
     assert.match(text, rule);
   }
   const core = (await rpc.request('resources/read', { uri: 'ob-nano://skills/ob-nano' })).result.contents[0].text;
